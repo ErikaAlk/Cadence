@@ -123,6 +123,11 @@ BroadcastReceiver 都能直接 `applicationContext.graph` 拿到，够用且没�
   （只升默认端口）。**别改成开 `usesCleartextTraffic` 或 network-security-config 白名单**：
   `http://jwk.lzu.edu.cn` 服务端本来就 301 到 https，升级后教务后端看到的 scheme 不变，
   ticket 校验照过。
+- **教务的 `JSESSIONID` 是 `Path=/academic`（HttpOnly）**，不是 `Path=/`。
+  从 WebView 收 cookie 必须用带路径的地址查（`CookieManager.getCookie("https://jwk.lzu.edu.cn")`
+  按 path 匹配拿不到它），否则登录成功也存不下会话。
+  `sso.lzu.edu.cn` 上另有一个同名 `JSESSIONID`，收集时只收 `cookieDomains` 内的域，
+  别让它盖掉教务那个。查询集合见 `LoginActivity` 的 `cookieQueryUrls`（有单测）。
 
 ## 五、OPPO 流体云：实测事实（2026-08-28）
 
