@@ -69,9 +69,38 @@ object LzuScheduleParser {
         return Outcome.Parsed(
             byName.map { (name, sessions) ->
                 // 这套页面拿不到稳定的课程/排课 ID，跨次匹配交给 DiffEngine 的相似度打分。
-                NormalizedCourse(sourceCourseId = null, officialName = name, sessions = sessions)
+                NormalizedCourse(
+                    sourceCourseId = null,
+                    officialName = name,
+                    sessions = mergeAdjacent(sessions),
+                )
             },
         )
+    }
+
+    /**
+     * 大节课表把连排的两小节写成**两行**（没有 rowspan），同一堂课于是被读成
+     * 「第1节」「第2节」两条。相邻且其余字段都一样的合并回一条，
+     * 否则课表画成两块、提醒也会响两遍。
+     */
+    private fun mergeAdjacent(sessions: List<NormalizedSession>): List<NormalizedSession> {
+        val sorted = sessions.sortedWith(compareBy({ it.dayOfWeek }, { it.startPeriod }))
+        val out = mutableListOf<NormalizedSession>()
+        for (s in sorted) {
+            val last = out.lastOrNull()
+            val continues = last != null &&
+                last.dayOfWeek == s.dayOfWeek &&
+                last.weeks == s.weeks &&
+                last.teacher == s.teacher &&
+                last.location == s.location &&
+                last.endPeriod + 1 == s.startPeriod
+            if (continues) {
+                out[out.lastIndex] = last!!.copy(endPeriod = s.endPeriod)
+            } else {
+                out += s
+            }
+        }
+        return out
     }
 
     // ── 找表 ────────────────────────────────────────────────
@@ -182,10 +211,31 @@ object LzuScheduleParser {
     /**
      * 行首的节次说明。支持「第1节」「1」「1-2节」「一、二节」。
      * 认不出返回 null，由行序兜底。
+     *
+     * ⚠ 大节课表里这一格长这样：「第1节 08:30 ⋮ 09:15」。
+     * **必须先把时间抠掉**，否则 08 / 30 / 09 / 15 全被当成节次号，
+     * 一行直接变成「1-15 节」，整张表跟着废掉。
      */
     private fun parsePeriods(text: String): IntRange? {
-        val nums = NUMBER.findAll(text).mapNotNull { it.value.toIntOrNull() }
-        val fromCn = CN_PERIOD.findAll(text).mapNotNull { CN_DIGITS[it.value] }
+        val t = text.replace(CLOCK, " ")
+        // 「中午1节」「中午2节」在兰大作息里没有对应编号，交给上层跳过
+        if (t.contains("中午")) return null
+
+        PERIOD_RANGE.find(t)?.let { m ->
+            val a = m.groupValues[1].toIntOrNull()
+            val b = m.groupValues[2].toIntOrNull()
+            if (a != null && b != null && a in 1..MAX_PERIOD && b in 1..MAX_PERIOD) {
+                return minOf(a, b)..maxOf(a, b)
+            }
+        }
+        val explicit = PERIOD_TOKEN.findAll(t)
+            .mapNotNull { it.groupValues[1].toIntOrNull() ?: CN_DIGITS[it.groupValues[1]] }
+            .filter { it in 1..MAX_PERIOD }
+            .toList()
+        if (explicit.isNotEmpty()) return explicit.min()..explicit.max()
+
+        val nums = NUMBER.findAll(t).mapNotNull { it.value.toIntOrNull() }
+        val fromCn = CN_PERIOD.findAll(t).mapNotNull { CN_DIGITS[it.value] }
         val all = (nums + fromCn).filter { it in 1..MAX_PERIOD }.toList()
         if (all.isEmpty()) return null
         return all.min()..all.max()
@@ -227,7 +277,7 @@ object LzuScheduleParser {
         var weeks: WeekSet? = null
 
         fun flush() {
-            val n = name?.takeIf { it.isNotBlank() }
+            val n = name?.let { cleanName(it) }?.takeIf { it.isNotBlank() }
             if (n != null) {
                 entries += Entry(n, teacher, location, weeks ?: WeekSet.range(1, DEFAULT_TOTAL_WEEKS))
             }
@@ -238,6 +288,9 @@ object LzuScheduleParser {
         }
 
         for (line in lines) {
+            // 「讲课学时」这类是学时类型，既不是课名也不是教师。不滤掉的话：
+            // 它会被当成同格下一门课的课名，真正的第二门课就跟着错位了。
+            if (isNoise(line)) continue
             // 这一行能不能填进当前这门课还空着的位置
             val fillsSlot = isWeeks(line) ||
                 name == null ||
@@ -266,25 +319,44 @@ object LzuScheduleParser {
     private fun isLocation(line: String): Boolean =
         LOCATION_KEYWORD.containsMatchIn(line) || ROOM_CODE.matches(line.trim())
 
+    /** 一格里可能挂着好几位老师：「赵继泽,徐灿,关剑月,王云华」，按人名逐个看。 */
     private fun isTeacher(line: String): Boolean {
         val t = line.trim()
-        if (t.isEmpty() || t.length > MAX_TEACHER_LENGTH) return false
+        if (t.isEmpty()) return false
         if (NUMBER.containsMatchIn(t)) return false
-        return !LOCATION_KEYWORD.containsMatchIn(t)
+        if (LOCATION_KEYWORD.containsMatchIn(t)) return false
+        val names = t.split(',', '，', '、', '/', ' ').filter { it.isNotBlank() }
+        if (names.isEmpty() || names.size > MAX_TEACHERS) return false
+        return names.all { it.length <= MAX_NAME_LENGTH }
+    }
+
+    /** 「讲课学时」「实验学时」这类是学时类型，不是内容。 */
+    private fun isNoise(line: String): Boolean = NOISE.matches(line.trim())
+
+    /** 课名在页面上带着尖括号和学分：`<<线性代数 I>>;3` → `线性代数 I`。 */
+    private fun cleanName(raw: String): String {
+        val trimmed = raw.trim()
+        val withoutCredit = trimmed.substringBefore(';').substringBefore('；').trim()
+        val unwrapped = withoutCredit
+            .trimStart('<', '《', '〈')
+            .trimEnd('>', '》', '〉')
+            .trim()
+        return unwrapped.ifBlank { trimmed }
     }
 
     /**
-     * 周次文本 → [WeekSet]。支持「1-16周」「1-16周(单)」「单周」「1-3,5,7-9周」。
+     * 周次文本 → [WeekSet]。页面上是「4-19周全周」「5-19周单周」「1-18周双周」
+     * 「第9周」这几种写法。
      */
     fun parseWeeks(text: String): WeekSet {
         val odd = text.contains('单')
         val even = text.contains('双')
-        val cleaned = text
-            .replace(PAREN_GROUP, "")
-            .replace("周", "")
-            .replace("单", "")
-            .replace("双", "")
-        var set = WeekSet.parse(cleaned)
+        // 只把数字和范围挑出来。别走"逐个删修饰词"那条路：「4-19周全周」删完剩
+        // 「4-19全」，WeekSet.parse 整串匹配不上，会静默退化成默认的 1-16 周。
+        val tokens = WEEK_TOKEN.findAll(text.replace(PAREN_GROUP, ""))
+            .map { it.value }
+            .toList()
+        var set = WeekSet.parse(tokens.joinToString(","))
         if (set.isEmpty) set = WeekSet.range(1, DEFAULT_TOTAL_WEEKS)
         if (odd && !even) set = WeekSet.of(set.toList().filter { it % 2 == 1 })
         if (even && !odd) set = WeekSet.of(set.toList().filter { it % 2 == 0 })
@@ -293,7 +365,8 @@ object LzuScheduleParser {
 
     private const val MIN_DAY_COLUMNS = 5
     private const val MAX_PERIOD = 20
-    private const val MAX_TEACHER_LENGTH = 12
+    private const val MAX_TEACHERS = 8
+    private const val MAX_NAME_LENGTH = 6
     private const val DEFAULT_TOTAL_WEEKS = 16
     private const val NBSP = ' '
     private const val LINE_BREAK = "\n"
@@ -302,6 +375,11 @@ object LzuScheduleParser {
     private val HR = Regex("(?i)<hr\\s*/?>")
     private val BLOCK_END = Regex("(?i)</(p|div|li)>")
     private val NUMBER = Regex("\\d+")
+    private val CLOCK = Regex("\\d{1,2}\\s*[:：]\\s*\\d{2}")
+    private val PERIOD_RANGE = Regex("(\\d+)\\s*[-–~]\\s*(\\d+)\\s*节")
+    private val PERIOD_TOKEN = Regex("第?([一二三四五六七八九十]|\\d{1,2})\\s*节")
+    private val WEEK_TOKEN = Regex("\\d+\\s*[-–~至]\\s*\\d+|\\d+")
+    private val NOISE = Regex("^\\S{0,6}学时$")
     private val CN_PERIOD = Regex("[一二三四五六七八九十]")
     private val PAREN_GROUP = Regex("[（(][^）)]*[）)]")
     // 不要往里加「体育」这种既是地点又是课名的词：「体育选修」会被当成教室，

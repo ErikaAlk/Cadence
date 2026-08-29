@@ -118,6 +118,13 @@ BroadcastReceiver 都能直接 `applicationContext.graph` 拿到，够用且没�
 - 个人课表页：`/academic/manager/coursearrange/showTimetable.do?id=…&yearid=…&termid=…`
   `&timetableType=STUDENT&sectionType=BASE`。三个 id 都是动态的，**拼不出来**；
   入口按钮的地址还是 JS 拼的，`<a href>` 抓不到，靠 `timetableUrlsIn` 从源码正则捞。
+- **课表是「大节课表」，解析有四个坑**（都已处理，别改回去）：节次格是
+  「第1节 08:30 ⋮ 09:15」，不抠掉时间就会读成「1-15 节」；每格末尾有一行「讲课学时」，
+  不滤掉会变成一门课、还会挤错同格第二门课的字段；课名裹着 `<<…>>;学分`；
+  **连排两小节是重复两行、不是 rowspan**，要合并。
+- 周次写法：`4-19周全周` / `5-19周单周` / `1-18周双周` / `第9周`。
+  别用"逐个删修饰词再 parse"那套——删完剩 `4-19全`，`WeekSet.parse` 整串匹配不上，
+  会**静默**退化成默认 1-16 周。
 - 未登录状态下**无法枚举接口**：任意不存在的路径也会 302 到登录页，
   404/302 区分不出端点是否存在。所以 `LzuScheduleFetcher` 采取
   **先抓菜单、按链接文字找课表入口**，找不到再退回已知候选路径，
