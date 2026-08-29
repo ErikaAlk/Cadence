@@ -12,6 +12,7 @@ import click.erikaalk.cadence.provider.ProviderSession
 import click.erikaalk.cadence.provider.SchoolProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.jsoup.Jsoup
 
 /**
@@ -80,22 +81,43 @@ class LzuProvider(
     }
 
     /**
-     * 找到课表页。顺序：主页菜单里的课表链接 → 已知候选路径。
+     * 找到课表页。
+     *
+     * 首页是 frameset，菜单在子 frame 里，课表还要再点一层
+     * （「本学期课表」→「个人课表」），所以这里一层层跟过去：
+     * 每页收集 frame、含「课表」的链接、以及源码里直接出现的 `showTimetable.do`
+     * （那个按钮的地址是 JS 拼的，`<a href>` 抓不到）。
+     *
+     * 请求量有上限（[MAX_DEPTH] / [MAX_PAGES]）——找不到就算了，别把学校刷一遍。
      */
     private fun locateSchedulePage(session: ProviderSession): ProviderResult<LzuHttp.Page> {
-        val home = http.get(LzuEndpoints.HOME, session)
-        val fromMenu = when (home) {
-            is ProviderResult.Failure -> {
-                // 登录态没了就直接往上报，别继续试一堆路径把学校请求量刷上去
-                if (home.error is ProviderError.AuthExpired) return home
-                emptyList()
-            }
+        val visited = mutableSetOf<String>()
+        var frontier = listOf(LzuEndpoints.HOME)
+        var lastFailure: ProviderResult.Failure? = null
 
-            is ProviderResult.Success -> scheduleLinksIn(home.value.html)
+        repeat(MAX_DEPTH) {
+            val next = mutableListOf<String>()
+            for (url in frontier) {
+                if (visited.size >= MAX_PAGES) break
+                if (!visited.add(url)) continue
+                when (val page = http.get(url, session)) {
+                    // 登录态没了就直接往上报，别继续试一堆路径把学校请求量刷上去
+                    is ProviderResult.Failure -> {
+                        if (page.error is ProviderError.AuthExpired) return page
+                        lastFailure = page
+                    }
+
+                    is ProviderResult.Success -> {
+                        if (looksLikeSchedule(page.value.html)) return page
+                        next += followables(page.value)
+                    }
+                }
+            }
+            frontier = next.filterNot { it in visited }
         }
 
-        var lastFailure: ProviderResult.Failure? = null
-        for (url in fromMenu + LzuEndpoints.SCHEDULE_CANDIDATES) {
+        for (url in LzuEndpoints.SCHEDULE_CANDIDATES) {
+            if (!visited.add(url)) continue
             when (val page = http.get(url, session)) {
                 is ProviderResult.Success ->
                     if (looksLikeSchedule(page.value.html)) return page
@@ -110,14 +132,26 @@ class LzuProvider(
             ?: ProviderResult.Failure(ProviderError.ParseFailed("没有找到课表页面入口"))
     }
 
-    /** 菜单里文字含「课表」的链接。 */
-    private fun scheduleLinksIn(html: String): List<String> =
-        Jsoup.parse(html, LzuEndpoints.BASE)
-            .select("a[href]")
+    /** 这一页上值得继续跟的地址，课表页排最前面。 */
+    private fun followables(page: LzuHttp.Page): List<String> {
+        val doc = Jsoup.parse(page.html, page.url)
+        val frames = doc.select("frame[src], iframe[src]").map { it.absUrl("src") }
+        val links = doc.select("a[href]")
             .filter { it.text().contains("课表") }
             .map { it.absUrl("href") }
+
+        val all = (timetableUrlsIn(page.html, page.url) + links + frames)
             .filter { it.startsWith(LzuEndpoints.BASE) }
             .distinct()
+        if (all.isNotEmpty()) {
+            ProviderLog.d(TAG, "从 " + pathOf(page.url) + " 跟进 " + all.size + " 个地址")
+            all.take(LOG_LINKS).forEach { ProviderLog.d(TAG, "  → " + pathOf(it)) }
+        }
+        return all
+    }
+
+    /** 日志只留 path：query 里有学号之类的东西。 */
+    private fun pathOf(url: String): String = url.toHttpUrlOrNull()?.encodedPath ?: "?"
 
     private fun looksLikeSchedule(html: String): Boolean =
         LzuScheduleParser.parse(html) !is LzuScheduleParser.Outcome.NotASchedule
@@ -125,5 +159,26 @@ class LzuProvider(
     companion object {
         const val PROVIDER_ID = "lzu"
         private const val TAG = "LzuProvider"
+
+        /** 首页 → 菜单 frame → 本学期课表 → 个人课表，四层够到。 */
+        private const val MAX_DEPTH = 4
+        private const val MAX_PAGES = 14
+        private const val LOG_LINKS = 6
+
     }
 }
+
+/**
+ * 源码里直接出现的课表地址。「个人课表」那个按钮是 JS 拼地址再打开的，
+ * `<a href>` 选不出来，只能从源码里捞。
+ */
+internal fun timetableUrlsIn(html: String, baseUrl: String): List<String> {
+    val base = baseUrl.toHttpUrlOrNull() ?: return emptyList()
+    return TIMETABLE_RE.findAll(html)
+        .map { it.value.replace("&amp;", "&") }
+        .mapNotNull { base.resolve(it)?.toString() }
+        .distinct()
+        .toList()
+}
+
+private val TIMETABLE_RE = Regex("""[^"'\s<>()]*showTimetable\.do\?[^"'\s<>()]+""")

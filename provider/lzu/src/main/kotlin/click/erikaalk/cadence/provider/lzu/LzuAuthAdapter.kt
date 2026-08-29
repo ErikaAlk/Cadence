@@ -51,8 +51,15 @@ object LzuEndpoints {
     /** WebView 登录入口：直接打教务，未登录会自己跳到统一身份认证。 */
     const val LOGIN_URL = "$BASE/academic/login/lzu/loginIds6Valid.jsp"
 
-    /** 登录后的落地页，也是拿菜单的地方。 */
-    const val HOME = "$BASE/academic/index.jsdo"
+    /**
+     * 登录后的落地页，也是拿菜单的地方。**是个 frameset**，菜单在子 frame 里。
+     *
+     * 别改回 `index.jsdo` 之类猜来的路径：那个不存在，会 302 进登录入口
+     * `login/lzu/loginIds6Valid.jsp`，而那个入口会重新走一遍 SSO
+     * （`j_sso_security_check`），把手上有效的会话冲掉，最后兜回 sso.lzu.edu.cn。
+     * 表现就是"明明已登录，同步却说登录已失效"。
+     */
+    const val HOME = "$BASE/academic/index_frame.jsp"
 
     /**
      * 已知的课表候选入口。**优先从菜单里找**，这几条只是兜底：
@@ -64,4 +71,14 @@ object LzuEndpoints {
         "$BASE/academic/student/currcourse/currcourse_lookup.jsdo",
         "$BASE/academic/student/coursearrange/coursearrange.jsdo",
     )
+
+    /**
+     * 个人课表页长这样（实测 2026-08-29，从浏览器地址栏抄的）：
+     * `manager/coursearrange/showTimetable.do?id=1056334&yearid=46&termid=2
+     *  &timetableType=STUDENT&sectionType=BASE`
+     *
+     * `id` 是学生内部编号，`yearid` / `termid` 是学年学期编号，**都是动态的**，
+     * 拼不出来，只能顺着「本学期课表 → 个人课表」把链接找出来。
+     */
+    const val TIMETABLE_PATH = "/academic/manager/coursearrange/showTimetable.do"
 }

@@ -48,7 +48,7 @@ object ProviderLog {
         while (recent.size > MAX_RECENT) recent.removeFirst()
     }
 
-    private const val MAX_RECENT = 40
+    private const val MAX_RECENT = 60
     private val recent = ArrayDeque<String>()
 
     /**
