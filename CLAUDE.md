@@ -114,6 +114,15 @@ BroadcastReceiver 都能直接 `applicationContext.graph` 拿到，够用且没�
   **先抓菜单、按链接文字找课表入口**，找不到再退回已知候选路径，
   而不是硬编码一个猜来的 URL。
 - 登录态失效的判别：请求 `/academic/*` 拿到 302 且 Location 指向 `sso.lzu.edu.cn`。
+- **教务生成的 CAS `service` 参数是 http，不是 https**（它在反代后面，按自己看到的 scheme 拼）：
+  用 https 打开 `loginIds6Valid.jsp` 也会跳到
+  `sso.lzu.edu.cn/login?service=http%3A%2F%2Fjwk.lzu.edu.cn%2F…`。
+  认证通过后 CAS 就往 `http://…/loginhandler?ticket=…` 回跳，**Android 9+ 默认禁明文**，
+  这一跳报 `ERR_CLEARTEXT_NOT_PERMITTED`，ticket 没人消费 = 登录等于没做。
+  `LoginActivity` 因此在 `shouldOverrideUrlLoading` 里把主框架的 http 导航升级成 https
+  （只升默认端口）。**别改成开 `usesCleartextTraffic` 或 network-security-config 白名单**：
+  `http://jwk.lzu.edu.cn` 服务端本来就 301 到 https，升级后教务后端看到的 scheme 不变，
+  ticket 校验照过。
 
 ## 五、OPPO 流体云：实测事实（2026-08-28）
 
