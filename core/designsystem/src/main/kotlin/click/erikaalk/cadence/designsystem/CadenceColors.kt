@@ -84,17 +84,15 @@ data class CadenceColors(
     private val coursePalette: IntArray,
 ) {
     /** 稳定取色；越界自动回绕，不会因为脏数据崩掉。 */
-    fun courseColor(index: Int): Color {
-        val size = coursePalette.size
-        val i = ((index % size) + size) % size
-        return Color(coursePalette[i])
-    }
+    fun courseColor(index: Int): Color = Color(rawCourseColor(index))
 
     /** 色块上的字：黑白里按实测对比度挑，不许一律白字。 */
-    fun onCourseColor(index: Int): Color = Color(ColorContrast.onColorFor(coursePalette.let {
-        val size = it.size
-        it[((index % size) + size) % size]
-    }))
+    fun onCourseColor(index: Int): Color = Color(ColorContrast.onColorFor(rawCourseColor(index)))
+
+    private fun rawCourseColor(index: Int): Int {
+        val size = coursePalette.size
+        return coursePalette[((index % size) + size) % size]
+    }
 
     /** 非本周课程的淡化底色：朝 surface 混 62%。 */
     fun dimmedCourseColor(index: Int): Color =
