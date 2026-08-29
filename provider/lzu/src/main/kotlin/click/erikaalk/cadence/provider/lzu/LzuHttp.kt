@@ -1,6 +1,7 @@
 package click.erikaalk.cadence.provider.lzu
 
 import click.erikaalk.cadence.provider.ProviderError
+import click.erikaalk.cadence.provider.ProviderLog
 import click.erikaalk.cadence.provider.ProviderResult
 import click.erikaalk.cadence.provider.ProviderSession
 import okhttp3.HttpUrl
@@ -52,6 +53,7 @@ class LzuHttp(
                         ?: return ProviderResult.Failure(ProviderError.Server(r.code))
                     val next = current.resolve(location)
                         ?: return ProviderResult.Failure(ProviderError.Unknown("跳转地址不合法"))
+                    ProviderLog.d(TAG, "GET " + brief(current) + " → " + r.code + " → " + brief(next))
                     if (isAuthRedirect(next)) {
                         return ProviderResult.Failure(ProviderError.AuthExpired)
                     }
@@ -59,6 +61,7 @@ class LzuHttp(
                     hops++
                     return@use
                 }
+                ProviderLog.d(TAG, "GET " + brief(current) + " → " + r.code)
                 if (r.code !in 200..299) {
                     return ProviderResult.Failure(ProviderError.Server(r.code))
                 }
@@ -71,9 +74,8 @@ class LzuHttp(
         return ProviderResult.Failure(ProviderError.Unknown("跳转次数过多"))
     }
 
-    private fun isAuthRedirect(url: HttpUrl): Boolean =
-        url.host.equals(LzuEndpoints.SSO_HOST, ignoreCase = true) ||
-            url.encodedPath.contains("/login", ignoreCase = true)
+    /** 只记 host + path：query 里可能带 ticket 之类，日志不留。 */
+    private fun brief(url: HttpUrl): String = url.host + url.encodedPath
 
     private fun cookieHeader(session: ProviderSession): String =
         session.cookies.entries.joinToString("; ") { it.key + "=" + it.value }
@@ -90,6 +92,7 @@ class LzuHttp(
     }
 
     companion object {
+        private const val TAG = "LzuHttp"
         private const val MAX_REDIRECTS = 5
         private const val DEFAULT_CHARSET = "GBK"
         private const val USER_AGENT =
@@ -105,3 +108,14 @@ class LzuHttp(
             .build()
     }
 }
+
+/**
+ * 这一跳是不是被踢回认证了。
+ *
+ * 判据只有一条（实测，见 CLAUDE.md 第四节）：**Location 指向统一身份认证域**。
+ * 不能再顺带把「教务域内路径含 /login」也算上——兰大的登录入口本身就是
+ * `jwk.lzu.edu.cn/academic/login/lzu/loginIds6Valid.jsp`，已登录的会话经过它是正常跳转，
+ * 算成失效会让同步在第一跳就报「登录已失效」（v0.1.5 就是这么坏的）。
+ */
+internal fun isAuthRedirect(url: HttpUrl): Boolean =
+    url.host.equals(LzuEndpoints.SSO_HOST, ignoreCase = true)

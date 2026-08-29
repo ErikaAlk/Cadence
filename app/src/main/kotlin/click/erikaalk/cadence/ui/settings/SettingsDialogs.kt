@@ -25,7 +25,9 @@ import click.erikaalk.cadence.designsystem.CadenceType
 import click.erikaalk.cadence.designsystem.cadenceColors
 import click.erikaalk.cadence.graph
 import click.erikaalk.cadence.model.Semester
+import click.erikaalk.cadence.model.NormalizedSchedule
 import click.erikaalk.cadence.provider.ProviderError
+import click.erikaalk.cadence.provider.ProviderLog
 import click.erikaalk.cadence.provider.ProviderResult
 import click.erikaalk.cadence.provider.lzu.LzuProvider
 import kotlinx.coroutines.Dispatchers
@@ -162,7 +164,19 @@ private suspend fun buildReport(graph: CadenceGraph): String {
     val provider = graph.registry[providerId] ?: return "没有找到 Provider"
     val session = graph.authStore.load(providerId) ?: return "还没有登录"
 
-    return when (val result = provider.fetchSchedule(session)) {
+    ProviderLog.clearRecent()
+    return describe(provider.fetchSchedule(session)) + trace()
+}
+
+/** 请求实际走到哪一步。只有 host + path，没有 query、没有 cookie。 */
+private fun trace(): String {
+    val lines = ProviderLog.recent()
+    if (lines.isEmpty()) return ""
+    return "\n\n请求轨迹：\n" + lines.joinToString("\n") { "  " + it }
+}
+
+private fun describe(result: ProviderResult<NormalizedSchedule>): String {
+    return when (result) {
         is ProviderResult.Success -> {
             val schedule = result.value
             buildString {

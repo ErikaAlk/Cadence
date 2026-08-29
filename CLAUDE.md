@@ -128,6 +128,10 @@ BroadcastReceiver 都能直接 `applicationContext.graph` 拿到，够用且没�
   按 path 匹配拿不到它），否则登录成功也存不下会话。
   `sso.lzu.edu.cn` 上另有一个同名 `JSESSIONID`，收集时只收 `cookieDomains` 内的域，
   别让它盖掉教务那个。查询集合见 `LoginActivity` 的 `cookieQueryUrls`（有单测）。
+- **会话失效的判据只有「Location 指向 `sso.lzu.edu.cn`」这一条**，别再加
+  「路径含 `/login`」：登录入口 `/academic/login/lzu/loginIds6Valid.jsp` 就在教务域里，
+  已登录的会话经过它是正常跳转，算成失效会让同步在第一跳就死掉（v0.1.6 修的就是这个）。
+  判定在 `LzuHttp` 的 `isAuthRedirect`，有回归测试钉着。
 
 ## 五、OPPO 流体云：实测事实（2026-08-28）
 
