@@ -84,36 +84,44 @@ class LzuProvider(
      * 找到课表页。
      *
      * 首页是 frameset，菜单在子 frame 里，课表还要再点一层
-     * （「本学期课表」→「个人课表」），所以这里一层层跟过去：
-     * 每页收集 frame、含「课表」的链接、以及源码里直接出现的 `showTimetable.do`
-     * （那个按钮的地址是 JS 拼的，`<a href>` 抓不到）。
+     * （「本学期课表」→「个人课表」），所以是顺着链接找过去的。
      *
-     * 请求量有上限（[MAX_DEPTH] / [MAX_PAGES]）——找不到就算了，别把学校刷一遍。
+     * **不按层走，按可能性走**：一旦在某页上看到 `showTimetable.do`，下一个请求就是它。
+     * 按层走会出事——实测「本学期课表」页在第 4 层才出现，那两个课表地址是在第 4 层
+     * 末尾发现的，深度一到就停了，发现了却没请求（v0.1.7 卡在这里）。
+     *
+     * 总请求数有上限（[MAX_PAGES]）：找不到就算了，别把学校刷一遍。
      */
     private fun locateSchedulePage(session: ProviderSession): ProviderResult<LzuHttp.Page> {
         val visited = mutableSetOf<String>()
-        var frontier = listOf(LzuEndpoints.HOME)
+        // 三档，越像课表越先请求：课表地址 → 菜单里含「课表」的链接 → frame 之类的结构页
+        val timetable = ArrayDeque<String>()
+        val menu = ArrayDeque<String>()
+        val structure = ArrayDeque<String>(listOf(LzuEndpoints.HOME))
         var lastFailure: ProviderResult.Failure? = null
 
-        repeat(MAX_DEPTH) {
-            val next = mutableListOf<String>()
-            for (url in frontier) {
-                if (visited.size >= MAX_PAGES) break
-                if (!visited.add(url)) continue
-                when (val page = http.get(url, session)) {
-                    // 登录态没了就直接往上报，别继续试一堆路径把学校请求量刷上去
-                    is ProviderResult.Failure -> {
-                        if (page.error is ProviderError.AuthExpired) return page
-                        lastFailure = page
-                    }
+        while (visited.size < MAX_PAGES) {
+            val url = timetable.removeFirstOrNull()
+                ?: menu.removeFirstOrNull()
+                ?: structure.removeFirstOrNull()
+                ?: break
+            if (!visited.add(url)) continue
 
-                    is ProviderResult.Success -> {
-                        if (looksLikeSchedule(page.value.html)) return page
-                        next += followables(page.value)
-                    }
+            when (val page = http.get(url, session)) {
+                // 登录态没了就直接往上报，别继续试一堆路径把学校请求量刷上去
+                is ProviderResult.Failure -> {
+                    if (page.error is ProviderError.AuthExpired) return page
+                    lastFailure = page
+                }
+
+                is ProviderResult.Success -> {
+                    if (looksLikeSchedule(page.value.html)) return page
+                    val found = followables(page.value)
+                    timetable += found.timetable
+                    menu += found.menu
+                    structure += found.structure
                 }
             }
-            frontier = next.filterNot { it in visited }
         }
 
         for (url in LzuEndpoints.SCHEDULE_CANDIDATES) {
@@ -132,23 +140,37 @@ class LzuProvider(
             ?: ProviderResult.Failure(ProviderError.ParseFailed("没有找到课表页面入口"))
     }
 
-    /** 这一页上值得继续跟的地址，课表页排最前面。 */
-    private fun followables(page: LzuHttp.Page): List<String> {
-        val doc = Jsoup.parse(page.html, page.url)
-        val frames = doc.select("frame[src], iframe[src]").map { it.absUrl("src") }
-        val links = doc.select("a[href]")
-            .filter { it.text().contains("课表") }
-            .map { it.absUrl("href") }
+    private data class Followables(
+        val timetable: List<String>,
+        val menu: List<String>,
+        val structure: List<String>,
+    )
 
-        val all = (timetableUrlsIn(page.html, page.url) + links + frames)
-            .filter { it.startsWith(LzuEndpoints.BASE) }
-            .distinct()
-        if (all.isNotEmpty()) {
-            ProviderLog.d(TAG, "从 " + pathOf(page.url) + " 跟进 " + all.size + " 个地址")
-            all.take(LOG_LINKS).forEach { ProviderLog.d(TAG, "  → " + pathOf(it)) }
+    /** 这一页上值得继续跟的地址，按「像不像课表」分三档。 */
+    private fun followables(page: LzuHttp.Page): Followables {
+        val doc = Jsoup.parse(page.html, page.url)
+        val found = Followables(
+            timetable = timetableUrlsIn(page.html, page.url).sameSite(),
+            menu = doc.select("a[href]")
+                .filter { it.text().contains("课表") }
+                .map { it.absUrl("href") }
+                .sameSite(),
+            structure = doc.select("frame[src], iframe[src]")
+                .map { it.absUrl("src") }
+                .sameSite(),
+        )
+        val total = found.timetable.size + found.menu.size + found.structure.size
+        if (total > 0) {
+            ProviderLog.d(TAG, "从 " + pathOf(page.url) + " 跟进 " + total + " 个地址")
+            (found.timetable + found.menu + found.structure)
+                .take(LOG_LINKS)
+                .forEach { ProviderLog.d(TAG, "  → " + pathOf(it)) }
         }
-        return all
+        return found
     }
+
+    private fun List<String>.sameSite(): List<String> =
+        filter { it.startsWith(LzuEndpoints.BASE) }.distinct()
 
     /** 日志只留 path：query 里有学号之类的东西。 */
     private fun pathOf(url: String): String = url.toHttpUrlOrNull()?.encodedPath ?: "?"
@@ -160,9 +182,7 @@ class LzuProvider(
         const val PROVIDER_ID = "lzu"
         private const val TAG = "LzuProvider"
 
-        /** 首页 → 菜单 frame → 本学期课表 → 个人课表，四层够到。 */
-        private const val MAX_DEPTH = 4
-        private const val MAX_PAGES = 14
+        private const val MAX_PAGES = 24
         private const val LOG_LINKS = 6
 
     }
