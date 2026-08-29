@@ -8,7 +8,9 @@ import click.erikaalk.cadence.domain.CoursePalette
 import click.erikaalk.cadence.domain.DiffEngine
 import click.erikaalk.cadence.domain.RemoteMerge
 import click.erikaalk.cadence.domain.ScheduleDiff
+import click.erikaalk.cadence.domain.SemesterFit
 import click.erikaalk.cadence.model.AuthState
+import click.erikaalk.cadence.model.NormalizedSchedule
 import click.erikaalk.cadence.model.Course
 import click.erikaalk.cadence.model.CourseSession
 import click.erikaalk.cadence.model.NormalizedCourse
@@ -90,7 +92,13 @@ class SyncCoordinator(
         db.sources().updateAuthState(sourceId, AuthState.CONNECTED.name)
         db.sources().updateLastSync(sourceId, System.currentTimeMillis())
 
-        if (!diff.hasChanges) return SyncOutcome.NoChanges
+        // 周次判断吃 totalWeeks，所以这一步要在"没有变化"之前做：
+        // 课表本身没变、但总周数不够时，照样得把周数顶上去。
+        val weeksGrown = growTotalWeeks(remote)
+        if (!diff.hasChanges) {
+            if (weeksGrown) postCommit.onScheduleChanged()
+            return SyncOutcome.NoChanges
+        }
 
         val conflicts = apply(diff)
         postCommit.onScheduleChanged()
@@ -100,6 +108,22 @@ class SyncCoordinator(
     /**
      * 落库。整个过程在一个事务里，中途失败不会留下半张课表。
      */
+    /**
+     * 课表里出现的最大周次超过学期总周数时，把总周数顶上去。**只扩不缩。**
+     *
+     * 不做的话那几周的课**存在但看不到**：真实课表有排到第 19 周的课，
+     * 而首次启动默认 16 周，界面就只能翻到第 16 周（实测）。
+     * 开学日期不动——那个猜错了得用户自己改，这里没有判断依据。
+     */
+    private suspend fun growTotalWeeks(remote: NormalizedSchedule): Boolean {
+        val maxWeek = SemesterFit.lastWeekOf(remote) ?: return false
+        val semester = repo.activeSemester() ?: return false
+        if (maxWeek <= semester.totalWeeks) return false
+        repo.setActiveSemester(semester.copy(totalWeeks = maxWeek))
+        ProviderLog.d(TAG, "总周数 " + semester.totalWeeks + " → " + maxWeek + "（课表排到那一周）")
+        return true
+    }
+
     private suspend fun apply(diff: ScheduleDiff): List<OverrideConflict> {
         val conflicts = mutableListOf<OverrideConflict>()
         db.withTransaction {
