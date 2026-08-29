@@ -42,6 +42,11 @@ Cadence = 极简、无广告、local-first 的大学课表 App。教务系统只
 9. **不存教务账号密码**。只存后续同步必需的 cookie，且经 Keystore AES-GCM 加密。
    日志里**永不**出现 Cookie / token / 完整认证 header。`ProviderLog` 已做脱敏，走它。
 
+10a. **总周数只扩不缩**：同步后若课表排到的最大周次超过 `totalWeeks`，把它顶上去
+    （`SemesterFit.lastWeekOf` + `SyncCoordinator.growTotalWeeks`）。不做的话那几周的课
+    存在但翻不到——真实课表排到第 19 周，而默认是 16 周。开学日期**不要**自动改，
+    程序没有判断依据。
+
 10. **同步落库后必须走同一条后处理链**（`SchedulePostCommit`）：
     刷新状态 → 更新 Widget → 取消旧提醒 → 重算 → 排新提醒。少一步就会出现
     "调课了但还按老时间提醒"。
