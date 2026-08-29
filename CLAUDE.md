@@ -138,6 +138,9 @@ BroadcastReceiver 都能直接 `applicationContext.graph` 拿到，够用且没�
   `filesDir/last-schedule.html`（`ProviderDebug`，release 不记）。取法：
   `adb exec-out run-as click.erikaalk.cadence cat files/last-schedule.html > x.html`
   （`run-as` 降权后写不了 `/sdcard`，别用重定向 + pull）。
+- **教务按"排课记录"逐条列**：同一格里可能出现同一门课的两段，只有周次不同
+  （形势与政策(1) 周四 3-4 节：一段第9周、一段第11周）。解析器把同天同节次、
+  同地点同教师的合成一条、周次取并集；**地点或教师不同就不合**，那是真的两次安排。
 - 周次写法：`4-19周全周` / `5-19周单周` / `1-18周双周` / `第9周`。
   别用"逐个删修饰词再 parse"那套——删完剩 `4-19全`，`WeekSet.parse` 整串匹配不上，
   会**静默**退化成默认 1-16 周。
