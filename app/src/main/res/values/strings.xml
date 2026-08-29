@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Cadence</string>
+
+    <string name="tab_timetable">课表</string>
+    <string name="tab_settings">设置</string>
+
+    <string name="login_title">登录</string>
+
+    <string name="widget_next_class">下一节课</string>
+    <string name="widget_today">今日课程</string>
+
+    <string name="channel_reminder_name">上课提醒</string>
+    <string name="channel_sync_name">课表更新</string>
+</resources>

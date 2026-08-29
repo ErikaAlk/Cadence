@@ -1,0 +1,186 @@
+package click.erikaalk.cadence.provider.lzu
+
+import click.erikaalk.cadence.model.WeekSet
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.time.DayOfWeek
+
+/**
+ * 解析器的行为约定。用的是照青果教务结构写的样例页面，
+ * 拿到真实页面后应当把真实结构补成新的 fixture，而不是改这些断言去迁就代码。
+ */
+class LzuScheduleParserTest {
+
+    private fun page(body: String) = "<html><head><title>学生个人课表</title></head><body>$body</body></html>"
+
+    private val gridHtml = page(
+        """
+        <table border="1">
+          <tr>
+            <th>节次</th><th>星期一</th><th>星期二</th><th>星期三</th>
+            <th>星期四</th><th>星期五</th><th>星期六</th><th>星期日</th>
+          </tr>
+          <tr>
+            <td>第1-2节</td>
+            <td>高等数学（同济版）A（2）<br>李四<br>1-16周<br>天山堂C102</td>
+            <td>&nbsp;</td>
+            <td>&nbsp;</td>
+            <td>大学物理<br>王五<br>1-16周(单)<br>天山堂A110</td>
+            <td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td>
+          </tr>
+          <tr>
+            <td>第3-4节</td>
+            <td>&nbsp;</td>
+            <td>工程制图<br>赵六<br>1-8周<br>齐云楼302</td>
+            <td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td>
+          </tr>
+        </table>
+        """.trimIndent(),
+    )
+
+    private fun parsed(html: String): List<click.erikaalk.cadence.model.NormalizedCourse> {
+        val outcome = LzuScheduleParser.parse(html)
+        assertTrue("应当解析成功，实际是 $outcome", outcome is LzuScheduleParser.Outcome.Parsed)
+        return (outcome as LzuScheduleParser.Outcome.Parsed).courses
+    }
+
+    @Test
+    fun `解析出三门课`() {
+        val courses = parsed(gridHtml)
+        assertEquals(3, courses.size)
+        assertEquals(
+            setOf("高等数学（同济版）A（2）", "大学物理", "工程制图"),
+            courses.map { it.officialName }.toSet(),
+        )
+    }
+
+    @Test
+    fun `星期与节次落到正确的位置`() {
+        val math = parsed(gridHtml).single { it.officialName.startsWith("高等数学") }.sessions.single()
+        assertEquals(DayOfWeek.MONDAY, math.dayOfWeek)
+        assertEquals(1, math.startPeriod)
+        assertEquals(2, math.endPeriod)
+    }
+
+    @Test
+    fun `教师与教室按特征认出来而不是按顺序`() {
+        val math = parsed(gridHtml).single { it.officialName.startsWith("高等数学") }.sessions.single()
+        assertEquals("李四", math.teacher)
+        assertEquals("天山堂C102", math.location)
+    }
+
+    @Test
+    fun `单周标记生效`() {
+        val physics = parsed(gridHtml).single { it.officialName == "大学物理" }.sessions.single()
+        assertEquals(WeekSet.odd(1, 16), physics.weeks)
+        assertEquals(DayOfWeek.THURSDAY, physics.dayOfWeek)
+    }
+
+    @Test
+    fun `第二行的课不会被第一行挤错星期`() {
+        val drawing = parsed(gridHtml).single { it.officialName == "工程制图" }.sessions.single()
+        assertEquals(DayOfWeek.TUESDAY, drawing.dayOfWeek)
+        assertEquals(3, drawing.startPeriod)
+        assertEquals(4, drawing.endPeriod)
+        assertEquals(WeekSet.range(1, 8), drawing.weeks)
+    }
+
+    @Test
+    fun `rowspan 跨两行时节次要跟着扩到 1 到 4`() {
+        val html = page(
+            """
+            <table>
+              <tr><th>节次</th><th>星期一</th><th>星期二</th><th>星期三</th><th>星期四</th><th>星期五</th></tr>
+              <tr><td>第1-2节</td>
+                  <td rowspan="2">实验课<br>孙七<br>1-16周<br>物理实验中心</td>
+                  <td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td></tr>
+              <tr><td>第3-4节</td>
+                  <td>制图<br>周八<br>1-16周<br>齐云楼101</td>
+                  <td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td></tr>
+            </table>
+            """.trimIndent(),
+        )
+        val courses = parsed(html)
+        val lab = courses.single { it.officialName == "实验课" }.sessions.single()
+        assertEquals(1, lab.startPeriod)
+        assertEquals(4, lab.endPeriod)
+        // 被 rowspan 顶掉一格之后，第二行的课仍然要落在星期二
+        val drawing = courses.single { it.officialName == "制图" }.sessions.single()
+        assertEquals(DayOfWeek.TUESDAY, drawing.dayOfWeek)
+    }
+
+    @Test
+    fun `一格里的单双周两门课要拆开`() {
+        val html = page(
+            """
+            <table>
+              <tr><th>节次</th><th>星期一</th><th>星期二</th><th>星期三</th><th>星期四</th><th>星期五</th></tr>
+              <tr><td>第5-6节</td>
+                  <td>体育<br>赵六<br>1-16周(单)<br>风雨操场<br>
+                      体育选修<br>钱七<br>1-16周(双)<br>体育馆</td>
+                  <td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td></tr>
+            </table>
+            """.trimIndent(),
+        )
+        val courses = parsed(html)
+        assertEquals(2, courses.size)
+        val pe = courses.single { it.officialName == "体育" }.sessions.single()
+        val elective = courses.single { it.officialName == "体育选修" }.sessions.single()
+        assertEquals(WeekSet.odd(1, 16), pe.weeks)
+        assertEquals(WeekSet.even(1, 16), elective.weeks)
+        assertEquals("风雨操场", pe.location)
+        assertEquals("体育馆", elective.location)
+    }
+
+    @Test
+    fun `不连续周次`() {
+        assertEquals(WeekSet.parse("1-3,5,7-9"), LzuScheduleParser.parseWeeks("1-3,5,7-9周"))
+    }
+
+    @Test
+    fun `落到登录页时报的是页面不对而不是没有课`() {
+        val html = """
+            <html><head><title>兰州大学统一身份认证</title></head>
+            <body><form><input type="password" name="pw"></form></body></html>
+        """.trimIndent()
+        val outcome = LzuScheduleParser.parse(html)
+        assertTrue(outcome is LzuScheduleParser.Outcome.NotASchedule)
+    }
+
+    @Test
+    fun `本学期没课与解析失败要分得开`() {
+        val html = page(
+            """
+            <table>
+              <tr><th>节次</th><th>星期一</th><th>星期二</th><th>星期三</th><th>星期四</th><th>星期五</th></tr>
+              <tr><td>第1-2节</td><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td></tr>
+            </table>
+            """.trimIndent(),
+        )
+        assertEquals(LzuScheduleParser.Outcome.NoCourses, LzuScheduleParser.parse(html))
+    }
+
+    @Test
+    fun `页面里没有课表表格时明确报结构不认识`() {
+        val outcome = LzuScheduleParser.parse(page("<div>系统维护中</div>"))
+        assertTrue(outcome is LzuScheduleParser.Outcome.NotASchedule)
+    }
+
+    @Test
+    fun `节次表头不会被当成星期列`() {
+        // 「第一节」里含「一」，收紧前会被认成星期一，整张表错位
+        val html = page(
+            """
+            <table>
+              <tr><th>第一节</th><th>星期一</th><th>星期二</th><th>星期三</th><th>星期四</th><th>星期五</th></tr>
+              <tr><td>第1-2节</td>
+                  <td>高数<br>李四<br>1-16周<br>天山堂C102</td>
+                  <td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td></tr>
+            </table>
+            """.trimIndent(),
+        )
+        val session = parsed(html).single().sessions.single()
+        assertEquals(DayOfWeek.MONDAY, session.dayOfWeek)
+    }
+}

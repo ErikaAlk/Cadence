@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <include domain="database" path="." />
+    <include domain="sharedpref" path="." />
+    <!-- 认证密钥在 Keystore 里，备份出去也解不开；索性连密文一起排除 -->
+    <exclude domain="sharedpref" path="cadence_auth.xml" />
+</full-backup-content>

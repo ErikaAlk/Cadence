@@ -1,0 +1,200 @@
+package click.erikaalk.cadence.ui.settings
+
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import click.erikaalk.cadence.CadenceGraph
+import click.erikaalk.cadence.designsystem.CadenceSpacing
+import click.erikaalk.cadence.designsystem.CadenceType
+import click.erikaalk.cadence.designsystem.cadenceColors
+import click.erikaalk.cadence.graph
+import click.erikaalk.cadence.model.Semester
+import click.erikaalk.cadence.provider.ProviderError
+import click.erikaalk.cadence.provider.ProviderResult
+import click.erikaalk.cadence.provider.lzu.LzuProvider
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.time.LocalDate
+import java.util.UUID
+
+/**
+ * 学期设置。教学周全靠它算，所以放在设置页显眼位置。
+ */
+@Composable
+fun SemesterDialog(onDismiss: () -> Unit) {
+    val graph = LocalContext.current.graph
+    val colors = cadenceColors
+    val scope = rememberCoroutineScope()
+
+    var startDate by remember { mutableStateOf("") }
+    var totalWeeks by remember { mutableStateOf("") }
+    var name by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(Unit) {
+        val current = graph.repository.activeSemester()
+        startDate = current?.firstMonday?.toString() ?: LocalDate.now().toString()
+        totalWeeks = current?.totalWeeks?.toString() ?: CadenceGraph.DEFAULT_TOTAL_WEEKS.toString()
+        name = current?.name ?: "当前学期"
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("学期") },
+        text = {
+            Column {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("名称") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = startDate,
+                    onValueChange = { startDate = it; error = null },
+                    label = { Text("开学日期 2026-09-07") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().padding(top = CadenceSpacing.s),
+                )
+                OutlinedTextField(
+                    value = totalWeeks,
+                    onValueChange = { totalWeeks = it; error = null },
+                    label = { Text("总周数") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().padding(top = CadenceSpacing.s),
+                )
+                error?.let {
+                    Text(
+                        it,
+                        style = CadenceType.footnote,
+                        color = colors.destructive,
+                        modifier = Modifier.padding(top = CadenceSpacing.s),
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                val date = runCatching { LocalDate.parse(startDate.trim()) }.getOrNull()
+                val weeks = totalWeeks.trim().toIntOrNull()
+                if (date == null) {
+                    error = "日期格式应为 2026-09-07"
+                    return@TextButton
+                }
+                if (weeks == null || weeks !in 1..60) {
+                    error = "总周数应在 1 到 60 之间"
+                    return@TextButton
+                }
+                scope.launch {
+                    val current = graph.repository.activeSemester()
+                    graph.repository.setActiveSemester(
+                        Semester(
+                            id = current?.id ?: UUID.randomUUID().toString(),
+                            sourceId = current?.sourceId ?: "local",
+                            remoteTermId = current?.remoteTermId,
+                            name = name.trim().ifBlank { "当前学期" },
+                            startDate = date,
+                            totalWeeks = weeks,
+                            active = true,
+                        ),
+                    )
+                    graph.postCommit.onScheduleChanged()
+                    onDismiss()
+                }
+            }) { Text("保存", color = colors.accent) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+        containerColor = colors.surface,
+    )
+}
+
+/**
+ * 解析诊断（设计需求 §42）。
+ *
+ * 只显示**结构信息**——找到几张表、认出几个星期列、解析出几门课、
+ * 每门课的星期节次。**不显示 cookie，也不保存整页 HTML。**
+ * 学校页面改版之后，这里是第一现场。
+ */
+@Composable
+fun DiagnosticsDialog(onDismiss: () -> Unit) {
+    val graph = LocalContext.current.graph
+    val colors = cadenceColors
+    var report by remember { mutableStateOf("正在读取课表页面…") }
+
+    LaunchedEffect(Unit) {
+        report = withContext(Dispatchers.IO) { buildReport(graph) }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("解析诊断") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text(report, style = CadenceType.secondary, color = colors.label)
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("关闭", color = colors.accent) } },
+        containerColor = colors.surface,
+        modifier = Modifier.padding(vertical = 24.dp),
+    )
+}
+
+private suspend fun buildReport(graph: CadenceGraph): String {
+    val providerId = LzuProvider.PROVIDER_ID
+    val provider = graph.registry[providerId] ?: return "没有找到 Provider"
+    val session = graph.authStore.load(providerId) ?: return "还没有登录"
+
+    return when (val result = provider.fetchSchedule(session)) {
+        is ProviderResult.Success -> {
+            val schedule = result.value
+            buildString {
+                appendLine("解析成功")
+                appendLine("课程数：" + schedule.courses.size)
+                appendLine()
+                schedule.courses.take(20).forEach { c ->
+                    appendLine(c.officialName)
+                    c.sessions.forEach { s ->
+                        appendLine(
+                            "  周" + s.dayOfWeek.value +
+                                " 第" + s.startPeriod + "-" + s.endPeriod + "节" +
+                                " " + s.weeks.format() + "周" +
+                                " " + s.location.orEmpty() +
+                                " " + s.teacher.orEmpty(),
+                        )
+                    }
+                }
+                if (schedule.courses.isEmpty()) {
+                    appendLine("页面能认出来，但这个学期没有课程。")
+                }
+            }
+        }
+
+        is ProviderResult.Failure -> when (val e = result.error) {
+            is ProviderError.ParseFailed -> "页面结构不认识：" + e.detail + "\n\n" +
+                "学校可能改版了。把这条信息发给开发者，改 LzuScheduleParser 即可。"
+
+            ProviderError.AuthExpired -> "登录已失效，请重新登录。"
+            is ProviderError.Network -> "网络不通：" + e.detail
+            is ProviderError.Server -> "学校服务器返回 " + e.code
+            is ProviderError.Unknown -> "未知错误：" + e.detail
+        }
+    }
+}

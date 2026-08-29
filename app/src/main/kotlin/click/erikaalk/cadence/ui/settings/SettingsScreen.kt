@@ -1,0 +1,401 @@
+package click.erikaalk.cadence.ui.settings
+
+import android.content.Intent
+import android.os.Build
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.Dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import click.erikaalk.cadence.BuildConfig
+import click.erikaalk.cadence.data.CadenceSettings
+import click.erikaalk.cadence.data.OffWeekMode
+import click.erikaalk.cadence.data.SyncOutcome
+import click.erikaalk.cadence.designsystem.CadenceSpacing
+import click.erikaalk.cadence.designsystem.CadenceType
+import click.erikaalk.cadence.designsystem.ChoiceRow
+import click.erikaalk.cadence.designsystem.GroupFooter
+import click.erikaalk.cadence.designsystem.InsetGroup
+import click.erikaalk.cadence.designsystem.SectionCaption
+import click.erikaalk.cadence.designsystem.SettingRow
+import click.erikaalk.cadence.designsystem.SwitchRow
+import click.erikaalk.cadence.designsystem.cadenceColors
+import click.erikaalk.cadence.graph
+import click.erikaalk.cadence.model.AuthState
+import click.erikaalk.cadence.model.ScheduleSource
+import click.erikaalk.cadence.model.SourceType
+import click.erikaalk.cadence.reminder.LiveUpdatePresenter
+import click.erikaalk.cadence.ui.login.LoginActivity
+import androidx.glance.appwidget.GlanceAppWidgetManager
+import click.erikaalk.cadence.ui.manual.ManualCourseEditor
+import click.erikaalk.cadence.widget.NextClassWidgetReceiver
+import click.erikaalk.cadence.widget.TodayWidgetReceiver
+import kotlinx.coroutines.launch
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+
+private val SYNC_TIME = DateTimeFormatter.ofPattern("MM-dd HH:mm").withZone(ZoneId.systemDefault())
+
+@Composable
+fun SettingsScreen(topInset: Dp) {
+    val context = LocalContext.current
+    val graph = context.graph
+    val colors = cadenceColors
+    val scope = rememberCoroutineScope()
+    val snackbar = remember { SnackbarHostState() }
+
+    val settings by graph.settings.settings.collectAsStateWithLifecycle(initialValue = CadenceSettings())
+    val sources by graph.repository.observeSources()
+        .collectAsStateWithLifecycle(initialValue = emptyList())
+    val schedule by graph.repository.observeSchedule().collectAsStateWithLifecycle(initialValue = null)
+
+    var showManualEditor by remember { mutableStateOf(false) }
+    var showSemesterEditor by remember { mutableStateOf(false) }
+    var showDiagnostics by remember { mutableStateOf(false) }
+    var syncing by remember { mutableStateOf(false) }
+
+    val loginLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { scope.launch { snackbar.showSnackbar("已连接，可以同步了") } }
+
+    val exportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            runCatching {
+                val json = graph.backup.export()
+                context.contentResolver.openOutputStream(uri)?.use { it.write(json.toByteArray()) }
+            }.onSuccess { snackbar.showSnackbar("已导出") }
+                .onFailure { snackbar.showSnackbar("导出失败：" + it.javaClass.simpleName) }
+        }
+    }
+
+    val importLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            runCatching {
+                val json = context.contentResolver.openInputStream(uri)?.bufferedReader()?.readText()
+                    ?: error("读不到文件")
+                graph.backup.import(json)
+                graph.postCommit.onScheduleChanged()
+            }.onSuccess { snackbar.showSnackbar("已导入") }
+                .onFailure { snackbar.showSnackbar("导入失败，本地课表未改动") }
+        }
+    }
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(colors.background)
+            .padding(top = topInset)
+            .verticalScroll(rememberScrollState()),
+    ) {
+        Text(
+            "设置",
+            style = CadenceType.pageTitle,
+            color = colors.label,
+            modifier = Modifier.padding(horizontal = CadenceSpacing.l, vertical = CadenceSpacing.m),
+        )
+
+        // ── 课表来源 ──
+        SectionCaption("课表来源")
+        val schoolSources = sources.filter { it.sourceType == SourceType.SCHOOL }
+        val sourceRows = buildList<@Composable () -> Unit> {
+            schoolSources.forEach { source ->
+                add {
+                    SettingRow(
+                        title = source.displayName,
+                        subtitle = sourceSubtitle(source),
+                        value = if (syncing) "同步中" else null,
+                        onClick = {
+                            if (source.authState == AuthState.CONNECTED) {
+                                syncing = true
+                                scope.launch {
+                                    val outcome = graph.sync.sync(source.id)
+                                    syncing = false
+                                    snackbar.showSnackbar(describe(outcome))
+                                }
+                            } else {
+                                loginLauncher.launch(LoginActivity.intent(context, source.providerId))
+                            }
+                        },
+                    )
+                }
+            }
+            add { SettingRow("手动添加课程", onClick = { showManualEditor = true }) }
+        }
+        InsetGroup(sourceRows)
+        GroupFooter(
+            if (schoolSources.any { it.authState == AuthState.CONNECTED }) {
+                "点学校名立即同步。自动同步每天一次。"
+            } else {
+                "点学校名在学校自己的页面登录。Cadence 不保存账号密码，只保留同步用的会话。"
+            },
+        )
+
+        schoolSources.filter { it.authState != AuthState.NOT_CONNECTED }.forEach { source ->
+            InsetGroup(
+                listOf(
+                    {
+                        SwitchRow(
+                            "自动同步",
+                            checked = source.syncEnabled,
+                            enabled = source.authState == AuthState.CONNECTED,
+                            onCheckedChange = { on ->
+                                scope.launch { graph.repository.setSyncEnabled(source.id, on) }
+                            },
+                        )
+                    },
+                    {
+                        SettingRow(
+                            "重新登录",
+                            onClick = {
+                                loginLauncher.launch(
+                                    LoginActivity.intent(context, source.providerId, fresh = true),
+                                )
+                            },
+                        )
+                    },
+                    {
+                        SettingRow(
+                            "退出登录",
+                            destructive = true,
+                            onClick = {
+                                scope.launch {
+                                    graph.authStore.clear(source.id)
+                                    graph.repository
+                                        .setAuthState(source.id, AuthState.NOT_CONNECTED)
+                                    snackbar.showSnackbar("已退出登录，本地课表保留")
+                                }
+                            },
+                        )
+                    },
+                    {
+                        SettingRow(
+                            "解析诊断",
+                            enabled = source.authState == AuthState.CONNECTED,
+                            onClick = { showDiagnostics = true },
+                        )
+                    },
+                ),
+                modifier = Modifier.padding(top = CadenceSpacing.s),
+            )
+        }
+
+        // ── 学期 ──
+        SectionCaption("学期")
+        val semester = schedule?.semester
+        InsetGroup(
+            listOf(
+                {
+                    SettingRow(
+                        "开学日期",
+                        value = semester?.firstMonday?.toString() ?: "未设置",
+                        onClick = { showSemesterEditor = true },
+                    )
+                },
+                {
+                    SettingRow(
+                        "总周数",
+                        value = semester?.totalWeeks?.toString()?.plus(" 周") ?: "未设置",
+                        onClick = { showSemesterEditor = true },
+                    )
+                },
+            ),
+        )
+        GroupFooter("教学周从开学日期所在周的周一算起。周次不对时先看这里。")
+
+        // ── 课表显示 ──
+        SectionCaption("课表显示")
+        InsetGroup(
+            listOf(
+                {
+                    ChoiceRow(
+                        "非本周课程淡化",
+                        selected = settings.offWeekMode == OffWeekMode.DIM,
+                        onSelect = { scope.launch { graph.settings.setOffWeekMode(OffWeekMode.DIM) } },
+                    )
+                },
+                {
+                    ChoiceRow(
+                        "非本周课程隐藏",
+                        selected = settings.offWeekMode == OffWeekMode.HIDE,
+                        onSelect = { scope.launch { graph.settings.setOffWeekMode(OffWeekMode.HIDE) } },
+                    )
+                },
+            ),
+        )
+
+        // ── 提醒 ──
+        SectionCaption("提醒")
+        val liveSupported = Build.VERSION.SDK_INT >= LiveUpdatePresenter.LIVE_UPDATE_SDK
+    val liveAllowed = remember { LiveUpdatePresenter(context).isAvailable() }
+        val exactOk = remember { graph.reminders.canScheduleExact() }
+        InsetGroup(
+            listOf(
+                {
+                    SwitchRow(
+                        "上课提醒",
+                        checked = settings.remindersEnabled,
+                        onCheckedChange = { on ->
+                            scope.launch {
+                                graph.settings.setRemindersEnabled(on)
+                                graph.reminders.reschedule()
+                            }
+                        },
+                    )
+                },
+                {
+                    SwitchRow(
+                        "流体云",
+                        subtitle = when {
+                            !liveSupported -> "当前系统不支持，用普通通知"
+                            !liveAllowed -> "系统未允许实时通知，会以普通通知显示"
+                            else -> null
+                        },
+                        checked = settings.liveUpdateEnabled,
+                        enabled = settings.remindersEnabled && liveSupported,
+                        onCheckedChange = { on ->
+                            scope.launch {
+                                graph.settings.setLiveUpdateEnabled(on)
+                                graph.reminders.reschedule()
+                            }
+                        },
+                    )
+                },
+                {
+                    SettingRow(
+                        "精确闹钟",
+                        value = if (exactOk) "已允许" else "去开启",
+                        enabled = !exactOk,
+                        onClick = {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                context.startActivity(
+                                    Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM),
+                                )
+                            }
+                        },
+                    )
+                },
+                {
+                    SettingRow(
+                        "系统流体云设置",
+                        enabled = liveSupported,
+                        onClick = {
+                            runCatching {
+                                context.startActivity(
+                                    Intent(LiveUpdatePresenter.ACTION_PROMOTION_SETTINGS)
+                                        .putExtra("android.provider.extra.APP_PACKAGE", context.packageName),
+                                )
+                            }
+                        },
+                    )
+                },
+            ),
+        )
+        GroupFooter("上课前 30 分钟提醒；如果那时还在上一节课，改成上一节下课前 5 分钟。")
+
+        // ── 小组件 ──
+        SectionCaption("小组件")
+        InsetGroup(
+            listOf(
+                {
+                    SettingRow(
+                        "下一节课",
+                        value = "添加到桌面",
+                        onClick = {
+                            scope.launch {
+                                val ok = GlanceAppWidgetManager(context)
+                                    .requestPinGlanceAppWidget(NextClassWidgetReceiver::class.java)
+                                if (!ok) snackbar.showSnackbar("当前桌面不支持一键添加，请长按桌面添加")
+                            }
+                        },
+                    )
+                },
+                {
+                    SettingRow(
+                        "今日课程",
+                        value = "添加到桌面",
+                        onClick = {
+                            scope.launch {
+                                val ok = GlanceAppWidgetManager(context)
+                                    .requestPinGlanceAppWidget(TodayWidgetReceiver::class.java)
+                                if (!ok) snackbar.showSnackbar("当前桌面不支持一键添加，请长按桌面添加")
+                            }
+                        },
+                    )
+                },
+            ),
+        )
+
+        // ── 数据 ──
+        SectionCaption("数据")
+        InsetGroup(
+            listOf(
+                { SettingRow("导出到文件", onClick = { exportLauncher.launch("cadence-课表.json") }) },
+                { SettingRow("从文件导入", onClick = { importLauncher.launch(arrayOf("application/json")) }) },
+            ),
+        )
+        GroupFooter("导出内容不含登录信息。导入会覆盖当前全部课程。")
+
+        // ── 关于 ──
+        SectionCaption("关于")
+        InsetGroup(
+            listOf(
+                { SettingRow("Cadence", value = BuildConfig.VERSION_NAME) },
+                { SettingRow("开源协议", value = "MIT") },
+            ),
+        )
+
+        Column(Modifier.padding(CadenceSpacing.xl)) { SnackbarHost(snackbar) }
+    }
+
+    if (showManualEditor) {
+        ManualCourseEditor(onDismiss = { showManualEditor = false })
+    }
+    if (showSemesterEditor) {
+        SemesterDialog(onDismiss = { showSemesterEditor = false })
+    }
+    if (showDiagnostics) {
+        DiagnosticsDialog(onDismiss = { showDiagnostics = false })
+    }
+}
+
+private fun sourceSubtitle(source: ScheduleSource): String {
+    val state = when (source.authState) {
+        AuthState.CONNECTED -> "已登录"
+        AuthState.AUTH_EXPIRED -> "登录已失效"
+        AuthState.NOT_CONNECTED -> "未登录"
+        AuthState.NOT_REQUIRED -> "无需登录"
+    }
+    val last = source.lastSyncTime?.let { "上次同步 " + SYNC_TIME.format(it) } ?: "从未同步"
+    return "$state · $last"
+}
+
+private fun describe(outcome: SyncOutcome): String = when (outcome) {
+    SyncOutcome.NoChanges -> "课表没有变化"
+    is SyncOutcome.Applied -> outcome.diff.summaryLines(limit = 2).joinToString("；").ifBlank { "已更新" }
+    SyncOutcome.AuthExpired -> "登录已失效，请重新登录"
+    SyncOutcome.NotConnected -> "还没有登录"
+    is SyncOutcome.Failed -> "同步失败，本地课表保持不变"
+}

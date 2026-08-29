@@ -1,0 +1,199 @@
+package click.erikaalk.cadence.domain
+
+import click.erikaalk.cadence.model.Course
+import click.erikaalk.cadence.model.CourseSession
+import click.erikaalk.cadence.model.CourseWithSessions
+import click.erikaalk.cadence.model.NormalizedCourse
+import click.erikaalk.cadence.model.NormalizedSchedule
+import click.erikaalk.cadence.model.NormalizedSession
+import click.erikaalk.cadence.model.WeekSet
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.time.DayOfWeek
+
+class DiffEngineTest {
+
+    private fun local(
+        id: String,
+        name: String,
+        remoteId: String? = id,
+        sourceId: String = "lzu",
+        sessions: List<CourseSession> = emptyList(),
+    ) = CourseWithSessions(
+        Course(id = id, sourceId = sourceId, sourceCourseId = remoteId, officialName = name),
+        sessions,
+    )
+
+    private fun localSession(
+        id: String,
+        courseId: String,
+        day: DayOfWeek = DayOfWeek.MONDAY,
+        start: Int = 1,
+        end: Int = 2,
+        weeks: WeekSet = WeekSet.range(1, 16),
+        location: String? = "天山堂 C102",
+        teacher: String? = "张三",
+        remoteId: String? = id,
+    ) = CourseSession(id, courseId, remoteId, day, start, end, weeks, teacher, location)
+
+    private fun remoteSession(
+        day: DayOfWeek = DayOfWeek.MONDAY,
+        start: Int = 1,
+        end: Int = 2,
+        weeks: WeekSet = WeekSet.range(1, 16),
+        location: String? = "天山堂 C102",
+        teacher: String? = "张三",
+        remoteId: String? = null,
+    ) = NormalizedSession(remoteId, day, start, end, weeks, teacher, location)
+
+    private fun remote(vararg courses: NormalizedCourse) =
+        NormalizedSchedule("lzu", null, courses.toList())
+
+    @Test
+    fun `完全一致时没有变化`() {
+        val l = listOf(local("c1", "工程制图", sessions = listOf(localSession("s1", "c1"))))
+        val r = remote(NormalizedCourse("c1", "工程制图", listOf(remoteSession(remoteId = "s1"))))
+        val d = DiffEngine.diff(l, r)
+        assertFalse(d.hasChanges)
+        assertEquals(1, d.unchangedCourseCount)
+    }
+
+    @Test
+    fun `新增课程`() {
+        val d = DiffEngine.diff(
+            emptyList(),
+            remote(NormalizedCourse("c1", "大学物理实验", listOf(remoteSession()))),
+        )
+        assertEquals(1, d.addedCourses.size)
+        assertEquals("大学物理实验", d.addedCourses.single().officialName)
+        assertTrue(d.summaryLines().contains("新增：大学物理实验"))
+    }
+
+    @Test
+    fun `远端消失的课程被标记为移除`() {
+        val l = listOf(local("c1", "已经退掉的课"))
+        val d = DiffEngine.diff(l, remote())
+        assertEquals(1, d.removedCourses.size)
+        assertTrue(d.summaryLines().contains("移除：已经退掉的课"))
+    }
+
+    @Test
+    fun `手动课程不参与教务同步的移除`() {
+        val l = listOf(
+            local("m1", "自习", remoteId = null, sourceId = Course.SOURCE_MANUAL),
+            local("c1", "工程制图"),
+        )
+        val d = DiffEngine.diff(l, remote(NormalizedCourse("c1", "工程制图", emptyList())))
+        assertTrue("手动课程绝不能因为教务里没有就被删", d.removedCourses.none { it.isManual })
+    }
+
+    @Test
+    fun `换教室被识别成同一节课的修改`() {
+        val l = listOf(local("c1", "工程制图", sessions = listOf(localSession("s1", "c1", location = "天山堂 C102"))))
+        val r = remote(
+            NormalizedCourse("c1", "工程制图", listOf(remoteSession(remoteId = "s1", location = "天山堂 C104"))),
+        )
+        val d = DiffEngine.diff(l, r)
+        assertEquals(1, d.changedCourses.size)
+        val change = d.changedCourses.single().changedSessions.single()
+        assertEquals(1, change.changes.size)
+        assertEquals("教室", change.changes.single().field)
+        assertEquals("天山堂 C102", change.changes.single().from)
+        assertEquals("天山堂 C104", change.changes.single().to)
+        assertTrue(d.summaryLines().any { it.contains("天山堂 C102 → 天山堂 C104") })
+    }
+
+    @Test
+    fun `没有远端 session ID 时靠相似度认出同一节课`() {
+        val l = listOf(
+            local(
+                "c1", "理论力学",
+                sessions = listOf(localSession("s1", "c1", remoteId = null, location = "A110")),
+            ),
+        )
+        val r = remote(
+            NormalizedCourse("c1", "理论力学", listOf(remoteSession(remoteId = null, location = "A601"))),
+        )
+        val d = DiffEngine.diff(l, r)
+        assertEquals("应当是一次修改而不是一删一增", 1, d.changedCourses.single().changedSessions.size)
+        assertTrue(d.changedCourses.single().addedSessions.isEmpty())
+        assertTrue(d.changedCourses.single().removedSessions.isEmpty())
+    }
+
+    @Test
+    fun `星期都变了就当成一删一增而不是硬配`() {
+        val l = listOf(
+            local("c1", "理论力学", sessions = listOf(localSession("s1", "c1", DayOfWeek.MONDAY, remoteId = null))),
+        )
+        val r = remote(
+            NormalizedCourse(
+                "c1", "理论力学",
+                listOf(remoteSession(DayOfWeek.FRIDAY, start = 7, end = 8, location = "别的楼", teacher = "李四")),
+            ),
+        )
+        val d = DiffEngine.diff(l, r)
+        val c = d.changedCourses.single()
+        assertEquals(1, c.addedSessions.size)
+        assertEquals(1, c.removedSessions.size)
+        assertTrue(c.changedSessions.isEmpty())
+    }
+
+    @Test
+    fun `调课改星期时靠远端 ID 仍然认得出是同一节`() {
+        val l = listOf(
+            local("c1", "理论力学", sessions = listOf(localSession("s1", "c1", DayOfWeek.MONDAY))),
+        )
+        val r = remote(
+            NormalizedCourse("c1", "理论力学", listOf(remoteSession(DayOfWeek.FRIDAY, remoteId = "s1"))),
+        )
+        val d = DiffEngine.diff(l, r)
+        val change = d.changedCourses.single().changedSessions.single()
+        assertEquals("星期", change.changes.single().field)
+        assertEquals("周一", change.changes.single().from)
+        assertEquals("周五", change.changes.single().to)
+    }
+
+    @Test
+    fun `周次变化会被记录`() {
+        val l = listOf(
+            local("c1", "高等数学", sessions = listOf(localSession("s1", "c1", weeks = WeekSet.range(1, 16)))),
+        )
+        val r = remote(
+            NormalizedCourse(
+                "c1", "高等数学",
+                listOf(remoteSession(remoteId = "s1", weeks = WeekSet.range(1, 8))),
+            ),
+        )
+        val d = DiffEngine.diff(l, r)
+        val change = d.changedCourses.single().changedSessions.single().changes.single()
+        assertEquals("周次", change.field)
+        assertEquals("1-16 周", change.from)
+        assertEquals("1-8 周", change.to)
+    }
+
+    @Test
+    fun `没有远端 ID 时按课程名匹配`() {
+        val l = listOf(local("c1", "工程制图", remoteId = null, sessions = listOf(localSession("s1", "c1"))))
+        val r = remote(NormalizedCourse(null, "工程制图", listOf(remoteSession(remoteId = null))))
+        val d = DiffEngine.diff(l, r)
+        assertFalse(d.hasChanges)
+    }
+
+    @Test
+    fun `别的来源的课程不参与本次同步的 diff`() {
+        val l = listOf(local("x1", "别家的课", sourceId = "other"))
+        val d = DiffEngine.diff(l, remote())
+        assertTrue(d.removedCourses.isEmpty())
+    }
+
+    @Test
+    fun `摘要超过上限时收拢成一句`() {
+        val courses = (1..10).map { NormalizedCourse("c$it", "课程$it", emptyList()) }
+        val d = DiffEngine.diff(emptyList(), remote(*courses.toTypedArray()))
+        val lines = d.summaryLines(limit = 3)
+        assertEquals(4, lines.size)
+        assertEquals("等 10 项变化", lines.last())
+    }
+}

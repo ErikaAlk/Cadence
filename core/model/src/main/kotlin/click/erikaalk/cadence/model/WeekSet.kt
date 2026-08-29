@@ -1,0 +1,106 @@
+package click.erikaalk.cadence.model
+
+/**
+ * 任意周次集合，内部是位集：第 n 位代表第 n 教学周（周次从 1 起）。
+ *
+ * 真实课表会出现 1-8 周、单周、双周、1-3,5,7-9 这类任意组合，
+ * 所以这里不允许退化成 startWeek + endWeek。
+ */
+@JvmInline
+value class WeekSet(val bits: Long) {
+
+    operator fun contains(week: Int): Boolean =
+        week in 1..MAX_WEEK && ((bits ushr (week - 1)) and 1L) == 1L
+
+    val isEmpty: Boolean get() = bits == 0L
+    val isNotEmpty: Boolean get() = bits != 0L
+    val count: Int get() = java.lang.Long.bitCount(bits)
+
+    fun toList(): List<Int> = (1..MAX_WEEK).filter { it in this }
+
+    fun firstWeek(): Int? = toList().firstOrNull()
+    fun lastWeek(): Int? = toList().lastOrNull()
+
+    operator fun plus(other: WeekSet): WeekSet = WeekSet(bits or other.bits)
+    operator fun minus(other: WeekSet): WeekSet = WeekSet(bits and other.bits.inv())
+    infix fun intersect(other: WeekSet): WeekSet = WeekSet(bits and other.bits)
+
+    fun withWeek(week: Int, present: Boolean): WeekSet =
+        if (week !in 1..MAX_WEEK) this
+        else if (present) WeekSet(bits or (1L shl (week - 1)))
+        else WeekSet(bits and (1L shl (week - 1)).inv())
+
+    /** 是否只落在单周上，且至少两个周次——只有一个周次时说「单周」没有意义。 */
+    fun isOddOnly(): Boolean = toList().let { list -> list.size >= 2 && list.all { it % 2 == 1 } }
+
+    fun isEvenOnly(): Boolean = toList().let { list -> list.size >= 2 && list.all { it % 2 == 0 } }
+
+    /** 连续区间压缩成 1-8,10,12-16 这种形式。 */
+    fun format(): String {
+        val weeks = toList()
+        if (weeks.isEmpty()) return ""
+        val parts = mutableListOf<String>()
+        var start = weeks.first()
+        var prev = start
+        for (w in weeks.drop(1)) {
+            if (w == prev + 1) {
+                prev = w
+                continue
+            }
+            parts += if (start == prev) "$start" else "$start-$prev"
+            start = w
+            prev = w
+        }
+        parts += if (start == prev) "$start" else "$start-$prev"
+        return parts.joinToString(",")
+    }
+
+    override fun toString(): String = format()
+
+    companion object {
+        /** 位集用一个 Long，留 60 周足够——没有哪个学期上得了 60 周。 */
+        const val MAX_WEEK = 60
+
+        val EMPTY = WeekSet(0L)
+
+        fun of(weeks: Iterable<Int>): WeekSet {
+            var bits = 0L
+            for (w in weeks) if (w in 1..MAX_WEEK) bits = bits or (1L shl (w - 1))
+            return WeekSet(bits)
+        }
+
+        fun of(vararg weeks: Int): WeekSet = of(weeks.asIterable())
+
+        fun range(from: Int, to: Int): WeekSet = of(from..to)
+
+        fun odd(from: Int, to: Int): WeekSet = of((from..to).filter { it % 2 == 1 })
+
+        fun even(from: Int, to: Int): WeekSet = of((from..to).filter { it % 2 == 0 })
+
+        /**
+         * 解析 1-8,10,12-16 这类文本。无法识别的片段直接跳过——
+         * 教务系统出现脏数据时，宁可少认几周，也不要整条记录崩掉。
+         */
+        fun parse(text: String): WeekSet {
+            var bits = 0L
+            for (raw in text.split(',', '，', ';', '；')) {
+                val part = raw.trim()
+                if (part.isEmpty()) continue
+                val m = RANGE.matchEntire(part)
+                if (m != null) {
+                    val a = m.groupValues[1].toIntOrNull() ?: continue
+                    val b = m.groupValues[2].toIntOrNull() ?: continue
+                    for (w in minOf(a, b)..maxOf(a, b)) {
+                        if (w in 1..MAX_WEEK) bits = bits or (1L shl (w - 1))
+                    }
+                } else {
+                    val w = part.toIntOrNull() ?: continue
+                    if (w in 1..MAX_WEEK) bits = bits or (1L shl (w - 1))
+                }
+            }
+            return WeekSet(bits)
+        }
+
+        private val RANGE = Regex("""(\d+)\s*[-\u2013~\u81f3]\s*(\d+)""")
+    }
+}

@@ -1,0 +1,174 @@
+package click.erikaalk.cadence
+
+import android.app.Application
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.content.Context
+import android.util.Log
+import click.erikaalk.cadence.data.AuthStore
+import click.erikaalk.cadence.data.ScheduleBackup
+import click.erikaalk.cadence.data.ScheduleRepository
+import click.erikaalk.cadence.data.SettingsStore
+import click.erikaalk.cadence.data.SyncCoordinator
+import click.erikaalk.cadence.data.db.CadenceDatabase
+import click.erikaalk.cadence.model.AuthState
+import click.erikaalk.cadence.model.PeriodDefinition
+import click.erikaalk.cadence.model.PeriodSchedule
+import click.erikaalk.cadence.model.ScheduleSource
+import click.erikaalk.cadence.model.Semester
+import click.erikaalk.cadence.model.SourceType
+import click.erikaalk.cadence.provider.ProviderLog
+import click.erikaalk.cadence.provider.ProviderRegistry
+import click.erikaalk.cadence.provider.lzu.LzuProvider
+import click.erikaalk.cadence.reminder.ReminderScheduler
+import click.erikaalk.cadence.sync.AppPostCommit
+import click.erikaalk.cadence.sync.SyncScheduler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import java.time.DayOfWeek
+import java.time.LocalDate
+import java.time.LocalTime
+import java.util.UUID
+
+/**
+ * 手写依赖容器。不上 Hilt：Widget / Worker / Receiver 直接
+ * `context.graph` 就能拿到，够用，也没有注解处理的构建开销。
+ */
+class CadenceGraph(private val app: Application) {
+
+    internal val database: CadenceDatabase by lazy { CadenceDatabase.create(app) }
+
+    /** v1 只注册兰大一个。以后加学校就在这个列表里加一行。 */
+    val registry: ProviderRegistry by lazy { ProviderRegistry(listOf(LzuProvider())) }
+
+    private val periodsBySource: Map<String, PeriodSchedule> by lazy {
+        registry.all.mapNotNull { p ->
+            p.defaultPeriodSchedule()?.let { p.metadata.providerId to it }
+        }.toMap()
+    }
+
+    val defaultPeriods: PeriodSchedule by lazy {
+        periodsBySource.values.firstOrNull() ?: FALLBACK_PERIODS
+    }
+
+    val repository: ScheduleRepository by lazy {
+        ScheduleRepository(database, defaultPeriods, periodsBySource)
+    }
+
+    val backup: ScheduleBackup by lazy { ScheduleBackup(database) }
+    val settings: SettingsStore by lazy { SettingsStore(app) }
+    val authStore: AuthStore by lazy { AuthStore(app) }
+    val reminders: ReminderScheduler by lazy { ReminderScheduler(app, this) }
+    val postCommit: AppPostCommit by lazy { AppPostCommit(app, this) }
+
+    val sync: SyncCoordinator by lazy {
+        SyncCoordinator(database, repository, registry, authStore, postCommit)
+    }
+
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    /**
+     * 首次启动：建好来源，并给一个默认学期，让用户打开就能看到课表。
+     * 开学日期默认取本周一——不对的话在设置里改，页头的日期范围一眼能看出来。
+     */
+    suspend fun bootstrap() {
+        registry.all.forEach { provider ->
+            repository.ensureSource(
+                ScheduleSource(
+                    id = provider.metadata.providerId,
+                    providerId = provider.metadata.providerId,
+                    displayName = provider.metadata.displayName,
+                    sourceType = SourceType.SCHOOL,
+                    authState = if (authStore.hasSession(provider.metadata.providerId)) {
+                        AuthState.CONNECTED
+                    } else {
+                        AuthState.NOT_CONNECTED
+                    },
+                ),
+            )
+        }
+        repository.ensureSource(ScheduleRepository.manualSource())
+
+        if (repository.activeSemester() == null) {
+            val today = LocalDate.now()
+            repository.setActiveSemester(
+                Semester(
+                    id = UUID.randomUUID().toString(),
+                    sourceId = "local",
+                    remoteTermId = null,
+                    name = "当前学期",
+                    startDate = today.minusDays((today.dayOfWeek.value - DayOfWeek.MONDAY.value).toLong()),
+                    totalWeeks = DEFAULT_TOTAL_WEEKS,
+                    active = true,
+                ),
+            )
+        }
+    }
+
+    companion object {
+        const val DEFAULT_TOTAL_WEEKS = 16
+
+        /** 一个 provider 都没有时的兜底作息，正常跑不到。 */
+        private val FALLBACK_PERIODS = PeriodSchedule(
+            id = "fallback",
+            name = "默认作息",
+            periods = (1..12).map {
+                val start = LocalTime.of(8, 0).plusMinutes(((it - 1) * 55).toLong())
+                PeriodDefinition(it, start, start.plusMinutes(45))
+            },
+        )
+    }
+}
+
+class CadenceApp : Application() {
+
+    lateinit var graph: CadenceGraph
+        private set
+
+    override fun onCreate() {
+        super.onCreate()
+        graph = CadenceGraph(this)
+
+        // 日志出口带脱敏，Provider 层不许直接用 Log
+        ProviderLog.install { tag, message, error ->
+            if (error != null) Log.w(tag, message, error) else Log.d(tag, message)
+        }
+
+        createNotificationChannels()
+
+        graph.scope.launch {
+            graph.bootstrap()
+            graph.reminders.reschedule()
+            SyncScheduler.ensureDailySync(this@CadenceApp)
+        }
+    }
+
+    private fun createNotificationChannels() {
+        val manager = getSystemService(NotificationManager::class.java)
+        manager.createNotificationChannel(
+            // 流体云要求 channel 不能是 IMPORTANCE_MIN
+            NotificationChannel(
+                CHANNEL_REMINDER,
+                getString(R.string.channel_reminder_name),
+                NotificationManager.IMPORTANCE_HIGH,
+            ).apply { setShowBadge(false) },
+        )
+        manager.createNotificationChannel(
+            NotificationChannel(
+                CHANNEL_SYNC,
+                getString(R.string.channel_sync_name),
+                NotificationManager.IMPORTANCE_LOW,
+            ).apply { setShowBadge(false) },
+        )
+    }
+
+    companion object {
+        const val CHANNEL_REMINDER = "class_reminder"
+        const val CHANNEL_SYNC = "schedule_sync"
+    }
+}
+
+val Context.graph: CadenceGraph
+    get() = (applicationContext as CadenceApp).graph
