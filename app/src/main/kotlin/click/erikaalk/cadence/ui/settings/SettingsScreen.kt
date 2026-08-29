@@ -1,5 +1,6 @@
 package click.erikaalk.cadence.ui.settings
 
+import android.app.Activity
 import android.content.Intent
 import android.os.Build
 import android.provider.Settings
@@ -73,9 +74,19 @@ fun SettingsScreen(topInset: Dp, bottomInset: Dp) {
     var showDiagnostics by remember { mutableStateOf(false) }
     var syncing by remember { mutableStateOf(false) }
 
+    // 登录页只有真的拿到会话才 setResult(RESULT_OK)。不看 resultCode 的话，
+    // 用户中途返回、或者认证链断在半路，也会被告知"已连接"。
     val loginLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
-    ) { scope.launch { snackbar.showSnackbar("已连接，可以同步了") } }
+    ) { result ->
+        scope.launch {
+            if (result.resultCode == Activity.RESULT_OK) {
+                snackbar.showSnackbar("已连接，可以同步了")
+            } else {
+                snackbar.showSnackbar("没有登录成功，会话没保存")
+            }
+        }
+    }
 
     val exportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/json"),

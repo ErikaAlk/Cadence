@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.webkit.CookieManager
+import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.ComponentActivity
@@ -39,6 +40,21 @@ class LoginActivity : ComponentActivity() {
             settings.domStorageEnabled = true
             // 统一身份认证页有动态防护，需要正常的浏览器行为，别改 UA
             webViewClient = object : WebViewClient() {
+                /**
+                 * 有的教务把 CAS 的 service 参数写死成 http，认证通过后就往明文地址回跳。
+                 * Android 9+ 默认禁明文，那一跳直接死在 ERR_CLEARTEXT_NOT_PERMITTED 上——
+                 * 页面停在错误页，ticket 没人消费，登录等于没做。
+                 * 这里把主框架的 http 导航升级成 https 再走（站点本来也是 301 到 https）。
+                 */
+                override fun shouldOverrideUrlLoading(
+                    view: WebView,
+                    request: WebResourceRequest,
+                ): Boolean {
+                    val https = httpsUpgrade(request) ?: return false
+                    view.loadUrl(https)
+                    return true
+                }
+
                 override fun onPageFinished(view: WebView, url: String) {
                     if (finished) return
                     if (!provider.auth.isLoginComplete(url)) return
@@ -58,6 +74,16 @@ class LoginActivity : ComponentActivity() {
         }
         setContentView(webView)
         webView.loadUrl(provider.metadata.loginUrl)
+    }
+
+    /** 只升级默认端口的主框架导航：自定义端口的 http 服务多半没有同端口的 https。 */
+    private fun httpsUpgrade(request: WebResourceRequest): String? {
+        if (!request.isForMainFrame) return null
+        val url = request.url
+        if (!"http".equals(url.scheme, ignoreCase = true)) return null
+        if (url.port != -1 && url.port != 80) return null
+        val host = url.host ?: return null
+        return url.buildUpon().scheme("https").encodedAuthority(host).build().toString()
     }
 
     private fun readCookies(domains: List<String>): Map<String, String> {

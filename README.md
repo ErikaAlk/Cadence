@@ -12,7 +12,7 @@
 
 ---
 
-## 当前状态（v0.1.0，2026-08-29）
+## 当前状态（v0.1.4，2026-08-29）
 
 真机验证过的（一加 Ace 3 Pro / ColorOS 16 / Android 16）：
 
@@ -95,6 +95,11 @@ class MyUniversityProvider : SchoolProvider {
 - **教务域本身没有这层防护**，所以拿到 `JSESSIONID` 之后交给 OkHttp 拉数据就行，
   不需要在后台偷偷开隐形 WebView。
 - 课表入口是**先抓菜单、按链接文字找**，找不到才退回已知候选路径；不硬编码一个猜来的 URL。
+- **教务给 CAS 的 `service` 参数写死是 http**，哪怕登录页是用 https 打开的：
+  `Location: https://sso.lzu.edu.cn/login?service=http%3A%2F%2Fjwk.lzu.edu.cn%2F…`。
+  于是认证通过后 CAS 往明文地址回跳，Android 9+ 默认禁明文，登录链断在最后一跳
+  （`net::ERR_CLEARTEXT_NOT_PERMITTED`）。登录 WebView 因此把主框架的 http 导航升级成 https
+  ——站点自己也是 301 到 https，比开明文流量干净。
 
 ## 流体云：外部依赖说清楚
 
@@ -175,3 +180,5 @@ Gradle 8.14 / AGP 8.12.1 / Kotlin 2.2.20 / KSP 2.2.20-2.0.4 / Compose BOM 2025.1
   设置里那两个入口在 AOSP 系桌面正常；在 ColorOS 上请长按桌面 → 桌面组件 → Cadence。
 - 悬浮底栏的高斯模糊需要 **API 31+**（RenderEffect），更老的系统自动退回接近不透明的纯色。
 - 学期开学日期首次是自动猜的（本周一），第一次用需要去设置里改对。
+- 登录成功的判据仍是「落回教务自己的页面 + 拿得到 `JSESSIONID`」，没有再回请求一次确认登录态。
+  真机跑通同步之前，这条判据算未完全验证。
