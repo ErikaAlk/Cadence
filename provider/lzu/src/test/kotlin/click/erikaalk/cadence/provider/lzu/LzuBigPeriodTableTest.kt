@@ -43,15 +43,18 @@ class LzuBigPeriodTableTest {
             append("</td>")
             append("<td></td><td></td><td></td><td></td></tr>")
         }
-        // 同一格里两门课：只有周次不同
-        append("<tr><td>第3节<br>10:30<br>⋮<br>11:15</td>")
-        append("<td></td><td></td><td></td>")
-        append("<td>")
-        append(cell("&lt;&lt;形势与政策(1)&gt;&gt;;1", "天山堂C301厅", "张静敏", "第9周"))
-        append("<br>")
-        append(cell("&lt;&lt;形势与政策(1)&gt;&gt;;1", "天山堂C301厅", "张静敏", "第11周"))
-        append("</td>")
-        append("<td></td><td></td><td></td></tr>")
+        // 同一格里两门课（只有周次不同），而且跨第 3、4 两行——真实页面就是这样
+        for (period in 3..4) {
+            val time = if (period == 3) "10:30<br>⋮<br>11:15" else "11:25<br>⋮<br>12:10"
+            append("<tr><td>第" + period + "节<br>" + time + "</td>")
+            append("<td></td><td></td><td></td>")
+            append("<td>")
+            append(cell("&lt;&lt;形势与政策(1)&gt;&gt;;1", "天山堂C301厅", "张静敏", "第9周"))
+            append("<br>")
+            append(cell("&lt;&lt;形势与政策(1)&gt;&gt;;1", "天山堂C301厅", "张静敏", "第11周"))
+            append("</td>")
+            append("<td></td><td></td><td></td></tr>")
+        }
         append("</table></body></html>")
     }
 
@@ -63,6 +66,28 @@ class LzuBigPeriodTableTest {
 
     private fun course(name: String) =
         parsed.firstOrNull { it.officialName == name }.also { assertNotNull(it, "没有解析出「$name」，实际有：" + parsed.map { c -> c.officialName }) }!!
+
+    /**
+     * 真实页面是 `<table class="content_tab">` 套着 `<table id="timetable">`。
+     * Jsoup 的 `select("tr")` / `select("th, td")` 都是递归的，外层表格于是也
+     * "看得见"星期表头、还排在前面被优先选中；外层那几个单元格又把列索引整体顶偏，
+     * 课全排错天、表头行被当成数据行读出「周四」「周五」这种课名。
+     */
+    @Test
+    fun `外层布局表格不会顶偏列`() {
+        val inner = html.substringAfter("<body>").substringBefore("</body>")
+        val wrapped = "<html><body><table class=\"content_tab\"><tr><td>" +
+            "<table><tr><td>2026 秋 学生课表</td></tr></table>" +
+            "<table><tr><td>班级：2026物理学基地2班</td></tr></table>" +
+            inner +
+            "</td></tr></table></body></html>"
+        val outcome = LzuScheduleParser.parse(wrapped)
+        assertTrue(outcome is LzuScheduleParser.Outcome.Parsed, "解析结果是 $outcome")
+        assertEquals(
+            parsed.map { it.officialName to it.sessions },
+            outcome.courses.map { it.officialName to it.sessions },
+        )
+    }
 
     @Test
     fun `课名脱掉尖括号和学分`() {
@@ -128,11 +153,20 @@ class LzuBigPeriodTableTest {
         assertEquals("天山堂A407", wed.location)
     }
 
+    /**
+     * 这门课在同一格里有两条（第9周、第11周），而且跨第 3、4 两行。
+     * 合并时如果只按 (星期, 节次) 排序，(3节,第9周) 和 (4节,第9周) 不相邻，
+     * 会剩下四条各占一节的碎片。
+     */
     @Test
-    fun `同一格里的两门课按周次拆开`() {
+    fun `同一格里的两门课按周次拆开且各自合成 3 到 4 节`() {
         val sessions = course("形势与政策(1)").sessions.sortedBy { it.weeks.firstWeek() }
-        assertEquals(2, sessions.size)
+        assertEquals(2, sessions.size, "实际：" + sessions.map { it.startPeriod to it.weeks.toList() })
         assertEquals(listOf(9), sessions[0].weeks.toList())
         assertEquals(listOf(11), sessions[1].weeks.toList())
+        sessions.forEach {
+            assertEquals(3, it.startPeriod)
+            assertEquals(4, it.endPeriod)
+        }
     }
 }

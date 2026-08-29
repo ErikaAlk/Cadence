@@ -26,6 +26,8 @@ class LzuPeriodsTest {
         8 to (LocalTime.of(17, 25) to LocalTime.of(18, 10)),
         9 to (LocalTime.of(19, 0) to LocalTime.of(19, 45)),
         10 to (LocalTime.of(19, 55) to LocalTime.of(20, 40)),
+        11 to (LocalTime.of(20, 50) to LocalTime.of(21, 35)),
+        12 to (LocalTime.of(21, 45) to LocalTime.of(22, 30)),
     )
 
     @Test
@@ -38,12 +40,15 @@ class LzuPeriodsTest {
         }
     }
 
+    /**
+     * 第 11、12 节真的会排课——2026 秋「职业生涯发展与规划」就是周一 9-11 节，
+     * 所以作息必须到 12 节。别再按"晚上只有 9、10 两节"砍回去。
+     */
     @Test
-    fun `一共十节，没有第十一节`() {
-        assertEquals(10, LzuPeriods.schedule.size)
-        assertEquals(10, LzuPeriods.schedule.maxPeriod)
-        // 官方作息里 20:40 之后理论上还有一大节，但实际从没排过课，所以不列
-        assertNull(LzuPeriods.schedule[11])
+    fun `一共十二节，晚上排到第十二节`() {
+        assertEquals(12, LzuPeriods.schedule.size)
+        assertEquals(12, LzuPeriods.schedule.maxPeriod)
+        assertNull(LzuPeriods.schedule[13])
     }
 
     @Test

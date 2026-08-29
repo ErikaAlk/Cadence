@@ -17,6 +17,7 @@ import click.erikaalk.cadence.model.PeriodSchedule
 import click.erikaalk.cadence.model.ScheduleSource
 import click.erikaalk.cadence.model.Semester
 import click.erikaalk.cadence.model.SourceType
+import click.erikaalk.cadence.provider.ProviderDebug
 import click.erikaalk.cadence.provider.ProviderLog
 import click.erikaalk.cadence.provider.ProviderRegistry
 import click.erikaalk.cadence.provider.lzu.LzuProvider
@@ -132,6 +133,9 @@ class CadenceApp : Application() {
         graph = CadenceGraph(this)
 
         // 日志出口带脱敏，Provider 层不许直接用 Log
+        // 页面副本只在 debug 构建里留，给「解析诊断」导出用（页面里有学号姓名）
+        ProviderDebug.enabled = BuildConfig.DEBUG
+
         ProviderLog.install { tag, message, error ->
             if (error != null) Log.w(tag, message, error) else Log.d(tag, message)
         }

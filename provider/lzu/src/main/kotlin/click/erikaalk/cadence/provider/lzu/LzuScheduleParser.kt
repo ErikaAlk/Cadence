@@ -84,7 +84,11 @@ object LzuScheduleParser {
      * 否则课表画成两块、提醒也会响两遍。
      */
     private fun mergeAdjacent(sessions: List<NormalizedSession>): List<NormalizedSession> {
-        val sorted = sessions.sortedWith(compareBy({ it.dayOfWeek }, { it.startPeriod }))
+        // 周次要参与排序：同一格里单双周两门课时，(3节,第9周) 和 (4节,第9周)
+        // 得挨在一起才合得上，否则会剩下四条各一节的碎片。
+        val sorted = sessions.sortedWith(
+            compareBy({ it.dayOfWeek }, { it.weeks.bits }, { it.startPeriod }),
+        )
         val out = mutableListOf<NormalizedSession>()
         for (s in sorted) {
             val last = out.lastOrNull()
@@ -119,15 +123,37 @@ object LzuScheduleParser {
             ?.first
 
     private fun countDayHeaders(table: Element): Int =
-        headerRowOf(table)?.select("th, td")?.count { dayOf(it.text()) != null } ?: 0
+        headerRowOf(table)?.let { row -> directCells(row).count { dayOf(it.text()) != null } } ?: 0
 
-    private fun headerRowOf(table: Element): Element? = table.select("tr").firstOrNull()
+    private fun headerRowOf(table: Element): Element? = directRows(table).firstOrNull()
+
+    /**
+     * 只要这张表**自己的**行，不要嵌套表格里的。
+     *
+     * 页面是 `<table class="content_tab">` 套着 `<table id="timetable">`，
+     * 而 Jsoup 的 `select("tr")` 是**递归**的：外层表格于是也"看得见"星期表头，
+     * 排在前面还会被优先选中；再加上 `select("th, td")` 同样递归，
+     * 外层那几个单元格把列索引整体顶偏 3 列——课全排错天，表头行还被当成数据行
+     * 读出「周四」「周五」这种课名（v0.1.8 就是这么错的）。
+     */
+    private fun directRows(table: Element): List<Element> =
+        table.children().flatMap { child ->
+            when (child.normalName()) {
+                "tr" -> listOf(child)
+                "thead", "tbody", "tfoot" ->
+                    child.children().filter { it.normalName() == "tr" }
+                else -> emptyList()
+            }
+        }
+
+    private fun directCells(row: Element): List<Element> =
+        row.children().filter { it.normalName() == "th" || it.normalName() == "td" }
 
     /** 表头里第几列对应星期几。 */
     private fun readDayColumns(table: Element): Map<Int, DayOfWeek> {
         val headerRow = headerRowOf(table) ?: return emptyMap()
         val out = LinkedHashMap<Int, DayOfWeek>()
-        headerRow.select("th, td").forEachIndexed { index, cell ->
+        directCells(headerRow).forEachIndexed { index, cell ->
             dayOf(cell.text())?.let { out[index] = it }
         }
         return out
@@ -162,13 +188,13 @@ object LzuScheduleParser {
      * 否则跨小节的课会把它右边的列整体错位一格。
      */
     private fun readGrid(table: Element, dayColumns: Map<Int, DayOfWeek>): List<GridCell> {
-        val rows = table.select("tr").drop(1)
+        val rows = directRows(table).drop(1)
         val out = mutableListOf<GridCell>()
         val occupied = HashMap<Int, Int>()
         var rowPeriod = 0
 
         for (row in rows) {
-            val cells = row.select("th, td")
+            val cells = directCells(row)
             if (cells.isEmpty()) continue
 
             var column = 0

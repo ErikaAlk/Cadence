@@ -26,9 +26,11 @@ import click.erikaalk.cadence.designsystem.cadenceColors
 import click.erikaalk.cadence.graph
 import click.erikaalk.cadence.model.Semester
 import click.erikaalk.cadence.model.NormalizedSchedule
+import click.erikaalk.cadence.provider.ProviderDebug
 import click.erikaalk.cadence.provider.ProviderError
 import click.erikaalk.cadence.provider.ProviderLog
 import click.erikaalk.cadence.provider.ProviderResult
+import java.io.File
 import click.erikaalk.cadence.provider.lzu.LzuProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -137,12 +139,13 @@ fun SemesterDialog(onDismiss: () -> Unit) {
  */
 @Composable
 fun DiagnosticsDialog(onDismiss: () -> Unit) {
-    val graph = LocalContext.current.graph
+    val context = LocalContext.current
+    val graph = context.graph
     val colors = cadenceColors
     var report by remember { mutableStateOf("正在读取课表页面…") }
 
     LaunchedEffect(Unit) {
-        report = withContext(Dispatchers.IO) { buildReport(graph) }
+        report = withContext(Dispatchers.IO) { buildReport(graph, context.filesDir) }
     }
 
     AlertDialog(
@@ -159,13 +162,27 @@ fun DiagnosticsDialog(onDismiss: () -> Unit) {
     )
 }
 
-private suspend fun buildReport(graph: CadenceGraph): String {
+private suspend fun buildReport(graph: CadenceGraph, filesDir: File): String {
     val providerId = LzuProvider.PROVIDER_ID
     val provider = graph.registry[providerId] ?: return "没有找到 Provider"
     val session = graph.authStore.load(providerId) ?: return "还没有登录"
 
     ProviderLog.clearRecent()
-    return describe(provider.fetchSchedule(session)) + trace()
+    val report = describe(provider.fetchSchedule(session))
+    return report + trace() + dumpPage(filesDir)
+}
+
+/**
+ * debug 构建里把抓到的课表页存一份到 App 私有目录，方便对着真实 HTML 改解析器。
+ * 页面上有学号姓名，所以只落私有目录，也只有 debug 构建会记（见 [ProviderDebug]）。
+ */
+private fun dumpPage(filesDir: File): String {
+    val html = ProviderDebug.lastPageHtml ?: return ""
+    return runCatching {
+        val file = File(filesDir, "last-schedule.html")
+        file.writeText(html)
+        "\n\n页面副本：" + file.name + "（" + html.length + " 字符）"
+    }.getOrElse { "" }
 }
 
 /** 请求实际走到哪一步。只有 host + path，没有 query、没有 cookie。 */
