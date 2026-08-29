@@ -109,6 +109,15 @@ BroadcastReceiver 都能直接 `applicationContext.graph` 拿到，够用且没�
   → 所以认证必须走 WebView，这不是偷懒，是唯一可行路径。
 - **教务域本身没有瑞数**（`grep -c '$_ts'` = 0）。因此拿到 `JSESSIONID` 之后
   完全可以交给 OkHttp 拉数据，不需要后台隐形 WebView。
+- **登录后的首页是 `/academic/index_frame.jsp`，是个 frameset**，菜单在子 frame 里。
+  别拿猜来的路径去试（`index.jsdo` 这类）：不存在的路径会 302 进
+  `login/lzu/loginIds6Valid.jsp`，而那个入口会重新走一遍 SSO（`j_sso_security_check`），
+  **把手上有效的会话冲掉**，最后兜回 sso —— 表现是"明明已登录，同步却说登录已失效"。
+- **跳转链上要接 `Set-Cookie`**：青果登录链中途会换会话，全程只发最初那个 cookie 的话，
+  后面几跳服务端当你没登录。
+- 个人课表页：`/academic/manager/coursearrange/showTimetable.do?id=…&yearid=…&termid=…`
+  `&timetableType=STUDENT&sectionType=BASE`。三个 id 都是动态的，**拼不出来**；
+  入口按钮的地址还是 JS 拼的，`<a href>` 抓不到，靠 `timetableUrlsIn` 从源码正则捞。
 - 未登录状态下**无法枚举接口**：任意不存在的路径也会 302 到登录页，
   404/302 区分不出端点是否存在。所以 `LzuScheduleFetcher` 采取
   **先抓菜单、按链接文字找课表入口**，找不到再退回已知候选路径，

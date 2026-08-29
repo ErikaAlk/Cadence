@@ -32,12 +32,15 @@ class LzuHttp(
     fun get(url: String, session: ProviderSession): ProviderResult<Page> {
         var current = url.toHttpUrlOrNull()
             ?: return ProviderResult.Failure(ProviderError.Unknown("URL 不合法"))
+        // 跳转链上服务端可能换会话（青果登录链就会），一路把 Set-Cookie 收下来，
+        // 否则后面几跳还在拿旧的那个，服务端当你没登录。
+        val jar = session.cookies.toMutableMap()
         var hops = 0
         while (hops <= MAX_REDIRECTS) {
             val request = Request.Builder()
                 .url(current)
                 .header("User-Agent", USER_AGENT)
-                .header("Cookie", cookieHeader(session))
+                .header("Cookie", cookieHeader(jar))
                 .header("Accept", "text/html,application/xhtml+xml,*/*")
                 .build()
 
@@ -48,6 +51,7 @@ class LzuHttp(
             }
 
             response.use { r ->
+                absorb(r.headers("Set-Cookie"), jar)
                 if (r.isRedirect) {
                     val location = r.header("Location")
                         ?: return ProviderResult.Failure(ProviderError.Server(r.code))
@@ -77,8 +81,20 @@ class LzuHttp(
     /** 只记 host + path：query 里可能带 ticket 之类，日志不留。 */
     private fun brief(url: HttpUrl): String = url.host + url.encodedPath
 
-    private fun cookieHeader(session: ProviderSession): String =
-        session.cookies.entries.joinToString("; ") { it.key + "=" + it.value }
+    private fun cookieHeader(cookies: Map<String, String>): String =
+        cookies.entries.joinToString("; ") { it.key + "=" + it.value }
+
+    /** 只取 `name=value`，属性段（Path / HttpOnly / Expires）一律不管。 */
+    private fun absorb(setCookies: List<String>, jar: MutableMap<String, String>) {
+        for (raw in setCookies) {
+            val pair = raw.substringBefore(';').split('=', limit = 2)
+            if (pair.size != 2) continue
+            val name = pair[0].trim()
+            val value = pair[1].trim()
+            if (name.isEmpty()) continue
+            if (value.isEmpty()) jar.remove(name) else jar[name] = value
+        }
+    }
 
     /** 教务页面标的是 gbk；标错或没标时也按 GBK 读，UTF-8 读出来是乱码。 */
     private fun charsetOf(contentType: String?): Charset {

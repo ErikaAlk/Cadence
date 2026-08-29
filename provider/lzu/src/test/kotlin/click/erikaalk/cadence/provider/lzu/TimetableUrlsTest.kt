@@ -1,0 +1,38 @@
+package click.erikaalk.cadence.provider.lzu
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+class TimetableUrlsTest {
+
+    private val base = "https://jwk.lzu.edu.cn/academic/manager/coursearrange/courseArrange.do"
+
+    /** 「个人课表」是个 JS 按钮，地址只出现在 onclick 里，选择器抓不到。 */
+    @Test
+    fun `从 JS 里捞得出课表地址`() {
+        val html = """
+            <input type="button" value="个人课表"
+              onclick="window.open('showTimetable.do?id=1056334&yearid=46&termid=2&timetableType=STUDENT&sectionType=BASE')">
+        """.trimIndent()
+        val urls = timetableUrlsIn(html, base)
+        assertEquals(
+            listOf(
+                "https://jwk.lzu.edu.cn/academic/manager/coursearrange/showTimetable.do" +
+                    "?id=1056334&yearid=46&termid=2&timetableType=STUDENT&sectionType=BASE",
+            ),
+            urls,
+        )
+    }
+
+    @Test
+    fun `HTML 实体的参数分隔符要还原`() {
+        val html = """<a href="showTimetable.do?id=1&amp;yearid=46">课表</a>"""
+        assertTrue(timetableUrlsIn(html, base).single().endsWith("showTimetable.do?id=1&yearid=46"))
+    }
+
+    @Test
+    fun `没有课表地址就返回空`() {
+        assertEquals(emptyList(), timetableUrlsIn("<html><body>没有</body></html>", base))
+    }
+}

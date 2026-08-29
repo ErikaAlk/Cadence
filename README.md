@@ -12,7 +12,7 @@
 
 ---
 
-## 当前状态（v0.1.6，2026-08-29）
+## 当前状态（v0.1.7，2026-08-29）
 
 真机验证过的（一加 Ace 3 Pro / ColorOS 16 / Android 16）：
 
@@ -95,7 +95,13 @@ class MyUniversityProvider : SchoolProvider {
   所以认证必须走 WebView —— 这不是偷懒，是唯一可行路径。
 - **教务域本身没有这层防护**，所以拿到 `JSESSIONID` 之后交给 OkHttp 拉数据就行，
   不需要在后台偷偷开隐形 WebView。
-- 课表入口是**先抓菜单、按链接文字找**，找不到才退回已知候选路径；不硬编码一个猜来的 URL。
+- 登录后的首页是 `https://jwk.lzu.edu.cn/academic/index_frame.jsp`，**frameset**，菜单在子 frame 里。
+  别用猜来的路径试探：不存在的路径会 302 进登录入口，而那个入口会重新走一遍 SSO，
+  把手上有效的会话冲掉。
+- 课表入口**一层层跟过去**（首页 → 菜单 frame →「本学期课表」→「个人课表」），
+  不硬编码 URL。个人课表页是
+  `manager/coursearrange/showTimetable.do?id=…&yearid=…&termid=…&timetableType=STUDENT&sectionType=BASE`，
+  三个 id 都是动态的；那个按钮的地址还是 JS 拼的，只能从源码里正则捞。
 - **教务给 CAS 的 `service` 参数写死是 http**，哪怕登录页是用 https 打开的：
   `Location: https://sso.lzu.edu.cn/login?service=http%3A%2F%2Fjwk.lzu.edu.cn%2F…`。
   于是认证通过后 CAS 往明文地址回跳，Android 9+ 默认禁明文，登录链断在最后一跳
