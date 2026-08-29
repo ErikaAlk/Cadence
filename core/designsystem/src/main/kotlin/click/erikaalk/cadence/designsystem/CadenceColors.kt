@@ -94,14 +94,22 @@ data class CadenceColors(
         return coursePalette[((index % size) + size) % size]
     }
 
-    /** 非本周课程的淡化底色：朝 surface 混 62%。 */
-    fun dimmedCourseColor(index: Int): Color =
-        Color(ColorContrast.blend(courseColor(index).toArgb(), surface.toArgb(), DIM_RATIO))
+    /**
+     * 非本周课程的底色。**不是实心块**——只留一层极淡的课程色。
+     *
+     * 原来是朝 surface 混 62%，还是个实心色块，真机上很容易被看成"这周有课"。
+     * 现在靠"空心 vs 实心"区分：这层淡填充配 [dimmedCourseStroke] 的描边。
+     */
+    fun dimmedCourseFill(index: Int): Color = courseColor(index).copy(alpha = DIM_FILL_ALPHA)
+
+    /** 非本周课程的描边：课程色本身，压到能看清轮廓又不抢眼。 */
+    fun dimmedCourseStroke(index: Int): Color = courseColor(index).copy(alpha = DIM_STROKE_ALPHA)
 
     val paletteSize: Int get() = coursePalette.size
 
     companion object {
-        const val DIM_RATIO = 0.62
+        const val DIM_FILL_ALPHA = 0.12f
+        const val DIM_STROKE_ALPHA = 0.45f
     }
 }
 

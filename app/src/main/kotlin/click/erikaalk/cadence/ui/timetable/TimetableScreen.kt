@@ -1,6 +1,7 @@
 package click.erikaalk.cadence.ui.timetable
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -302,10 +303,12 @@ private fun BoxScope.CourseBlock(
     onClick: () -> Unit,
 ) {
     val colors = cadenceColors
+    val shape = RoundedCornerShape(CadenceShape.control)
+    // 本周实心、非本周空心。只靠颜色深浅区分不够——真机上淡色实心块照样像"这周有课"。
     val background = if (active) {
         colors.courseColor(session.course.colorIndex)
     } else {
-        colors.dimmedCourseColor(session.course.colorIndex)
+        colors.dimmedCourseFill(session.course.colorIndex)
     }
     val onBackground = if (active) colors.onCourseColor(session.course.colorIndex) else colors.labelSecondary
 
@@ -317,8 +320,12 @@ private fun BoxScope.CourseBlock(
             .offset(y = CELL_HEIGHT * (session.startPeriod - 1))
             .height(CELL_HEIGHT * session.periodCount)
             .padding(CadenceSpacing.gridGap / 2)
-            .clip(RoundedCornerShape(CadenceShape.control))
+            .clip(shape)
             .background(background)
+            .then(
+                if (active) Modifier
+                else Modifier.border(1.dp, colors.dimmedCourseStroke(session.course.colorIndex), shape),
+            )
             .clickable(onClick = onClick)
             .padding(horizontal = 3.dp, vertical = 2.dp),
     ) {
