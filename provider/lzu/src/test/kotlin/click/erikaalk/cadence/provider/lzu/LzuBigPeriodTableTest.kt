@@ -154,19 +154,41 @@ class LzuBigPeriodTableTest {
     }
 
     /**
-     * 这门课在同一格里有两条（第9周、第11周），而且跨第 3、4 两行。
-     * 合并时如果只按 (星期, 节次) 排序，(3节,第9周) 和 (4节,第9周) 不相邻，
-     * 会剩下四条各占一节的碎片。
+     * 教务按"排课记录"逐条列：这门课在同一格里写了两段（第9周、第11周），
+     * 还跨第 3、4 两行——原始数据是四条。同地点同教师只是周次不同，
+     * 合成一条 3-4 节、周次 {9,11}，别在一格里画两个窄块。
      */
     @Test
-    fun `同一格里的两门课按周次拆开且各自合成 3 到 4 节`() {
-        val sessions = course("形势与政策(1)").sessions.sortedBy { it.weeks.firstWeek() }
-        assertEquals(2, sessions.size, "实际：" + sessions.map { it.startPeriod to it.weeks.toList() })
-        assertEquals(listOf(9), sessions[0].weeks.toList())
-        assertEquals(listOf(11), sessions[1].weeks.toList())
-        sessions.forEach {
-            assertEquals(3, it.startPeriod)
-            assertEquals(4, it.endPeriod)
+    fun `同格不同周次的同一门课合成一条`() {
+        val sessions = course("形势与政策(1)").sessions
+        assertEquals(1, sessions.size, "实际：" + sessions.map { it.startPeriod to it.weeks.toList() })
+        assertEquals(listOf(9, 11), sessions[0].weeks.toList())
+        assertEquals(3, sessions[0].startPeriod)
+        assertEquals(4, sessions[0].endPeriod)
+    }
+
+    /** 地点不一样就是两次不同安排，不能合。 */
+    @Test
+    fun `同格但地点不同的两条不合并`() {
+        val other = buildString {
+            append("<html><body><table>")
+            append("<tr><td></td><th>周一</th><th>周二</th><th>周三</th><th>周四</th>")
+            append("<th>周五</th><th>周六</th><th>周日</th></tr>")
+            append("<tr><td>第3节<br>10:30<br>⋮<br>11:15</td>")
+            append("<td></td><td></td><td></td>")
+            append("<td>")
+            append(cell("&lt;&lt;形势与政策(1)&gt;&gt;;1", "天山堂C301厅", "张静敏", "第9周"))
+            append("<br>")
+            append(cell("&lt;&lt;形势与政策(1)&gt;&gt;;1", "天山堂A501", "张静敏", "第11周"))
+            append("</td>")
+            append("<td></td><td></td><td></td></tr>")
+            append("</table></body></html>")
         }
+        val outcome = LzuScheduleParser.parse(other)
+        assertTrue(outcome is LzuScheduleParser.Outcome.Parsed, "解析结果是 $outcome")
+        val sessions = outcome.courses.single().sessions.sortedBy { it.weeks.firstWeek() }
+        assertEquals(2, sessions.size)
+        assertEquals("天山堂C301厅", sessions[0].location)
+        assertEquals("天山堂A501", sessions[1].location)
     }
 }

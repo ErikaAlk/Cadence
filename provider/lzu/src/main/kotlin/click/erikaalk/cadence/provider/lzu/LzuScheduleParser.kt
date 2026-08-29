@@ -72,10 +72,29 @@ object LzuScheduleParser {
                 NormalizedCourse(
                     sourceCourseId = null,
                     officialName = name,
-                    sessions = mergeAdjacent(sessions),
+                    sessions = mergeAdjacent(mergeSameSlot(sessions)),
                 )
             },
         )
+    }
+
+    /**
+     * 同一天、同一节次、同地点同教师，只是周次不同——合成一条，周次取并集。
+     *
+     * 教务按"排课记录"逐条列：形势与政策(1) 在周四 3-4 节那一格里写了两段，
+     * 一段第9周、一段第11周。照搬会在同一格画两个窄块，挤得看不清，
+     * 而这两段本来就是同一门课的同一个时段。
+     *
+     * 地点或教师不一样就**不合**——那是真的两次不同安排。
+     */
+    private fun mergeSameSlot(sessions: List<NormalizedSession>): List<NormalizedSession> {
+        val bySlot = LinkedHashMap<List<Any?>, NormalizedSession>()
+        for (s in sessions) {
+            val key = listOf(s.dayOfWeek, s.startPeriod, s.endPeriod, s.teacher, s.location)
+            val existing = bySlot[key]
+            bySlot[key] = if (existing == null) s else existing.copy(weeks = existing.weeks + s.weeks)
+        }
+        return bySlot.values.toList()
     }
 
     /**
