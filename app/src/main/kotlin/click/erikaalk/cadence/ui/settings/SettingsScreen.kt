@@ -285,6 +285,21 @@ fun SettingsScreen(topInset: Dp, bottomInset: Dp) {
                     )
                 },
                 {
+                    SwitchRow(
+                        "准点提醒",
+                        // 关掉的后果要写足，这是"提醒会不准"这类必须说清的提示
+                        subtitle = "关掉后提醒可能晚十几分钟",
+                        checked = settings.punctualReminders,
+                        enabled = settings.remindersEnabled,
+                        onCheckedChange = { on ->
+                            scope.launch {
+                                graph.settings.setPunctualReminders(on)
+                                graph.reminders.reschedule()
+                            }
+                        },
+                    )
+                },
+                {
                     SettingRow(
                         "精确闹钟",
                         value = if (exactOk) "已允许" else "去开启",

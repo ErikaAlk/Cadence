@@ -18,6 +18,8 @@ data class CadenceSettings(
     val offWeekMode: OffWeekMode = OffWeekMode.DIM,
     val remindersEnabled: Boolean = true,
     val liveUpdateEnabled: Boolean = true,
+    /** 用闹钟级 API 排提醒。见 ReminderScheduler 里那段注释。 */
+    val punctualReminders: Boolean = true,
 )
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "cadence_settings")
@@ -30,6 +32,7 @@ class SettingsStore(private val context: Context) {
                 .getOrDefault(OffWeekMode.DIM),
             remindersEnabled = p[KEY_REMINDERS] ?: true,
             liveUpdateEnabled = p[KEY_LIVE_UPDATE] ?: true,
+            punctualReminders = p[KEY_PUNCTUAL] ?: true,
         )
     }
 
@@ -44,6 +47,9 @@ class SettingsStore(private val context: Context) {
     suspend fun setLiveUpdateEnabled(enabled: Boolean) =
         edit { it[KEY_LIVE_UPDATE] = enabled }
 
+    suspend fun setPunctualReminders(enabled: Boolean) =
+        edit { it[KEY_PUNCTUAL] = enabled }
+
     private suspend fun edit(block: (androidx.datastore.preferences.core.MutablePreferences) -> Unit) {
         context.dataStore.edit(block)
     }
@@ -52,5 +58,6 @@ class SettingsStore(private val context: Context) {
         val KEY_OFF_WEEK = stringPreferencesKey("off_week_mode")
         val KEY_REMINDERS = booleanPreferencesKey("reminders_enabled")
         val KEY_LIVE_UPDATE = booleanPreferencesKey("live_update_enabled")
+        val KEY_PUNCTUAL = booleanPreferencesKey("punctual_reminders")
     }
 }
