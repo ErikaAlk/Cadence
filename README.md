@@ -12,7 +12,7 @@
 
 ---
 
-## 当前状态（v0.1.4，2026-08-29）
+## 当前状态（v0.1.5，2026-08-29）
 
 真机验证过的（一加 Ace 3 Pro / ColorOS 16 / Android 16）：
 
@@ -100,6 +100,9 @@ class MyUniversityProvider : SchoolProvider {
   于是认证通过后 CAS 往明文地址回跳，Android 9+ 默认禁明文，登录链断在最后一跳
   （`net::ERR_CLEARTEXT_NOT_PERMITTED`）。登录 WebView 因此把主框架的 http 导航升级成 https
   ——站点自己也是 301 到 https，比开明文流量干净。
+- **教务的会话 cookie 带 Path 限定**：`JSESSIONID=…; Path=/academic`（HttpOnly）。
+  收集 cookie 时只查域名根路径是取不到的，必须用带路径的地址查。
+  统一身份认证域 `sso.lzu.edu.cn` 也有一个同名的 `JSESSIONID`，别混进来。
 
 ## 流体云：外部依赖说清楚
 
