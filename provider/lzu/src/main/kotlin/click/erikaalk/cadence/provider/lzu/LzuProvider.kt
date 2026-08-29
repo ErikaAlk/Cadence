@@ -4,6 +4,7 @@ import click.erikaalk.cadence.model.NormalizedSchedule
 import click.erikaalk.cadence.model.PeriodSchedule
 import click.erikaalk.cadence.model.RemoteSemester
 import click.erikaalk.cadence.provider.AuthAdapter
+import click.erikaalk.cadence.provider.ProviderDebug
 import click.erikaalk.cadence.provider.ProviderError
 import click.erikaalk.cadence.provider.ProviderLog
 import click.erikaalk.cadence.provider.ProviderMetadata
@@ -52,6 +53,7 @@ class LzuProvider(
         when (val page = locateSchedulePage(session)) {
             is ProviderResult.Failure -> page
             is ProviderResult.Success -> {
+                ProviderDebug.record(page.value.url, page.value.html)
                 when (val outcome = LzuScheduleParser.parse(page.value.html)) {
                     is LzuScheduleParser.Outcome.Parsed -> {
                         ProviderLog.d(TAG, "解析到 " + outcome.courses.size + " 门课")

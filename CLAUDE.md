@@ -122,6 +122,17 @@ BroadcastReceiver 都能直接 `applicationContext.graph` 拿到，够用且没�
   「第1节 08:30 ⋮ 09:15」，不抠掉时间就会读成「1-15 节」；每格末尾有一行「讲课学时」，
   不滤掉会变成一门课、还会挤错同格第二门课的字段；课名裹着 `<<…>>;学分`；
   **连排两小节是重复两行、不是 rowspan**，要合并。
+- **课表页是 `<table class="content_tab">` 套着 `<table id="timetable">`**。
+  Jsoup 的 `select("tr")` / `select("th, td")` 是**递归**的，直接用会让外层表格也
+  "看得见"星期表头、还排在前面被选中，外层单元格再把列索引顶偏 3 列——课全排错天、
+  表头行被读成课名。解析器只用直接子行 / 直接子单元格（`directRows` / `directCells`），
+  别改回 `select`。
+- **作息是 12 节**，第 11 节（20:50）真的会排课。另外页面上「中午1节」12:20 和
+  「中午2节」13:25 不在 1-12 编号里，解析器遇到那两行会跳过。
+- 调页面相关的东西不用猜：**debug 构建每次「解析诊断」都会把课表页存一份**到
+  `filesDir/last-schedule.html`（`ProviderDebug`，release 不记）。取法：
+  `adb exec-out run-as click.erikaalk.cadence cat files/last-schedule.html > x.html`
+  （`run-as` 降权后写不了 `/sdcard`，别用重定向 + pull）。
 - 周次写法：`4-19周全周` / `5-19周单周` / `1-18周双周` / `第9周`。
   别用"逐个删修饰词再 parse"那套——删完剩 `4-19全`，`WeekSet.parse` 整串匹配不上，
   会**静默**退化成默认 1-16 周。
