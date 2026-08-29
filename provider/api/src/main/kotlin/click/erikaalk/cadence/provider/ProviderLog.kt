@@ -19,12 +19,37 @@ object ProviderLog {
     }
 
     fun d(tag: String, message: String) {
-        sink?.log(tag, sanitize(message), null)
+        val clean = sanitize(message)
+        record(tag, clean)
+        sink?.log(tag, clean, null)
     }
 
     fun w(tag: String, message: String, error: Throwable? = null) {
-        sink?.log(tag, sanitize(message), error)
+        val clean = sanitize(message)
+        record(tag, clean)
+        sink?.log(tag, clean, error)
     }
+
+    /**
+     * 最近若干条，给「解析诊断」页用——同步失败时光有一句结论没法定位，
+     * 得看见请求实际走到了哪一步。存的是**已脱敏**的文本，只在内存里。
+     */
+    @Synchronized
+    fun recent(): List<String> = recent.toList()
+
+    @Synchronized
+    fun clearRecent() {
+        recent.clear()
+    }
+
+    @Synchronized
+    private fun record(tag: String, message: String) {
+        recent.addLast("$tag  $message")
+        while (recent.size > MAX_RECENT) recent.removeFirst()
+    }
+
+    private const val MAX_RECENT = 40
+    private val recent = ArrayDeque<String>()
 
     /**
      * 最后一道防线：即使调用方不小心把 cookie 串拼进了消息，也不会落到日志里。
