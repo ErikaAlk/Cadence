@@ -10,6 +10,13 @@
     <string name="widget_next_class">下一节课</string>
     <string name="widget_today">今日课程</string>
 
+    <string name="widget_preview_course">理论力学</string>
+    <string name="widget_preview_when">14:30 · 天山堂 A110</string>
+    <string name="widget_preview_remaining">还有 30 分钟</string>
+    <string name="widget_preview_day">周三 · 第 3 周</string>
+    <string name="widget_preview_row_one">08:30  理论力学  A110</string>
+    <string name="widget_preview_row_two">10:30  热力学  A601</string>
+
     <string name="channel_reminder_name">上课提醒</string>
     <string name="channel_sync_name">课表更新</string>
 </resources>

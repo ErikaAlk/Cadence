@@ -6,6 +6,7 @@ import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -20,6 +21,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
@@ -103,10 +105,10 @@ fun SettingsScreen(topInset: Dp, bottomInset: Dp) {
         }
     }
 
+    Box(Modifier.fillMaxSize().background(colors.background)) {
     Column(
         Modifier
             .fillMaxSize()
-            .background(colors.background)
             .padding(top = topInset)
             .verticalScroll(rememberScrollState())
             .padding(bottom = bottomInset),
@@ -341,9 +343,10 @@ fun SettingsScreen(topInset: Dp, bottomInset: Dp) {
                         value = "添加到桌面",
                         onClick = {
                             scope.launch {
-                                val ok = GlanceAppWidgetManager(context)
-                                    .requestPinGlanceAppWidget(NextClassWidgetReceiver::class.java)
-                                if (!ok) snackbar.showSnackbar("当前桌面不支持一键添加，请长按桌面添加")
+                                pinWidget(context, snackbar) {
+                                    GlanceAppWidgetManager(context)
+                                        .requestPinGlanceAppWidget(NextClassWidgetReceiver::class.java)
+                                }
                             }
                         },
                     )
@@ -354,9 +357,10 @@ fun SettingsScreen(topInset: Dp, bottomInset: Dp) {
                         value = "添加到桌面",
                         onClick = {
                             scope.launch {
-                                val ok = GlanceAppWidgetManager(context)
-                                    .requestPinGlanceAppWidget(TodayWidgetReceiver::class.java)
-                                if (!ok) snackbar.showSnackbar("当前桌面不支持一键添加，请长按桌面添加")
+                                pinWidget(context, snackbar) {
+                                    GlanceAppWidgetManager(context)
+                                        .requestPinGlanceAppWidget(TodayWidgetReceiver::class.java)
+                                }
                             }
                         },
                     )
@@ -383,7 +387,17 @@ fun SettingsScreen(topInset: Dp, bottomInset: Dp) {
             ),
         )
 
-        Column(Modifier.padding(CadenceSpacing.xl)) { SnackbarHost(snackbar) }
+    }
+
+        // Snackbar 必须浮在滚动内容之外：放进 Column 里会被滚出屏幕，
+        // 结果就是同步失败、导入失败这些提示用户根本看不到。
+        SnackbarHost(
+            snackbar,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(horizontal = CadenceSpacing.l)
+                .padding(bottom = bottomInset),
+        )
     }
 
     if (showManualEditor) {
@@ -414,4 +428,28 @@ private fun describe(outcome: SyncOutcome): String = when (outcome) {
     SyncOutcome.AuthExpired -> "登录已失效，请重新登录"
     SyncOutcome.NotConnected -> "还没有登录"
     is SyncOutcome.Failed -> "同步失败，本地课表保持不变"
+}
+
+
+/**
+ * 一键添加到桌面。
+ *
+ * 返回值不能全信：ColorOS 的桌面会把确认页开起来又立刻关掉，
+ * 请求方拿到的仍然是 true，组件却没加上。所以失败与"加了没加上"都给同一句提示，
+ * 让用户知道还有长按桌面这条路。
+ */
+private suspend fun pinWidget(
+    context: android.content.Context,
+    snackbar: SnackbarHostState,
+    request: suspend () -> Boolean,
+) {
+    val supported = runCatching {
+        android.appwidget.AppWidgetManager.getInstance(context).isRequestPinAppWidgetSupported
+    }.getOrDefault(false)
+    if (!supported) {
+        snackbar.showSnackbar("当前桌面不支持一键添加，请长按桌面添加小组件")
+        return
+    }
+    val ok = runCatching { request() }.getOrDefault(false)
+    if (!ok) snackbar.showSnackbar("桌面拒绝了添加，请长按桌面添加小组件")
 }
