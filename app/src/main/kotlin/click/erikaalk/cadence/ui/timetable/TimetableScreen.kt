@@ -66,7 +66,7 @@ private val MONTH_DAY = DateTimeFormatter.ofPattern("MM-dd")
  * 课表页。整页优先给课程，不放统计、不放天气。
  */
 @Composable
-fun TimetableScreen(topInset: Dp) {
+fun TimetableScreen(topInset: Dp, bottomInset: Dp) {
     val graph = LocalContext.current.graph
     val colors = cadenceColors
 
@@ -110,6 +110,7 @@ fun TimetableScreen(topInset: Dp) {
                 week = page + 1,
                 today = today,
                 offWeekMode = offWeekMode,
+                bottomInset = bottomInset,
                 onSessionClick = { detailSession = it },
             )
         }
@@ -169,6 +170,7 @@ private fun WeekPage(
     week: Int,
     today: LocalDate,
     offWeekMode: OffWeekMode,
+    bottomInset: Dp,
     onSessionClick: (EffectiveSession) -> Unit,
 ) {
     val colors = cadenceColors
@@ -212,7 +214,8 @@ private fun WeekPage(
 
         Box(Modifier.fillMaxWidth().height(0.5.dp).background(colors.separator))
 
-        Row(Modifier.fillMaxSize().verticalScroll(scroll)) {
+        // 底部留出悬浮条的高度，最后一节课不会被压在底栏下面
+        Row(Modifier.fillMaxSize().verticalScroll(scroll).padding(bottom = bottomInset)) {
             PeriodColumn(resolver, maxPeriod)
             DAY_NAMES.indices.forEach { index ->
                 val day = DayOfWeek.of(index + 1)

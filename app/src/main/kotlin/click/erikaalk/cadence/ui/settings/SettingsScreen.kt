@@ -54,7 +54,7 @@ import java.time.format.DateTimeFormatter
 private val SYNC_TIME = DateTimeFormatter.ofPattern("MM-dd HH:mm").withZone(ZoneId.systemDefault())
 
 @Composable
-fun SettingsScreen(topInset: Dp) {
+fun SettingsScreen(topInset: Dp, bottomInset: Dp) {
     val context = LocalContext.current
     val graph = context.graph
     val colors = cadenceColors
@@ -108,7 +108,8 @@ fun SettingsScreen(topInset: Dp) {
             .fillMaxSize()
             .background(colors.background)
             .padding(top = topInset)
-            .verticalScroll(rememberScrollState()),
+            .verticalScroll(rememberScrollState())
+            .padding(bottom = bottomInset),
     ) {
         Text(
             "设置",
