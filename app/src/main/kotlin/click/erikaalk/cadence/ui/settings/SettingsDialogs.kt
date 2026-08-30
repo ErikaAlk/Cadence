@@ -1,5 +1,7 @@
 package click.erikaalk.cadence.ui.settings
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -17,13 +19,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import click.erikaalk.cadence.CadenceGraph
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import click.erikaalk.cadence.designsystem.CadenceRadius
 import click.erikaalk.cadence.designsystem.CadenceSpacing
 import click.erikaalk.cadence.designsystem.CadenceType
-import click.erikaalk.cadence.designsystem.ChoiceRow
+import click.erikaalk.cadence.designsystem.component.ChoiceRow
 import click.erikaalk.cadence.designsystem.cadenceColors
 import click.erikaalk.cadence.domain.ActiveSessionResolver
 import click.erikaalk.cadence.domain.TeachingWeeks
@@ -80,21 +84,21 @@ fun SemesterDialog(onDismiss: () -> Unit) {
                     onValueChange = { startDate = it; error = null },
                     label = { Text("开学日期 2026-09-07") },
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth().padding(top = CadenceSpacing.s),
+                    modifier = Modifier.fillMaxWidth().padding(top = CadenceSpacing.space2),
                 )
                 OutlinedTextField(
                     value = totalWeeks,
                     onValueChange = { totalWeeks = it; error = null },
                     label = { Text("总周数") },
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth().padding(top = CadenceSpacing.s),
+                    modifier = Modifier.fillMaxWidth().padding(top = CadenceSpacing.space2),
                 )
                 error?.let {
                     Text(
                         it,
-                        style = CadenceType.footnote,
-                        color = colors.destructive,
-                        modifier = Modifier.padding(top = CadenceSpacing.s),
+                        style = CadenceType.secondary,
+                        color = colors.semantic.error.text,
+                        modifier = Modifier.padding(top = CadenceSpacing.space2),
                     )
                 }
             }
@@ -128,10 +132,10 @@ fun SemesterDialog(onDismiss: () -> Unit) {
                     graph.postCommit.onScheduleChanged()
                     onDismiss()
                 }
-            }) { Text("保存", color = colors.accent) }
+            }) { Text("保存", color = colors.accent.text) }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
-        containerColor = colors.surface,
+        containerColor = colors.surfaceElevated,
     )
 }
 
@@ -188,8 +192,8 @@ fun CurrentWeekDialog(onDismiss: () -> Unit) {
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("取消", color = colors.accent) } },
-        containerColor = colors.surface,
+        confirmButton = { TextButton(onClick = onDismiss) { Text("取消", color = colors.accent.text) } },
+        containerColor = colors.surfaceElevated,
         modifier = Modifier.padding(vertical = 24.dp),
     )
 }
@@ -216,12 +220,19 @@ fun DiagnosticsDialog(onDismiss: () -> Unit) {
         onDismissRequest = onDismiss,
         title = { Text("解析诊断") },
         text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                Text(report, style = CadenceType.secondary, color = colors.label)
+            Column(
+                Modifier
+                    .verticalScroll(rememberScrollState())
+                    .clip(CadenceRadius.smallShape)
+                    .background(colors.surfaceSunken)
+                    .border(0.5.dp, colors.separator.subtle, CadenceRadius.smallShape)
+                    .padding(CadenceSpacing.space3),
+            ) {
+                Text(report, style = CadenceType.mono, color = colors.text.primary)
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("关闭", color = colors.accent) } },
-        containerColor = colors.surface,
+        confirmButton = { TextButton(onClick = onDismiss) { Text("关闭", color = colors.accent.text) } },
+        containerColor = colors.surfaceElevated,
         modifier = Modifier.padding(vertical = 24.dp),
     )
 }

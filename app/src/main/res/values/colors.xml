@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Token 的 XML 镜像。XML 读不到 Kotlin 常量，所以这里必然有第二份十六进制。
+  唯一真源是 core/designsystem/CadencePalette.kt，改那边必须同步改这里。
+-->
+<resources>
+    <color name="cadence_canvas">#F9FAFD</color>
+    <color name="cadence_surface">#FEFEFF</color>
+    <!-- accent.text。小组件走 Glance 的资源型 ColorProvider，深浅由系统切 -->
+    <color name="cadence_widget_accent">#3E54B1</color>
+</resources>

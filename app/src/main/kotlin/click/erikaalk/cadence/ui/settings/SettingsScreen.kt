@@ -33,13 +33,11 @@ import click.erikaalk.cadence.data.OffWeekMode
 import click.erikaalk.cadence.data.SyncOutcome
 import click.erikaalk.cadence.designsystem.CadenceSpacing
 import click.erikaalk.cadence.designsystem.CadenceType
-import click.erikaalk.cadence.designsystem.ChoiceRow
-import click.erikaalk.cadence.designsystem.GroupFooter
-import click.erikaalk.cadence.designsystem.InsetGroup
-import click.erikaalk.cadence.designsystem.SectionCaption
-import click.erikaalk.cadence.designsystem.SettingRow
-import click.erikaalk.cadence.designsystem.SwitchRow
 import click.erikaalk.cadence.designsystem.cadenceColors
+import click.erikaalk.cadence.designsystem.component.ChoiceRow
+import click.erikaalk.cadence.designsystem.component.SettingRow
+import click.erikaalk.cadence.designsystem.component.SettingsSection
+import click.erikaalk.cadence.designsystem.component.SwitchRow
 import click.erikaalk.cadence.domain.ActiveSessionResolver
 import click.erikaalk.cadence.graph
 import click.erikaalk.cadence.model.AuthState
@@ -119,308 +117,323 @@ fun SettingsScreen(topInset: Dp, bottomInset: Dp) {
         }
     }
 
-    Box(Modifier.fillMaxSize().background(colors.background)) {
-    Column(
-        Modifier
-            .fillMaxSize()
-            .padding(top = topInset)
-            .verticalScroll(rememberScrollState())
-            .padding(bottom = bottomInset),
-    ) {
-        Text(
-            "设置",
-            style = CadenceType.pageTitle,
-            color = colors.label,
-            modifier = Modifier.padding(horizontal = CadenceSpacing.l, vertical = CadenceSpacing.m),
-        )
+    Box(Modifier.fillMaxSize().background(colors.canvas)) {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .padding(top = topInset)
+                .verticalScroll(rememberScrollState())
+                .padding(bottom = bottomInset),
+        ) {
+            Text(
+                "设置",
+                style = CadenceType.pageTitle,
+                color = colors.text.primary,
+                modifier = Modifier.padding(
+                    start = CadenceSpacing.Padding.pageX,
+                    end = CadenceSpacing.Padding.pageX,
+                    top = CadenceSpacing.Padding.pageY,
+                    // 到首个组标题的 24 由 Section 自己的 gap.section 提供，这里不再加
+                ),
+            )
 
-        // ── 课表来源 ──
-        SectionCaption("课表来源")
-        val schoolSources = sources.filter { it.sourceType == SourceType.SCHOOL }
-        val sourceRows = buildList<@Composable () -> Unit> {
-            schoolSources.forEach { source ->
-                add {
-                    SettingRow(
-                        title = source.displayName,
-                        subtitle = sourceSubtitle(source),
-                        value = if (syncing) "同步中" else null,
-                        onClick = {
-                            if (source.authState == AuthState.CONNECTED) {
-                                syncing = true
-                                scope.launch {
-                                    val outcome = graph.sync.sync(source.id)
-                                    syncing = false
-                                    snackbar.showSnackbar(describe(outcome))
-                                }
-                            } else {
-                                loginLauncher.launch(LoginActivity.intent(context, source.providerId))
-                            }
+            // ── 课表来源 ──
+            val schoolSources = sources.filter { it.sourceType == SourceType.SCHOOL }
+            SettingsSection(
+                title = "课表来源",
+                footer = if (schoolSources.any { it.authState == AuthState.CONNECTED }) {
+                    "点学校名立即同步。"
+                } else {
+                    "点学校名在学校自己的页面登录。Cadence 不保存账号密码，只保留同步用的会话。"
+                },
+                rows = buildList<@Composable () -> Unit> {
+                    schoolSources.forEach { source ->
+                        add {
+                            SettingRow(
+                                title = source.displayName,
+                                subtitle = sourceSubtitle(source),
+                                value = if (syncing) "同步中" else null,
+                                onClick = {
+                                    if (source.authState == AuthState.CONNECTED) {
+                                        syncing = true
+                                        scope.launch {
+                                            val outcome = graph.sync.sync(source.id)
+                                            syncing = false
+                                            snackbar.showSnackbar(describe(outcome))
+                                        }
+                                    } else {
+                                        loginLauncher.launch(
+                                            LoginActivity.intent(context, source.providerId),
+                                        )
+                                    }
+                                },
+                            )
+                        }
+                    }
+                    add { SettingRow("手动添加课程", onClick = { showManualEditor = true }) }
+                },
+            )
+
+            schoolSources.filter { it.authState != AuthState.NOT_CONNECTED }.forEach { source ->
+                SettingsSection(
+                    // 只有一个来源时不重复学校名：上面那行已经写着"兰州大学 · 登录已失效"，
+                    // 紧接着再来一个同名组标题，看着像出了什么错
+                    title = if (schoolSources.size > 1) source.displayName else "登录与同步",
+                    rows = listOf(
+                        {
+                            SwitchRow(
+                                "打开时同步",
+                                checked = source.syncEnabled,
+                                enabled = source.authState == AuthState.CONNECTED,
+                                onCheckedChange = { on ->
+                                    scope.launch { graph.repository.setSyncEnabled(source.id, on) }
+                                },
+                            )
                         },
-                    )
-                }
+                        {
+                            SettingRow(
+                                "重新登录",
+                                onClick = {
+                                    loginLauncher.launch(
+                                        LoginActivity.intent(context, source.providerId, fresh = true),
+                                    )
+                                },
+                            )
+                        },
+                        {
+                            SettingRow(
+                                "退出登录",
+                                destructive = true,
+                                onClick = {
+                                    scope.launch {
+                                        graph.authStore.clear(source.id)
+                                        graph.repository
+                                            .setAuthState(source.id, AuthState.NOT_CONNECTED)
+                                        snackbar.showSnackbar("已退出登录，本地课表保留")
+                                    }
+                                },
+                            )
+                        },
+                        {
+                            SettingRow(
+                                "解析诊断",
+                                enabled = source.authState == AuthState.CONNECTED,
+                                onClick = { showDiagnostics = true },
+                            )
+                        },
+                    ),
+                )
             }
-            add { SettingRow("手动添加课程", onClick = { showManualEditor = true }) }
-        }
-        InsetGroup(sourceRows)
-        GroupFooter(
-            if (schoolSources.any { it.authState == AuthState.CONNECTED }) {
-                "点学校名立即同步。"
-            } else {
-                "点学校名在学校自己的页面登录。Cadence 不保存账号密码，只保留同步用的会话。"
-            },
-        )
 
-        schoolSources.filter { it.authState != AuthState.NOT_CONNECTED }.forEach { source ->
-            InsetGroup(
-                listOf(
+            // ── 学期 ──
+            val semester = schedule?.semester
+            val currentWeek = remember(schedule) {
+                schedule?.let { ActiveSessionResolver(it).teachingWeekOf(LocalDate.now()) }
+            }
+            SettingsSection(
+                title = "学期",
+                footer = if (settings.semesterConfirmed) {
+                    "教学周从开学日期所在周的周一算起。周次不对时先看这里。"
+                } else {
+                    // 猜出来的开学日期错了整张表一起偏一周，这条必须写足
+                    "开学日期还是首次启动时猜的，没核对过。和教务系统对一下当前周次，" +
+                        "差一周的话整张课表都会错开。"
+                },
+                rows = listOf(
                     {
-                        SwitchRow(
-                            "打开时同步",
-                            checked = source.syncEnabled,
-                            enabled = source.authState == AuthState.CONNECTED,
-                            onCheckedChange = { on ->
-                                scope.launch { graph.repository.setSyncEnabled(source.id, on) }
-                            },
+                        SettingRow(
+                            "开学日期",
+                            value = semester?.firstMonday?.toString() ?: "未设置",
+                            onClick = { showSemesterEditor = true },
                         )
                     },
                     {
                         SettingRow(
-                            "重新登录",
-                            onClick = {
-                                loginLauncher.launch(
-                                    LoginActivity.intent(context, source.providerId, fresh = true),
-                                )
-                            },
+                            "总周数",
+                            value = semester?.totalWeeks?.toString()?.plus(" 周") ?: "未设置",
+                            onClick = { showSemesterEditor = true },
                         )
                     },
                     {
                         SettingRow(
-                            "退出登录",
-                            destructive = true,
-                            onClick = {
-                                scope.launch {
-                                    graph.authStore.clear(source.id)
-                                    graph.repository
-                                        .setAuthState(source.id, AuthState.NOT_CONNECTED)
-                                    snackbar.showSnackbar("已退出登录，本地课表保留")
-                                }
-                            },
-                        )
-                    },
-                    {
-                        SettingRow(
-                            "解析诊断",
-                            enabled = source.authState == AuthState.CONNECTED,
-                            onClick = { showDiagnostics = true },
+                            "本周是第几周",
+                            value = currentWeek?.let { "第 $it 周" } ?: "学期外",
+                            enabled = semester != null,
+                            onClick = { showCurrentWeek = true },
                         )
                     },
                 ),
-                modifier = Modifier.padding(top = CadenceSpacing.s),
+            )
+
+            // ── 非本周课程 ──
+            // 两行原来叫"非本周课程淡化""非本周课程隐藏"，前缀重复。
+            // 同一信息只留一处：提到 Section 标题上，行里只写动作。
+            SettingsSection(
+                title = "非本周课程",
+                rows = listOf(
+                    {
+                        ChoiceRow(
+                            "淡化",
+                            selected = settings.offWeekMode == OffWeekMode.DIM,
+                            onSelect = { scope.launch { graph.settings.setOffWeekMode(OffWeekMode.DIM) } },
+                        )
+                    },
+                    {
+                        ChoiceRow(
+                            "隐藏",
+                            selected = settings.offWeekMode == OffWeekMode.HIDE,
+                            onSelect = { scope.launch { graph.settings.setOffWeekMode(OffWeekMode.HIDE) } },
+                        )
+                    },
+                ),
+            )
+
+            // ── 提醒 ──
+            val liveSupported = Build.VERSION.SDK_INT >= LiveUpdatePresenter.LIVE_UPDATE_SDK
+            val liveAllowed = remember { LiveUpdatePresenter(context).isAvailable() }
+            val exactOk = remember { graph.reminders.canScheduleExact() }
+            SettingsSection(
+                title = "提醒",
+                footer = "上课前 30 分钟提醒；如果那时还在上一节课，改成上一节下课前 5 分钟。",
+                rows = listOf(
+                    {
+                        SwitchRow(
+                            "上课提醒",
+                            checked = settings.remindersEnabled,
+                            onCheckedChange = { on ->
+                                scope.launch {
+                                    graph.settings.setRemindersEnabled(on)
+                                    graph.reminders.reschedule()
+                                }
+                            },
+                        )
+                    },
+                    {
+                        SwitchRow(
+                            "流体云",
+                            subtitle = when {
+                                !liveSupported -> "当前系统不支持，用普通通知"
+                                !liveAllowed -> "系统未允许实时通知，会以普通通知显示"
+                                else -> null
+                            },
+                            checked = settings.liveUpdateEnabled,
+                            enabled = settings.remindersEnabled && liveSupported,
+                            onCheckedChange = { on ->
+                                scope.launch {
+                                    graph.settings.setLiveUpdateEnabled(on)
+                                    graph.reminders.reschedule()
+                                }
+                            },
+                        )
+                    },
+                    {
+                        SwitchRow(
+                            "准点提醒",
+                            // 关掉的后果要写足，这是"提醒会不准"这类必须说清的提示
+                            subtitle = "关掉后提醒可能晚十几分钟",
+                            checked = settings.punctualReminders,
+                            enabled = settings.remindersEnabled,
+                            onCheckedChange = { on ->
+                                scope.launch {
+                                    graph.settings.setPunctualReminders(on)
+                                    graph.reminders.reschedule()
+                                }
+                            },
+                        )
+                    },
+                    {
+                        SettingRow(
+                            "精确闹钟",
+                            value = if (exactOk) "已允许" else "去开启",
+                            enabled = !exactOk,
+                            onClick = {
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                    context.startActivity(
+                                        Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM),
+                                    )
+                                }
+                            },
+                        )
+                    },
+                    {
+                        SettingRow(
+                            "系统流体云设置",
+                            enabled = liveSupported,
+                            onClick = {
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(LiveUpdatePresenter.ACTION_PROMOTION_SETTINGS)
+                                            .putExtra(
+                                                "android.provider.extra.APP_PACKAGE",
+                                                context.packageName,
+                                            ),
+                                    )
+                                }
+                            },
+                        )
+                    },
+                ),
+            )
+
+            // ── 小组件 ──
+            SettingsSection(
+                title = "小组件",
+                rows = listOf(
+                    {
+                        SettingRow(
+                            "下一节课",
+                            value = "添加到桌面",
+                            onClick = {
+                                scope.launch {
+                                    pinWidget(context, snackbar) {
+                                        GlanceAppWidgetManager(context)
+                                            .requestPinGlanceAppWidget(NextClassWidgetReceiver::class.java)
+                                    }
+                                }
+                            },
+                        )
+                    },
+                    {
+                        SettingRow(
+                            "今日课程",
+                            value = "添加到桌面",
+                            onClick = {
+                                scope.launch {
+                                    pinWidget(context, snackbar) {
+                                        GlanceAppWidgetManager(context)
+                                            .requestPinGlanceAppWidget(TodayWidgetReceiver::class.java)
+                                    }
+                                }
+                            },
+                        )
+                    },
+                ),
+            )
+
+            // ── 数据 ──
+            SettingsSection(
+                title = "数据",
+                footer = "导出内容不含登录信息。导入会覆盖当前全部课程。",
+                rows = listOf(
+                    { SettingRow("导出到文件", onClick = { exportLauncher.launch("cadence-课表.json") }) },
+                    {
+                        SettingRow(
+                            "从文件导入",
+                            onClick = { importLauncher.launch(arrayOf("application/json")) },
+                        )
+                    },
+                ),
+            )
+
+            // ── 关于 ──
+            SettingsSection(
+                title = "关于",
+                rows = listOf(
+                    { SettingRow("Cadence", value = BuildConfig.VERSION_NAME) },
+                    { SettingRow("开源协议", value = "MIT") },
+                ),
             )
         }
-
-        // ── 学期 ──
-        SectionCaption("学期")
-        val semester = schedule?.semester
-        val currentWeek = remember(schedule) {
-            schedule?.let { ActiveSessionResolver(it).teachingWeekOf(LocalDate.now()) }
-        }
-        InsetGroup(
-            listOf(
-                {
-                    SettingRow(
-                        "开学日期",
-                        value = semester?.firstMonday?.toString() ?: "未设置",
-                        onClick = { showSemesterEditor = true },
-                    )
-                },
-                {
-                    SettingRow(
-                        "总周数",
-                        value = semester?.totalWeeks?.toString()?.plus(" 周") ?: "未设置",
-                        onClick = { showSemesterEditor = true },
-                    )
-                },
-                {
-                    SettingRow(
-                        "本周是第几周",
-                        value = currentWeek?.let { "第 $it 周" } ?: "学期外",
-                        enabled = semester != null,
-                        onClick = { showCurrentWeek = true },
-                    )
-                },
-            ),
-        )
-        GroupFooter(
-            if (settings.semesterConfirmed) {
-                "教学周从开学日期所在周的周一算起。周次不对时先看这里。"
-            } else {
-                // 猜出来的开学日期错了整张表一起偏一周，这条必须写足
-                "开学日期还是首次启动时猜的，没核对过。和教务系统对一下当前周次，" +
-                    "差一周的话整张课表都会错开。"
-            },
-        )
-
-        // ── 课表显示 ──
-        SectionCaption("课表显示")
-        InsetGroup(
-            listOf(
-                {
-                    ChoiceRow(
-                        "非本周课程淡化",
-                        selected = settings.offWeekMode == OffWeekMode.DIM,
-                        onSelect = { scope.launch { graph.settings.setOffWeekMode(OffWeekMode.DIM) } },
-                    )
-                },
-                {
-                    ChoiceRow(
-                        "非本周课程隐藏",
-                        selected = settings.offWeekMode == OffWeekMode.HIDE,
-                        onSelect = { scope.launch { graph.settings.setOffWeekMode(OffWeekMode.HIDE) } },
-                    )
-                },
-            ),
-        )
-
-        // ── 提醒 ──
-        SectionCaption("提醒")
-        val liveSupported = Build.VERSION.SDK_INT >= LiveUpdatePresenter.LIVE_UPDATE_SDK
-    val liveAllowed = remember { LiveUpdatePresenter(context).isAvailable() }
-        val exactOk = remember { graph.reminders.canScheduleExact() }
-        InsetGroup(
-            listOf(
-                {
-                    SwitchRow(
-                        "上课提醒",
-                        checked = settings.remindersEnabled,
-                        onCheckedChange = { on ->
-                            scope.launch {
-                                graph.settings.setRemindersEnabled(on)
-                                graph.reminders.reschedule()
-                            }
-                        },
-                    )
-                },
-                {
-                    SwitchRow(
-                        "流体云",
-                        subtitle = when {
-                            !liveSupported -> "当前系统不支持，用普通通知"
-                            !liveAllowed -> "系统未允许实时通知，会以普通通知显示"
-                            else -> null
-                        },
-                        checked = settings.liveUpdateEnabled,
-                        enabled = settings.remindersEnabled && liveSupported,
-                        onCheckedChange = { on ->
-                            scope.launch {
-                                graph.settings.setLiveUpdateEnabled(on)
-                                graph.reminders.reschedule()
-                            }
-                        },
-                    )
-                },
-                {
-                    SwitchRow(
-                        "准点提醒",
-                        // 关掉的后果要写足，这是"提醒会不准"这类必须说清的提示
-                        subtitle = "关掉后提醒可能晚十几分钟",
-                        checked = settings.punctualReminders,
-                        enabled = settings.remindersEnabled,
-                        onCheckedChange = { on ->
-                            scope.launch {
-                                graph.settings.setPunctualReminders(on)
-                                graph.reminders.reschedule()
-                            }
-                        },
-                    )
-                },
-                {
-                    SettingRow(
-                        "精确闹钟",
-                        value = if (exactOk) "已允许" else "去开启",
-                        enabled = !exactOk,
-                        onClick = {
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                                context.startActivity(
-                                    Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM),
-                                )
-                            }
-                        },
-                    )
-                },
-                {
-                    SettingRow(
-                        "系统流体云设置",
-                        enabled = liveSupported,
-                        onClick = {
-                            runCatching {
-                                context.startActivity(
-                                    Intent(LiveUpdatePresenter.ACTION_PROMOTION_SETTINGS)
-                                        .putExtra("android.provider.extra.APP_PACKAGE", context.packageName),
-                                )
-                            }
-                        },
-                    )
-                },
-            ),
-        )
-        GroupFooter("上课前 30 分钟提醒；如果那时还在上一节课，改成上一节下课前 5 分钟。")
-
-        // ── 小组件 ──
-        SectionCaption("小组件")
-        InsetGroup(
-            listOf(
-                {
-                    SettingRow(
-                        "下一节课",
-                        value = "添加到桌面",
-                        onClick = {
-                            scope.launch {
-                                pinWidget(context, snackbar) {
-                                    GlanceAppWidgetManager(context)
-                                        .requestPinGlanceAppWidget(NextClassWidgetReceiver::class.java)
-                                }
-                            }
-                        },
-                    )
-                },
-                {
-                    SettingRow(
-                        "今日课程",
-                        value = "添加到桌面",
-                        onClick = {
-                            scope.launch {
-                                pinWidget(context, snackbar) {
-                                    GlanceAppWidgetManager(context)
-                                        .requestPinGlanceAppWidget(TodayWidgetReceiver::class.java)
-                                }
-                            }
-                        },
-                    )
-                },
-            ),
-        )
-
-        // ── 数据 ──
-        SectionCaption("数据")
-        InsetGroup(
-            listOf(
-                { SettingRow("导出到文件", onClick = { exportLauncher.launch("cadence-课表.json") }) },
-                { SettingRow("从文件导入", onClick = { importLauncher.launch(arrayOf("application/json")) }) },
-            ),
-        )
-        GroupFooter("导出内容不含登录信息。导入会覆盖当前全部课程。")
-
-        // ── 关于 ──
-        SectionCaption("关于")
-        InsetGroup(
-            listOf(
-                { SettingRow("Cadence", value = BuildConfig.VERSION_NAME) },
-                { SettingRow("开源协议", value = "MIT") },
-            ),
-        )
-
-    }
 
         // Snackbar 必须浮在滚动内容之外：放进 Column 里会被滚出屏幕，
         // 结果就是同步失败、导入失败这些提示用户根本看不到。
@@ -428,7 +441,7 @@ fun SettingsScreen(topInset: Dp, bottomInset: Dp) {
             snackbar,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(horizontal = CadenceSpacing.l)
+                .padding(horizontal = CadenceSpacing.Padding.pageX)
                 .padding(bottom = bottomInset),
         )
     }
@@ -465,7 +478,6 @@ private fun describe(outcome: SyncOutcome): String = when (outcome) {
     SyncOutcome.NotConnected -> "还没有登录"
     is SyncOutcome.Failed -> "同步失败，本地课表保持不变"
 }
-
 
 /**
  * 一键添加到桌面。

@@ -1,8 +1,6 @@
 package click.erikaalk.cadence.widget
 
 import android.content.Context
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.unit.sp
 import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
 import androidx.glance.GlanceTheme
@@ -26,7 +24,9 @@ import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
 import androidx.glance.unit.ColorProvider
 import click.erikaalk.cadence.MainActivity
-import click.erikaalk.cadence.designsystem.CadenceHex
+import click.erikaalk.cadence.R
+import click.erikaalk.cadence.designsystem.CadenceRadius
+import click.erikaalk.cadence.designsystem.CadenceType
 import click.erikaalk.cadence.domain.ActiveSessionResolver
 import click.erikaalk.cadence.domain.ScheduledClass
 import click.erikaalk.cadence.graph
@@ -37,8 +37,14 @@ import java.time.format.DateTimeFormatter
 private val TIME = DateTimeFormatter.ofPattern("HH:mm")
 private val DAY_NAMES = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
 
-// 这一支蓝在浅色与深色小组件底上对比度都过得去（3.9 / 4.4）
-private val accent = ColorProvider(Color(CadenceHex.ACCENT_DARK))
+/**
+ * 强调色。走 `accent.text` 这个角色——小组件底色跟随系统，深浅两套都得能读，
+ * 而 `accent.primary` 是填充色，压在浅色底上只有 3.06:1。
+ *
+ * Glance 1.2.0 的 `ColorProvider` 只有「单色」和「资源」两个工厂，没有 day/night 版，
+ * 所以走颜色资源，深浅由 `values-night` 切。值是 CadencePalette 的镜像，改一处要改两处。
+ */
+private val accentText = ColorProvider(R.color.cadence_widget_accent)
 
 /**
  * 小组件**不许**自己算周次单双周，一律走 [ActiveSessionResolver]。
@@ -63,7 +69,7 @@ class NextClassWidget : GlanceAppWidget() {
                     GlanceModifier
                         .fillMaxSize()
                         .background(GlanceTheme.colors.widgetBackground)
-                        .cornerRadius(16.dp())
+                        .cornerRadius(CadenceRadius.large)
                         .padding(12.dp())
                         .clickable(actionStartActivity<MainActivity>()),
                 ) {
@@ -85,7 +91,7 @@ private fun ClassLine(target: ScheduledClass, now: LocalDateTime, prefix: String
         if (prefix != null) {
             Text(
                 prefix,
-                style = TextStyle(color = accent, fontSize = 11.sp),
+                style = TextStyle(color = accentText, fontSize = CadenceType.caption.fontSize),
             )
         }
         Text(
@@ -93,7 +99,7 @@ private fun ClassLine(target: ScheduledClass, now: LocalDateTime, prefix: String
             maxLines = 1,
             style = TextStyle(
                 color = GlanceTheme.colors.onSurface,
-                fontSize = 16.sp,
+                fontSize = CadenceType.body.fontSize,
                 fontWeight = FontWeight.Medium,
             ),
         )
@@ -101,21 +107,31 @@ private fun ClassLine(target: ScheduledClass, now: LocalDateTime, prefix: String
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 target.start.format(TIME),
-                style = TextStyle(color = accent, fontSize = 13.sp, fontWeight = FontWeight.Medium),
+                style = TextStyle(
+                    color = accentText,
+                    fontSize = CadenceType.secondary.fontSize,
+                    fontWeight = FontWeight.Medium,
+                ),
             )
             target.session.location?.takeIf { it.isNotBlank() }?.let {
                 Spacer(GlanceModifier.width(6.dp()))
                 Text(
                     it,
                     maxLines = 1,
-                    style = TextStyle(color = GlanceTheme.colors.onSurfaceVariant, fontSize = 13.sp),
+                    style = TextStyle(
+                        color = GlanceTheme.colors.onSurfaceVariant,
+                        fontSize = CadenceType.secondary.fontSize,
+                    ),
                 )
             }
         }
         if (prefix == null) {
             Text(
                 remainingText(now, target.start),
-                style = TextStyle(color = GlanceTheme.colors.onSurfaceVariant, fontSize = 12.sp),
+                style = TextStyle(
+                    color = GlanceTheme.colors.onSurfaceVariant,
+                    fontSize = CadenceType.caption.fontSize,
+                ),
             )
         }
     }
@@ -125,7 +141,10 @@ private fun ClassLine(target: ScheduledClass, now: LocalDateTime, prefix: String
 private fun Placeholder(text: String) {
     Text(
         text,
-        style = TextStyle(color = GlanceTheme.colors.onSurfaceVariant, fontSize = 14.sp),
+        style = TextStyle(
+            color = GlanceTheme.colors.onSurfaceVariant,
+            fontSize = CadenceType.secondary.fontSize,
+        ),
     )
 }
 
@@ -149,7 +168,7 @@ class TodayWidget : GlanceAppWidget() {
                     GlanceModifier
                         .fillMaxSize()
                         .background(GlanceTheme.colors.widgetBackground)
-                        .cornerRadius(16.dp())
+                        .cornerRadius(CadenceRadius.large)
                         .padding(12.dp())
                         .clickable(actionStartActivity<MainActivity>()),
                 ) {
@@ -160,7 +179,7 @@ class TodayWidget : GlanceAppWidget() {
                         },
                         style = TextStyle(
                             color = GlanceTheme.colors.onSurfaceVariant,
-                            fontSize = 11.sp,
+                            fontSize = CadenceType.caption.fontSize,
                         ),
                     )
                     Spacer(GlanceModifier.height(6.dp()))
@@ -175,12 +194,13 @@ class TodayWidget : GlanceAppWidget() {
                                 Text(
                                     item.start.format(TIME),
                                     style = TextStyle(
+                                        // 上过的课退到次级灰，不是只靠颜色——它同时排在更早的位置
                                         color = if (item.end.isBefore(now)) {
                                             GlanceTheme.colors.onSurfaceVariant
                                         } else {
-                                            accent
+                                            accentText
                                         },
-                                        fontSize = 13.sp,
+                                        fontSize = CadenceType.caption.fontSize,
                                         fontWeight = FontWeight.Medium,
                                     ),
                                 )
@@ -190,7 +210,7 @@ class TodayWidget : GlanceAppWidget() {
                                     maxLines = 1,
                                     style = TextStyle(
                                         color = GlanceTheme.colors.onSurface,
-                                        fontSize = 13.sp,
+                                        fontSize = CadenceType.secondary.fontSize,
                                     ),
                                 )
                                 item.session.location?.takeIf { it.isNotBlank() }?.let {
@@ -200,7 +220,7 @@ class TodayWidget : GlanceAppWidget() {
                                         maxLines = 1,
                                         style = TextStyle(
                                             color = GlanceTheme.colors.onSurfaceVariant,
-                                            fontSize = 12.sp,
+                                            fontSize = CadenceType.caption.fontSize,
                                         ),
                                     )
                                 }
