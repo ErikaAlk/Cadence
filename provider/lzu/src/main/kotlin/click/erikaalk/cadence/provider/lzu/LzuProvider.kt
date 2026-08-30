@@ -49,8 +49,13 @@ class LzuProvider(
     override suspend fun fetchSchedule(
         session: ProviderSession,
         remoteTermId: String?,
+        onSessionRefreshed: (ProviderSession) -> Unit,
     ): ProviderResult<NormalizedSchedule> = withContext(Dispatchers.IO) {
-        when (val page = locateSchedulePage(session)) {
+        val jar = SessionJar(session)
+        val page = locateSchedulePage(jar)
+        // 解析成不成功都要把换发的会话存回去——会话是会话，解析是解析
+        jar.refreshed()?.let(onSessionRefreshed)
+        when (page) {
             is ProviderResult.Failure -> page
             is ProviderResult.Success -> {
                 ProviderDebug.record(page.value.url, page.value.html)
@@ -94,7 +99,7 @@ class LzuProvider(
      *
      * 总请求数有上限（[MAX_PAGES]）：找不到就算了，别把学校刷一遍。
      */
-    private fun locateSchedulePage(session: ProviderSession): ProviderResult<LzuHttp.Page> {
+    private fun locateSchedulePage(jar: SessionJar): ProviderResult<LzuHttp.Page> {
         val visited = mutableSetOf<String>()
         // 三档，越像课表越先请求：课表地址 → 菜单里含「课表」的链接 → frame 之类的结构页
         val timetable = ArrayDeque<String>()
@@ -109,7 +114,7 @@ class LzuProvider(
                 ?: break
             if (!visited.add(url)) continue
 
-            when (val page = http.get(url, session)) {
+            when (val page = http.get(url, jar)) {
                 // 登录态没了就直接往上报，别继续试一堆路径把学校请求量刷上去
                 is ProviderResult.Failure -> {
                     if (page.error is ProviderError.AuthExpired) return page
@@ -128,7 +133,7 @@ class LzuProvider(
 
         for (url in LzuEndpoints.SCHEDULE_CANDIDATES) {
             if (!visited.add(url)) continue
-            when (val page = http.get(url, session)) {
+            when (val page = http.get(url, jar)) {
                 is ProviderResult.Success ->
                     if (looksLikeSchedule(page.value.html)) return page
 

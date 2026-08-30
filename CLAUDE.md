@@ -14,6 +14,8 @@ Cadence = 极简、无广告、local-first 的大学课表 App。教务系统只
 1. **周次判断只有一处**：`ActiveSessionResolver`（`core/domain`）。
    Timetable / Widget / ReminderEngine / 流体云 全部从它取数。
    任何模块自己写 `week % 2 == 0` 都是错的。
+   日期 ↔ 周次的**算术**同样只写在 `TeachingWeeks`（同一个文件），
+   resolver 自己也走它；别在 UI 里再算一遍"本周周一"。
 
 2. **学校逻辑不出 provider**：`provider/lzu` 之外的任何文件不许出现
    `lzu` / `jwk` / `academic` / GBK / 兰大页面结构。
@@ -42,10 +44,21 @@ Cadence = 极简、无广告、local-first 的大学课表 App。教务系统只
 9. **不存教务账号密码**。只存后续同步必需的 cookie，且经 Keystore AES-GCM 加密。
    日志里**永不**出现 Cookie / token / 完整认证 header。`ProviderLog` 已做脱敏，走它。
 
+10b. **开学日期是猜的，直到用户确认**。首次启动只能拿"安装当周的周一"当开学日期，
+    而它几乎必然不对——错了整张课表偏一周，课程、教室、节次全对，只有周次错，
+    极难自己发现（v0.1.13 修的就是这个）。所以：`CadenceSettings.semesterConfirmed`
+    没置起来之前，课表页顶上必须挂提示；用户改过开学日期或选过"本周是第几周"才算确认。
+    **别为了"干净"把那条提示去掉**，也别去猜一个更聪明的默认值——教务页面上没有开学日期。
+
 10a. **总周数只扩不缩**：同步后若课表排到的最大周次超过 `totalWeeks`，把它顶上去
     （`SemesterFit.lastWeekOf` + `SyncCoordinator.growTotalWeeks`）。不做的话那几周的课
     存在但翻不到——真实课表排到第 19 周，而默认是 16 周。开学日期**不要**自动改，
     程序没有判断依据。
+
+10c. **同步只在前台做**（`ForegroundSync`，打开 App 且距上次同步 ≥6 小时）。
+    别再加回后台定时同步：教务 `JSESSIONID` 空闲几十分钟就失效，隔天跑的任务
+    必然拿到 `AuthExpired`，只会半夜弹通知。兰大 SSO 有图形验证码 + 短信验证，
+    后台静默重登走不通，这不是"还没做"，是做不了。
 
 10. **同步落库后必须走同一条后处理链**（`SchedulePostCommit`）：
     刷新状态 → 更新 Widget → 取消旧提醒 → 重算 → 排新提醒。少一步就会出现
@@ -119,7 +132,10 @@ BroadcastReceiver 都能直接 `applicationContext.graph` 拿到，够用且没�
   `login/lzu/loginIds6Valid.jsp`，而那个入口会重新走一遍 SSO（`j_sso_security_check`），
   **把手上有效的会话冲掉**，最后兜回 sso —— 表现是"明明已登录，同步却说登录已失效"。
 - **跳转链上要接 `Set-Cookie`**：青果登录链中途会换会话，全程只发最初那个 cookie 的话，
-  后面几跳服务端当你没登录。
+  后面几跳服务端当你没登录。cookie 罐（`SessionJar`）**要贯穿整次抓取**——一次同步要翻
+  好几页才摸到课表，每页都从原始会话重开的话，第二页就又拿回旧的了；
+  换发的会话还要经 `onSessionRefreshed` 存回 Keystore，不然下次同步照样拿作废的那个
+  （表现是"刚同步过，一会儿又说登录失效"）。
 - 个人课表页：`/academic/manager/coursearrange/showTimetable.do?id=…&yearid=…&termid=…`
   `&timetableType=STUDENT&sectionType=BASE`。三个 id 都是动态的，**拼不出来**；
   入口按钮的地址还是 JS 拼的，`<a href>` 抓不到，靠 `timetableUrlsIn` 从源码正则捞。

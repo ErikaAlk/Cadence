@@ -40,6 +40,7 @@ import click.erikaalk.cadence.designsystem.SectionCaption
 import click.erikaalk.cadence.designsystem.SettingRow
 import click.erikaalk.cadence.designsystem.SwitchRow
 import click.erikaalk.cadence.designsystem.cadenceColors
+import click.erikaalk.cadence.domain.ActiveSessionResolver
 import click.erikaalk.cadence.graph
 import click.erikaalk.cadence.model.AuthState
 import click.erikaalk.cadence.model.ScheduleSource
@@ -51,6 +52,7 @@ import click.erikaalk.cadence.ui.manual.ManualCourseEditor
 import click.erikaalk.cadence.widget.NextClassWidgetReceiver
 import click.erikaalk.cadence.widget.TodayWidgetReceiver
 import kotlinx.coroutines.launch
+import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
@@ -71,6 +73,7 @@ fun SettingsScreen(topInset: Dp, bottomInset: Dp) {
 
     var showManualEditor by remember { mutableStateOf(false) }
     var showSemesterEditor by remember { mutableStateOf(false) }
+    var showCurrentWeek by remember { mutableStateOf(false) }
     var showDiagnostics by remember { mutableStateOf(false) }
     var syncing by remember { mutableStateOf(false) }
 
@@ -161,7 +164,7 @@ fun SettingsScreen(topInset: Dp, bottomInset: Dp) {
         InsetGroup(sourceRows)
         GroupFooter(
             if (schoolSources.any { it.authState == AuthState.CONNECTED }) {
-                "点学校名立即同步。自动同步每天一次。"
+                "点学校名立即同步。"
             } else {
                 "点学校名在学校自己的页面登录。Cadence 不保存账号密码，只保留同步用的会话。"
             },
@@ -172,7 +175,7 @@ fun SettingsScreen(topInset: Dp, bottomInset: Dp) {
                 listOf(
                     {
                         SwitchRow(
-                            "自动同步",
+                            "打开时同步",
                             checked = source.syncEnabled,
                             enabled = source.authState == AuthState.CONNECTED,
                             onCheckedChange = { on ->
@@ -219,6 +222,9 @@ fun SettingsScreen(topInset: Dp, bottomInset: Dp) {
         // ── 学期 ──
         SectionCaption("学期")
         val semester = schedule?.semester
+        val currentWeek = remember(schedule) {
+            schedule?.let { ActiveSessionResolver(it).teachingWeekOf(LocalDate.now()) }
+        }
         InsetGroup(
             listOf(
                 {
@@ -235,9 +241,25 @@ fun SettingsScreen(topInset: Dp, bottomInset: Dp) {
                         onClick = { showSemesterEditor = true },
                     )
                 },
+                {
+                    SettingRow(
+                        "本周是第几周",
+                        value = currentWeek?.let { "第 $it 周" } ?: "学期外",
+                        enabled = semester != null,
+                        onClick = { showCurrentWeek = true },
+                    )
+                },
             ),
         )
-        GroupFooter("教学周从开学日期所在周的周一算起。周次不对时先看这里。")
+        GroupFooter(
+            if (settings.semesterConfirmed) {
+                "教学周从开学日期所在周的周一算起。周次不对时先看这里。"
+            } else {
+                // 猜出来的开学日期错了整张表一起偏一周，这条必须写足
+                "开学日期还是首次启动时猜的，没核对过。和教务系统对一下当前周次，" +
+                    "差一周的话整张课表都会错开。"
+            },
+        )
 
         // ── 课表显示 ──
         SectionCaption("课表显示")
@@ -413,6 +435,9 @@ fun SettingsScreen(topInset: Dp, bottomInset: Dp) {
 
     if (showManualEditor) {
         ManualCourseEditor(onDismiss = { showManualEditor = false })
+    }
+    if (showCurrentWeek) {
+        CurrentWeekDialog(onDismiss = { showCurrentWeek = false })
     }
     if (showSemesterEditor) {
         SemesterDialog(onDismiss = { showSemesterEditor = false })
