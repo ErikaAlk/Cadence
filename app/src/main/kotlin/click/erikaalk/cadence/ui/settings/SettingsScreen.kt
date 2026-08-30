@@ -177,7 +177,9 @@ fun SettingsScreen(topInset: Dp, bottomInset: Dp) {
 
             schoolSources.filter { it.authState != AuthState.NOT_CONNECTED }.forEach { source ->
                 SettingsSection(
-                    title = source.displayName,
+                    // 只有一个来源时不重复学校名：上面那行已经写着"兰州大学 · 登录已失效"，
+                    // 紧接着再来一个同名组标题，看着像出了什么错
+                    title = if (schoolSources.size > 1) source.displayName else "登录与同步",
                     rows = listOf(
                         {
                             SwitchRow(
