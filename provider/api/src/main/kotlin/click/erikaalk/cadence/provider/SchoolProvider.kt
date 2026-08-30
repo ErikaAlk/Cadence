@@ -23,10 +23,17 @@ interface SchoolProvider {
     /** 可选学期列表。学校查不到就返回空列表，不算失败。 */
     suspend fun fetchSemesters(session: ProviderSession): ProviderResult<List<RemoteSemester>>
 
-    /** 拉课表。[remoteTermId] 为 null 表示当前学期。 */
+    /**
+     * 拉课表。[remoteTermId] 为 null 表示当前学期。
+     *
+     * [onSessionRefreshed]：抓取途中服务端换了会话时回调一次，上层要把新会话存下来。
+     * 不换就不调。青果的跳转链真的会中途换 `JSESSIONID`——不存回去的话，
+     * 下一次同步还拿着已经作废的那个，表现是"刚同步完，过一会儿又说登录失效"。
+     */
     suspend fun fetchSchedule(
         session: ProviderSession,
         remoteTermId: String? = null,
+        onSessionRefreshed: (ProviderSession) -> Unit = {},
     ): ProviderResult<NormalizedSchedule>
 }
 

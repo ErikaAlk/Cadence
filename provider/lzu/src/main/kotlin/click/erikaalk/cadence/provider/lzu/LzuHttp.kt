@@ -28,19 +28,19 @@ class LzuHttp(
 
     /**
      * 取一个页面，自己跟内部跳转；跳到 SSO 就是登录态没了。
+     *
+     * cookie 罐由调用方持有并跨请求复用——**一次抓取要走好几页**，
+     * 每页都从原始会话重新开始的话，中途换发的会话下一页就丢了。
      */
-    fun get(url: String, session: ProviderSession): ProviderResult<Page> {
+    fun get(url: String, jar: SessionJar): ProviderResult<Page> {
         var current = url.toHttpUrlOrNull()
             ?: return ProviderResult.Failure(ProviderError.Unknown("URL 不合法"))
-        // 跳转链上服务端可能换会话（青果登录链就会），一路把 Set-Cookie 收下来，
-        // 否则后面几跳还在拿旧的那个，服务端当你没登录。
-        val jar = session.cookies.toMutableMap()
         var hops = 0
         while (hops <= MAX_REDIRECTS) {
             val request = Request.Builder()
                 .url(current)
                 .header("User-Agent", USER_AGENT)
-                .header("Cookie", cookieHeader(jar))
+                .header("Cookie", jar.header())
                 .header("Accept", "text/html,application/xhtml+xml,*/*")
                 .build()
 
@@ -51,7 +51,7 @@ class LzuHttp(
             }
 
             response.use { r ->
-                absorb(r.headers("Set-Cookie"), jar)
+                jar.absorb(r.headers("Set-Cookie"))
                 if (r.isRedirect) {
                     val location = r.header("Location")
                         ?: return ProviderResult.Failure(ProviderError.Server(r.code))
@@ -81,21 +81,6 @@ class LzuHttp(
     /** 只记 host + path：query 里可能带 ticket 之类，日志不留。 */
     private fun brief(url: HttpUrl): String = url.host + url.encodedPath
 
-    private fun cookieHeader(cookies: Map<String, String>): String =
-        cookies.entries.joinToString("; ") { it.key + "=" + it.value }
-
-    /** 只取 `name=value`，属性段（Path / HttpOnly / Expires）一律不管。 */
-    private fun absorb(setCookies: List<String>, jar: MutableMap<String, String>) {
-        for (raw in setCookies) {
-            val pair = raw.substringBefore(';').split('=', limit = 2)
-            if (pair.size != 2) continue
-            val name = pair[0].trim()
-            val value = pair[1].trim()
-            if (name.isEmpty()) continue
-            if (value.isEmpty()) jar.remove(name) else jar[name] = value
-        }
-    }
-
     /** 教务页面标的是 gbk；标错或没标时也按 GBK 读，UTF-8 读出来是乱码。 */
     private fun charsetOf(contentType: String?): Charset {
         val declared = contentType
@@ -123,6 +108,39 @@ class LzuHttp(
             .readTimeout(20, TimeUnit.SECONDS)
             .build()
     }
+}
+
+/**
+ * 一次抓取里共享的 cookie 罐。
+ *
+ * 两件事都归它管：
+ * - **跨页复用**。一次同步要翻好几页才摸到课表，中途换发的会话得一路带下去。
+ * - **换了要能存回本地**。青果的跳转链会中途换 `JSESSIONID`；只在内存里换，
+ *   下次同步照样拿作废的那个去请求，表现是"刚同步过，一会儿又说登录失效"。
+ */
+class SessionJar(session: ProviderSession) {
+
+    private val extras = session.extras
+    private val cookies = session.cookies.toMutableMap()
+    private val initial = session.cookies
+
+    fun header(): String = cookies.entries.joinToString("; ") { it.key + "=" + it.value }
+
+    /** 只取 `name=value`，属性段（Path / HttpOnly / Expires）一律不管。 */
+    fun absorb(setCookies: List<String>) {
+        for (raw in setCookies) {
+            val pair = raw.substringBefore(';').split('=', limit = 2)
+            if (pair.size != 2) continue
+            val name = pair[0].trim()
+            val value = pair[1].trim()
+            if (name.isEmpty()) continue
+            if (value.isEmpty()) cookies.remove(name) else cookies[name] = value
+        }
+    }
+
+    /** 会话真的换了才返回新的，没换返回 null——没必要为每次同步都写一遍 Keystore。 */
+    fun refreshed(): ProviderSession? =
+        if (cookies == initial) null else ProviderSession(cookies.toMap(), extras)
 }
 
 /**

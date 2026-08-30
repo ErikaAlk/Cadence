@@ -31,6 +31,26 @@ data class WeekGridEntry(
 )
 
 /**
+ * 教学周与日期之间的换算。**日期 ↔ 周次的算术只许写在这里**，
+ * 见 CLAUDE.md 不变量 1；[ActiveSessionResolver] 自己也走它。
+ */
+object TeachingWeeks {
+
+    /** [date] 所在周的周一。 */
+    fun mondayOf(date: LocalDate): LocalDate =
+        date.minusDays((date.dayOfWeek.value - DayOfWeek.MONDAY.value).toLong())
+
+    /**
+     * 要让 [date] 落在第 [week] 教学周，第 1 教学周的周一得是哪天。
+     *
+     * 设置里的"本周是第几周"用它反算开学日期：教务页面上当前周次是直接写着的，
+     * 而开学日期要自己往回数，让用户填前者错得少得多。
+     */
+    fun firstMondayFor(date: LocalDate, week: Int): LocalDate =
+        mondayOf(date).minusWeeks((week - 1).toLong())
+}
+
+/**
  * **全项目唯一的"这天到底有哪些课"判定。**
  *
  * Timetable / Widget / ReminderEngine / 流体云 全部从这里取数。
@@ -49,8 +69,7 @@ class ActiveSessionResolver(val schedule: Schedule) {
     /** 该日期属于第几教学周；学期外返回 null。 */
     fun teachingWeekOf(date: LocalDate): Int? {
         val s = semester ?: return null
-        val mondayOfDate = date.minusDays((date.dayOfWeek.value - DayOfWeek.MONDAY.value).toLong())
-        val diff = ChronoUnit.WEEKS.between(s.firstMonday, mondayOfDate).toInt()
+        val diff = ChronoUnit.WEEKS.between(s.firstMonday, TeachingWeeks.mondayOf(date)).toInt()
         val week = diff + 1
         return if (week in 1..s.totalWeeks) week else null
     }

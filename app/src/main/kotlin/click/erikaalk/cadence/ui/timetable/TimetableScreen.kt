@@ -41,6 +41,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import click.erikaalk.cadence.data.CadenceSettings
 import click.erikaalk.cadence.data.OffWeekMode
 import click.erikaalk.cadence.designsystem.CadenceShape
 import click.erikaalk.cadence.designsystem.CadenceSpacing
@@ -51,9 +52,10 @@ import click.erikaalk.cadence.domain.WeekGridEntry
 import click.erikaalk.cadence.graph
 import click.erikaalk.cadence.model.EffectiveSession
 import click.erikaalk.cadence.ui.detail.CourseDetailSheet
-import kotlinx.coroutines.flow.map
+import click.erikaalk.cadence.ui.settings.CurrentWeekDialog
 import java.time.DayOfWeek
 import java.time.LocalDate
+import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 
 private val CELL_HEIGHT = 56.dp
@@ -62,6 +64,9 @@ private val DAY_HEADER_HEIGHT = 44.dp
 
 private val DAY_NAMES = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
 private val MONTH_DAY = DateTimeFormatter.ofPattern("MM-dd")
+private val PERIOD_TIME = DateTimeFormatter.ofPattern("HH:mm")
+private val PERIOD_TIME_STYLE =
+    CadenceType.blockDetail.copy(fontSize = 9.sp, lineHeight = 11.sp)
 
 /**
  * 课表页。整页优先给课程，不放统计、不放天气。
@@ -72,9 +77,9 @@ fun TimetableScreen(topInset: Dp, bottomInset: Dp) {
     val colors = cadenceColors
 
     val schedule by graph.repository.observeSchedule().collectAsStateWithLifecycle(initialValue = null)
-    val offWeekMode by graph.settings.settings
-        .map { it.offWeekMode }
-        .collectAsStateWithLifecycle(initialValue = OffWeekMode.DIM)
+    val settings by graph.settings.settings
+        .collectAsStateWithLifecycle(initialValue = CadenceSettings())
+    val offWeekMode = settings.offWeekMode
 
     val current = schedule ?: return
     val resolver = remember(current) { ActiveSessionResolver(current) }
@@ -85,6 +90,7 @@ fun TimetableScreen(topInset: Dp, bottomInset: Dp) {
     val pager = rememberPagerState(initialPage = (todayWeek - 1).coerceIn(0, totalWeeks - 1)) { totalWeeks }
     var detailSession by remember { mutableStateOf<EffectiveSession?>(null) }
     var jumpTo by remember { mutableStateOf<Int?>(null) }
+    var askCurrentWeek by remember { mutableStateOf(false) }
 
     LaunchedEffect(jumpTo) {
         val target = jumpTo ?: return@LaunchedEffect
@@ -105,6 +111,10 @@ fun TimetableScreen(topInset: Dp, bottomInset: Dp) {
             onBackToToday = { jumpTo = todayWeek },
         )
 
+        if (!settings.semesterConfirmed) {
+            UnconfirmedSemesterBar(onClick = { askCurrentWeek = true })
+        }
+
         HorizontalPager(state = pager, modifier = Modifier.fillMaxSize()) { page ->
             WeekPage(
                 resolver = resolver,
@@ -117,12 +127,45 @@ fun TimetableScreen(topInset: Dp, bottomInset: Dp) {
         }
     }
 
+    if (askCurrentWeek) {
+        CurrentWeekDialog(onDismiss = { askCurrentWeek = false })
+    }
+
     detailSession?.let { session ->
         CourseDetailSheet(
             session = session,
             schedule = current,
             onDismiss = { detailSession = null },
         )
+    }
+}
+
+/**
+ * 开学日期还没核对过。
+ *
+ * 猜错的后果不是少一节课，是**整张表偏一周**——课程、教室、节次全对，
+ * 只有周次错，自己很难发现。所以这条提示写足，并且点一下就能改掉。
+ */
+@Composable
+private fun UnconfirmedSemesterBar(onClick: () -> Unit) {
+    val colors = cadenceColors
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = CadenceSpacing.l)
+            .clip(RoundedCornerShape(CadenceShape.control))
+            .background(colors.accent.copy(alpha = 0.16f))
+            .clickable(onClick = onClick)
+            .padding(horizontal = CadenceSpacing.m, vertical = CadenceSpacing.s),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            "开学日期没核对过，周次可能整体偏一周",
+            style = CadenceType.footnote,
+            color = colors.label,
+            modifier = Modifier.weight(1f),
+        )
+        Text("去核对", style = CadenceType.footnote, color = colors.accent)
     }
 }
 
@@ -231,9 +274,13 @@ private fun WeekPage(
     }
 }
 
+/**
+ * 节次栏。**上下两个时间夹着节次号**，和兰大自己的课程表一个读法：
+ * 只给开始时间的话，课程块的下边缘对应几点全靠猜——一节课 45 分钟、
+ * 课间 10 分钟，等高格子里那条边其实落在下一节的开始时间之前。
+ */
 @Composable
 private fun PeriodColumn(resolver: ActiveSessionResolver, maxPeriod: Int) {
-    val colors = cadenceColors
     val periods = resolver.schedule.defaultPeriods
     Column(Modifier.width(PERIOD_COLUMN_WIDTH)) {
         (1..maxPeriod).forEach { n ->
@@ -242,18 +289,22 @@ private fun PeriodColumn(resolver: ActiveSessionResolver, maxPeriod: Int) {
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
             ) {
-                Text("$n", style = CadenceType.body, color = colors.labelSecondary)
-                periods.startOf(n)?.let {
-                    Text(
-                        it.toString(),
-                        style = CadenceType.blockDetail.copy(fontSize = 9.sp),
-                        color = colors.labelTertiary,
-                        textAlign = TextAlign.Center,
-                    )
-                }
+                PeriodTime(periods.startOf(n))
+                Text("$n", style = CadenceType.body, color = cadenceColors.labelSecondary)
+                PeriodTime(periods.endOf(n))
             }
         }
     }
+}
+
+@Composable
+private fun PeriodTime(time: LocalTime?) {
+    Text(
+        time?.format(PERIOD_TIME).orEmpty(),
+        style = PERIOD_TIME_STYLE,
+        color = cadenceColors.labelTertiary,
+        textAlign = TextAlign.Center,
+    )
 }
 
 @Composable
@@ -265,6 +316,16 @@ private fun DayColumn(
 ) {
     val lanes = remember(entries) { assignLanes(entries.map { it.session }) }
     Box(modifier.height(CELL_HEIGHT * maxPeriod)) {
+        // 节次分隔线画在最底层，课程块盖在上面
+        (1 until maxPeriod).forEach { n ->
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(0.5.dp)
+                    .offset(y = CELL_HEIGHT * n)
+                    .background(cadenceColors.separator),
+            )
+        }
         entries.forEach { entry ->
             CourseBlock(
                 session = entry.session,

@@ -23,7 +23,7 @@ import click.erikaalk.cadence.provider.ProviderRegistry
 import click.erikaalk.cadence.provider.lzu.LzuProvider
 import click.erikaalk.cadence.reminder.ReminderScheduler
 import click.erikaalk.cadence.sync.AppPostCommit
-import click.erikaalk.cadence.sync.SyncScheduler
+import click.erikaalk.cadence.sync.ForegroundSync
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -145,7 +145,7 @@ class CadenceApp : Application() {
         graph.scope.launch {
             graph.bootstrap()
             graph.reminders.reschedule()
-            SyncScheduler.ensureDailySync(this@CadenceApp)
+            ForegroundSync.cancelLegacyDailySync(this@CadenceApp)
         }
     }
 
@@ -159,18 +159,13 @@ class CadenceApp : Application() {
                 NotificationManager.IMPORTANCE_HIGH,
             ).apply { setShowBadge(false) },
         )
-        manager.createNotificationChannel(
-            NotificationChannel(
-                CHANNEL_SYNC,
-                getString(R.string.channel_sync_name),
-                NotificationManager.IMPORTANCE_LOW,
-            ).apply { setShowBadge(false) },
-        )
+        // 同步改成"打开就同步"之后不再发通知，旧版留下的渠道清掉
+        manager.deleteNotificationChannel(LEGACY_CHANNEL_SYNC)
     }
 
     companion object {
         const val CHANNEL_REMINDER = "class_reminder"
-        const val CHANNEL_SYNC = "schedule_sync"
+        private const val LEGACY_CHANNEL_SYNC = "schedule_sync"
     }
 }
 

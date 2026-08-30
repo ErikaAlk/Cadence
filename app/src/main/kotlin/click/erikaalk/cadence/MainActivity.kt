@@ -44,6 +44,7 @@ import click.erikaalk.cadence.designsystem.CadenceType
 import click.erikaalk.cadence.designsystem.blurBackdrop
 import click.erikaalk.cadence.designsystem.cadenceColors
 import click.erikaalk.cadence.designsystem.provideBackdrop
+import click.erikaalk.cadence.sync.ForegroundSync
 import click.erikaalk.cadence.designsystem.rememberBackdrop
 import click.erikaalk.cadence.ui.settings.SettingsScreen
 import click.erikaalk.cadence.ui.timetable.TimetableScreen
@@ -65,6 +66,12 @@ class MainActivity : ComponentActivity() {
                 CadenceRoot()
             }
         }
+    }
+
+    /** 打开就同步：教务会话只有几十分钟，只有此刻它才可能还活着。 */
+    override fun onStart() {
+        super.onStart()
+        ForegroundSync.trigger(this)
     }
 
     private fun requestNotificationPermissionIfNeeded() {

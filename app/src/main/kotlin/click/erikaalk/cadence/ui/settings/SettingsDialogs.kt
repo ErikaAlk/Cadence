@@ -20,9 +20,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import click.erikaalk.cadence.CadenceGraph
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import click.erikaalk.cadence.designsystem.CadenceSpacing
 import click.erikaalk.cadence.designsystem.CadenceType
+import click.erikaalk.cadence.designsystem.ChoiceRow
 import click.erikaalk.cadence.designsystem.cadenceColors
+import click.erikaalk.cadence.domain.ActiveSessionResolver
+import click.erikaalk.cadence.domain.TeachingWeeks
 import click.erikaalk.cadence.graph
 import click.erikaalk.cadence.model.Semester
 import click.erikaalk.cadence.model.NormalizedSchedule
@@ -120,6 +124,7 @@ fun SemesterDialog(onDismiss: () -> Unit) {
                             active = true,
                         ),
                     )
+                    graph.settings.setSemesterConfirmed(true)
                     graph.postCommit.onScheduleChanged()
                     onDismiss()
                 }
@@ -127,6 +132,65 @@ fun SemesterDialog(onDismiss: () -> Unit) {
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
         containerColor = colors.surface,
+    )
+}
+
+/**
+ * 本周是第几周。选完反算开学日期。
+ *
+ * 教务系统上当前周次是直接写着的，开学日期却要自己往回数一遍——
+ * 让用户填前者，错得少得多。首次启动那个"本周一"猜出来的开学日期
+ * 就是这么错的：课程、教室、节次全对，整张表偏一周，很难自己看出来。
+ */
+@Composable
+fun CurrentWeekDialog(onDismiss: () -> Unit) {
+    val graph = LocalContext.current.graph
+    val colors = cadenceColors
+    val scope = rememberCoroutineScope()
+
+    val schedule by graph.repository.observeSchedule()
+        .collectAsStateWithLifecycle(initialValue = null)
+    val current = schedule ?: return
+    val semester = current.semester ?: return
+    val today = LocalDate.now()
+    val shownWeek = remember(current) { ActiveSessionResolver(current).teachingWeekOf(today) }
+
+    // 学期外（还没开学、或者已经放假）根本没有"本周是第几周"这个答案。
+    // 硬让用户从列表里选一个，反算出来的开学日期只会更歪——真机上就差点这么把
+    // 已经调对的 08-31 设回 08-24。这种时候直接改日期。
+    if (shownWeek == null) {
+        SemesterDialog(onDismiss = onDismiss)
+        return
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("本周是第几周") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                (1..semester.totalWeeks).forEach { week ->
+                    ChoiceRow(
+                        "第 $week 周",
+                        selected = week == shownWeek,
+                        onSelect = {
+                            scope.launch {
+                                graph.repository.setActiveSemester(
+                                    semester.copy(
+                                        startDate = TeachingWeeks.firstMondayFor(today, week),
+                                    ),
+                                )
+                                graph.settings.setSemesterConfirmed(true)
+                                graph.postCommit.onScheduleChanged()
+                                onDismiss()
+                            }
+                        },
+                    )
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("取消", color = colors.accent) } },
+        containerColor = colors.surface,
+        modifier = Modifier.padding(vertical = 24.dp),
     )
 }
 

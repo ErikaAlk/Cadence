@@ -69,7 +69,8 @@ class SyncCoordinator(
         val provider = registry[source.providerId] ?: return SyncOutcome.NotConnected
         val session = authStore.load(sourceId) ?: return SyncOutcome.NotConnected
 
-        val fetched = provider.fetchSchedule(session)
+        // 服务端中途换会话时把新的存回去，否则下次同步还拿着作废的那个
+        val fetched = provider.fetchSchedule(session) { authStore.save(sourceId, it) }
         if (fetched is ProviderResult.Failure) {
             return when (fetched.error) {
                 is ProviderError.AuthExpired -> {
