@@ -37,8 +37,13 @@ object CadenceMaterial {
     /** 有没有真模糊。RenderEffect 是 API 31 起才有的。 */
     val isBlurSupported: Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
-    /** 悬浮条的模糊半径。 */
-    val floatingBlurRadius = 24.dp
+    /**
+     * 悬浮条的模糊半径。
+     *
+     * 24dp 试过，太大：在 3.5x 的屏上等于 84px，背后的课程块被抹成一片均匀色，
+     * 看着像半透明纯色而不是模糊。12dp 能让色块的轮廓还留一点形状。
+     */
+    val floatingBlurRadius = 12.dp
 
     /**
      * 压在模糊之上的那层底色。

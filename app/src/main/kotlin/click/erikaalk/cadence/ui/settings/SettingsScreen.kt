@@ -133,8 +133,7 @@ fun SettingsScreen(topInset: Dp, bottomInset: Dp) {
                     start = CadenceSpacing.Padding.pageX,
                     end = CadenceSpacing.Padding.pageX,
                     top = CadenceSpacing.Padding.pageY,
-                    // 页面标题到首个 Section 固定 32；SectionHeader 自己已经带了 gap.section
-                    bottom = CadenceSpacing.pageTitleToSection - CadenceSpacing.Gap.section,
+                    // 到首个组标题的 24 由 Section 自己的 gap.section 提供，这里不再加
                 ),
             )
 

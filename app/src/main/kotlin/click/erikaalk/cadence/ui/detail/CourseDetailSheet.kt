@@ -103,6 +103,7 @@ fun CourseDetailSheet(
             }
 
             SettingsSection(
+                card = false,
                 title = "上课",
                 footer = if (session.isOverridden) "这节课有本地覆盖，教务同步不会把它改回去。" else null,
                 rows = listOf(
@@ -131,6 +132,7 @@ fun CourseDetailSheet(
             )
 
             SettingsSection(
+                card = false,
                 title = "我的设置",
                 footer = "隐藏后这门课不会出现在课表、小组件和上课提醒里。",
                 rows = listOf(
@@ -177,6 +179,7 @@ fun CourseDetailSheet(
             )
 
             SettingsSection(
+                card = false,
                 title = "本地覆盖",
                 footer = "覆盖只改这台设备上显示和提醒用的值，教务原始数据保持不变。",
                 rows = listOf(

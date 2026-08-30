@@ -90,7 +90,15 @@ private fun CadenceColors.toMaterialScheme(): ColorScheme {
     )
 }
 
+// 全局 9.2：原生 Material 控件的可见文字仍要映射到本文 Token，
+// 不能以"原生默认字号"为由跳过。AlertDialog 的标题走 headlineSmall，别漏。
 private val cadenceTypography = Typography(
+    displayLarge = CadenceType.pageTitle,
+    displayMedium = CadenceType.pageTitle,
+    displaySmall = CadenceType.pageTitle,
+    headlineLarge = CadenceType.pageTitle,
+    headlineMedium = CadenceType.title,
+    headlineSmall = CadenceType.title,
     titleLarge = CadenceType.pageTitle,
     titleMedium = CadenceType.title,
     titleSmall = CadenceType.sectionTitle,

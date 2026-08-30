@@ -18,10 +18,10 @@ import androidx.compose.ui.unit.sp
 object CadenceType {
 
     /** 页面或窗口一级标题。 */
-    val pageTitle = TextStyle(fontSize = 30.sp, lineHeight = 38.sp, fontWeight = FontWeight.SemiBold)
+    val pageTitle = TextStyle(fontSize = 28.sp, lineHeight = 34.sp, fontWeight = FontWeight.SemiBold)
 
     /** 重要模块标题、核心对象名称。 */
-    val title = TextStyle(fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.SemiBold)
+    val title = TextStyle(fontSize = 20.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold)
 
     /**
      * Section 或设置组标题。
@@ -29,27 +29,27 @@ object CadenceType {
      * **必须大于 [body] 且用 Semibold + `text.primary`**，禁止拿 [secondary]、[caption]
      * 或弱灰文字冒充组标题——那样组标题比它统辖的行标题还小，层级是反的。
      */
-    val sectionTitle = TextStyle(fontSize = 18.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold)
+    val sectionTitle = TextStyle(fontSize = 17.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold)
 
     /** 主体 UI 文本。 */
-    val body = TextStyle(fontSize = 17.sp, lineHeight = 24.sp, fontWeight = FontWeight.Normal)
+    val body = TextStyle(fontSize = 15.sp, lineHeight = 21.sp, fontWeight = FontWeight.Normal)
 
     /** 补充信息、次要值。 */
-    val secondary = TextStyle(fontSize = 15.sp, lineHeight = 21.sp, fontWeight = FontWeight.Normal)
+    val secondary = TextStyle(fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.Normal)
 
     /** 时间、单位、极弱辅助信息。**不作小标题用。** */
-    val caption = TextStyle(fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.Normal)
+    val caption = TextStyle(fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Normal)
 
     /** 关键数字。 */
-    val metric = TextStyle(fontSize = 30.sp, lineHeight = 38.sp, fontWeight = FontWeight.SemiBold)
+    val metric = TextStyle(fontSize = 26.sp, lineHeight = 32.sp, fontWeight = FontWeight.SemiBold)
 
     /** 控件文字。 */
-    val button = TextStyle(fontSize = 17.sp, lineHeight = 22.sp, fontWeight = FontWeight.Medium)
+    val button = TextStyle(fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium)
 
     /** 路径、日志、诊断输出。 */
     val mono = TextStyle(
-        fontSize = 15.sp,
-        lineHeight = 22.sp,
+        fontSize = 14.sp,
+        lineHeight = 20.sp,
         fontFamily = FontFamily.Monospace,
         fontWeight = FontWeight.Normal,
     )
@@ -67,4 +67,27 @@ object CadenceType {
     val gridTitle = TextStyle(fontSize = 12.sp, lineHeight = 14.sp, fontWeight = FontWeight.Medium)
     val gridDetail = TextStyle(fontSize = 11.sp, lineHeight = 13.sp, fontWeight = FontWeight.Normal)
     val gridTime = TextStyle(fontSize = 10.sp, lineHeight = 12.sp, fontWeight = FontWeight.Normal)
+
+    /**
+     * 解析后的字号表。全局 10.1 门槛第 6 条要求开发构建能输出它，
+     * 也用来钉住"同平台同 Token 逐项一致"——单测直接比这张表。
+     *
+     * 打出来的是 sp 数值本身，不乘 density、不乘 fontScale：系统字号缩放
+     * 只能由框架应用一次。
+     */
+    fun resolvedTable(): String = buildString {
+        appendLine("Token            size/lineHeight  weight")
+        listOf(
+            "pageTitle" to pageTitle, "title" to title, "sectionTitle" to sectionTitle,
+            "body" to body, "secondary" to secondary, "caption" to caption,
+            "metric" to metric, "button" to button, "mono" to mono,
+            "gridTitle" to gridTitle, "gridDetail" to gridDetail, "gridTime" to gridTime,
+        ).forEach { (name, style) ->
+            appendLine(
+                name.padEnd(16) +
+                    "${style.fontSize.value.toInt()}/${style.lineHeight.value.toInt()}".padEnd(17) +
+                    (style.fontWeight?.weight?.toString() ?: "400"),
+            )
+        }
+    }
 }

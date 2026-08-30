@@ -101,9 +101,17 @@ BroadcastReceiver 都能直接 `applicationContext.graph` 拿到，够用且没�
   根因不是 Gradle：JDK 21 的 `Selector.open()` 在 Windows 上走 AF_UNIX 域套接字，
   而这个进程树里 AF_UNIX 的 `connect` 被拦（bind 能过、connect 报 EINVAL），
   于是任何 NIO Selector 都开不了，守护进程自然连不上。
-  绕开办法是**用 WMI 把构建脱离进程树**：
-  `Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{CommandLine="cmd /c ..."}`，
-  输出重定向到文件再轮询。`dangerouslyDisableSandbox` 解决不了，因为限制在整个进程树上。
+  绕开办法是**用 WMI 把构建脱离进程树**，`dangerouslyDisableSandbox` 解决不了，
+  因为限制在整个进程树上。**必须同时传 `ProcessStartupInformation` 把 `ShowWindow` 设成 0**，
+  不然每跑一次构建就弹一个黑色控制台窗口：
+
+  ```powershell
+  $startup = New-CimInstance -ClassName Win32_ProcessStartup -ClientOnly -Property @{ ShowWindow = [uint16]0 }
+  Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{
+    CommandLine = "cmd /c <脚本路径>"; ProcessStartupInformation = $startup }
+  ```
+
+  输出在脚本里重定向到日志文件，这边轮询日志末尾的 `EXITCODE=`。
 - **没有全局 gradle**，只有 wrapper。Gradle 8.14 的发行包已在
   `~/.gradle/wrapper/dists` 缓存，别升级 wrapper 版本，会重新下 200MB+。
 - **版本是配对锁死的，别单独升**：Gradle 8.14 / AGP 8.12.1 / Kotlin 2.2.20 /
@@ -113,6 +121,11 @@ BroadcastReceiver 都能直接 `applicationContext.graph` 拿到，够用且没�
 - **compileSdk 36**（`android-36.1` 也装着，但 AGP 8.12 不认 minor SDK，别去指它）。
 - 连着的测试机是 **PJZ110（一加 Ace 3 Pro，ColorOS 16 / Android 16 / SDK 36）**，
   `adb` 在 `%LOCALAPPDATA%\Android\Sdk\platform-tools\adb.exe`，不在 PATH。
+- **Git Bash 会把 `adb` 的设备侧路径当本地路径转换掉**：
+  `adb shell pm install /data/local/tmp/x.apk` 会变成 `C:/Program Files/...`，
+  报 `Can't open file`。前面加 `MSYS_NO_PATHCONV=1`。但加了之后 `adb push` 的**本地**路径
+  又得写成 Windows 形式（`C:/Users/...`），写 `/c/Users/...` 会 `cannot stat`。
+  两边路径风格不一样，别只改一处。
 
 ## 四、兰大教务：实测事实（2026-08-28）
 

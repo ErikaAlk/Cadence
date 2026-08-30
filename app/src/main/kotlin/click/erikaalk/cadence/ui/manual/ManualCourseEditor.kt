@@ -44,8 +44,7 @@ import click.erikaalk.cadence.designsystem.cadenceColors
 import click.erikaalk.cadence.designsystem.component.BannerTone
 import click.erikaalk.cadence.designsystem.component.ChoiceRow
 import click.erikaalk.cadence.designsystem.component.InlineBanner
-import click.erikaalk.cadence.designsystem.component.RowDivider
-import click.erikaalk.cadence.designsystem.component.SectionHeader
+import click.erikaalk.cadence.designsystem.component.SectionContent
 import click.erikaalk.cadence.designsystem.component.SettingRow
 import click.erikaalk.cadence.designsystem.component.SettingsSection
 import click.erikaalk.cadence.graph
@@ -186,44 +185,43 @@ fun ManualCourseEditor(onDismiss: () -> Unit) {
                     .verticalScroll(rememberScrollState())
                     .padding(bottom = CadenceSpacing.space8),
             ) {
-                SectionHeader("课程")
-                Column(
-                    Modifier.padding(horizontal = CadenceSpacing.Padding.pageX),
-                    verticalArrangement = Arrangement.spacedBy(CadenceSpacing.Gap.control),
-                ) {
-                    OutlinedTextField(
-                        value = name,
-                        onValueChange = { name = it; error = null },
-                        label = { Text("名称") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = displayName,
-                        onValueChange = { displayName = it },
-                        label = { Text("显示名称") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
+                SettingsSection(
+                    title = "课程",
+                    rows = listOf(
+                        {
+                            SectionContent {
+                                OutlinedTextField(
+                                    value = name,
+                                    onValueChange = { name = it; error = null },
+                                    label = { Text("名称") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                        },
+                        {
+                            SectionContent {
+                                OutlinedTextField(
+                                    value = displayName,
+                                    onValueChange = { displayName = it },
+                                    label = { Text("显示名称") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                        },
+                    ),
+                )
 
                 sessions.forEachIndexed { index, draft ->
-                    SectionHeader("第 ${index + 1} 次上课")
-                    SessionEditor(draft)
-                    if (sessions.size > 1) {
-                        SettingsSection(
-                            modifier = Modifier.padding(top = CadenceSpacing.Gap.related),
-                            rows = listOf(
-                                {
-                                    SettingRow(
-                                        "删除这次上课",
-                                        destructive = true,
-                                        onClick = { sessions.removeAt(index) },
-                                    )
-                                },
-                            ),
-                        )
-                    }
+                    SettingsSection(
+                        title = "第 ${index + 1} 次上课",
+                        rows = sessionRows(
+                            draft = draft,
+                            removable = sessions.size > 1,
+                            onRemove = { sessions.removeAt(index) },
+                        ),
+                    )
                 }
 
                 SettingsSection(
@@ -242,69 +240,53 @@ fun ManualCourseEditor(onDismiss: () -> Unit) {
     }
 }
 
+/**
+ * 一次上课的那些行。返回 row 列表交给 [SettingsSection] 装进 Card——
+ * 自己再包一层就成了 Card 套 Card。
+ */
+private fun sessionRows(
+    draft: SessionDraftState,
+    removable: Boolean,
+    onRemove: () -> Unit,
+): List<@Composable () -> Unit> = buildList {
+    add { DayRow(draft) }
+    add {
+        SectionContent {
+            Row(horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.Gap.control)) {
+                NumberField("开始节次", draft.startText) { draft.startText = it }
+                NumberField("结束节次", draft.endText) { draft.endText = it }
+            }
+        }
+    }
+    add { WeeksContent(draft) }
+    add {
+        SectionContent {
+            Row(horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.Gap.control)) {
+                PlainField("教室", draft.location, KeyboardType.Text) { draft.location = it }
+                PlainField("教师", draft.teacher, KeyboardType.Text) { draft.teacher = it }
+            }
+        }
+    }
+    if (removable) {
+        add { SettingRow("删除这次上课", destructive = true, onClick = onRemove) }
+    }
+}
+
+/**
+ * 星期是 7 个互斥项。7 个 chip 横排在 360dp 屏上每个只有 45dp 宽，够不到 48dp 的
+ * 触控下限；纵向铺 7 行 Radio 又会让"三次上课"变成 21 行。所以走 Picker：
+ * 一行显示当前值，点开在浮层里用 ChoiceRow 选。
+ */
 @Composable
-private fun SessionEditor(draft: SessionDraftState) {
+private fun DayRow(draft: SessionDraftState) {
     val colors = cadenceColors
     var pickDay by remember { mutableStateOf(false) }
 
-    // 星期是 7 个互斥项。7 个 chip 横排在 360dp 屏上每个只有 45dp 宽，够不到 48dp 的
-    // 触控下限；纵向铺 7 行 Radio 又会让"三次上课"变成 21 行。所以走 Picker：
-    // 一行显示当前值，点开在浮层里用 ChoiceRow 选。
     SettingRow(
         title = "星期",
         value = DAY_NAMES[draft.day.value - 1],
         onClick = { pickDay = true },
     )
-    RowDivider()
-
-    Column(
-        Modifier.padding(
-            start = CadenceSpacing.Padding.pageX,
-            end = CadenceSpacing.Padding.pageX,
-            top = CadenceSpacing.Gap.group,
-        ),
-        verticalArrangement = Arrangement.spacedBy(CadenceSpacing.Gap.group),
-    ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.Gap.control)) {
-            NumberField("开始节次", draft.startText) { draft.startText = it }
-            NumberField("结束节次", draft.endText) { draft.endText = it }
-        }
-
-        Column(verticalArrangement = Arrangement.spacedBy(CadenceSpacing.Gap.related)) {
-            Text("周次", style = CadenceType.body, color = colors.text.primary)
-            // 4 个互斥项、标签短、要直接比较：分段选择
-            Row(horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.Gap.inline)) {
-                WeekMode.entries.forEach { mode ->
-                    Chip(
-                        label = mode.label,
-                        selected = draft.mode == mode,
-                        modifier = Modifier.weight(1f),
-                        onClick = { draft.mode = mode },
-                    )
-                }
-            }
-            if (draft.mode == WeekMode.CUSTOM) {
-                OutlinedTextField(
-                    value = draft.custom,
-                    onValueChange = { draft.custom = it },
-                    label = { Text("周次") },
-                    placeholder = { Text("1-3,5,7-9") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            } else {
-                Row(horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.Gap.control)) {
-                    PlainField("从第几周", draft.fromWeek) { draft.fromWeek = it }
-                    PlainField("到第几周", draft.toWeek) { draft.toWeek = it }
-                }
-            }
-        }
-
-        Row(horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.Gap.control)) {
-            PlainField("教室", draft.location, KeyboardType.Text) { draft.location = it }
-            PlainField("教师", draft.teacher, KeyboardType.Text) { draft.teacher = it }
-        }
-    }
 
     if (pickDay) {
         AlertDialog(
@@ -327,6 +309,46 @@ private fun SessionEditor(draft: SessionDraftState) {
             },
             containerColor = colors.surfaceElevated,
         )
+    }
+}
+
+@Composable
+private fun WeeksContent(draft: SessionDraftState) {
+    val colors = cadenceColors
+    SectionContent {
+        Text("周次", style = CadenceType.body, color = colors.text.primary)
+        // 4 个互斥项、标签短、要直接比较：分段选择
+        Row(
+            Modifier.padding(top = CadenceSpacing.Gap.related),
+            horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.Gap.inline),
+        ) {
+            WeekMode.entries.forEach { mode ->
+                Chip(
+                    label = mode.label,
+                    selected = draft.mode == mode,
+                    modifier = Modifier.weight(1f),
+                    onClick = { draft.mode = mode },
+                )
+            }
+        }
+        if (draft.mode == WeekMode.CUSTOM) {
+            OutlinedTextField(
+                value = draft.custom,
+                onValueChange = { draft.custom = it },
+                label = { Text("周次") },
+                placeholder = { Text("1-3,5,7-9") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().padding(top = CadenceSpacing.Gap.control),
+            )
+        } else {
+            Row(
+                Modifier.padding(top = CadenceSpacing.Gap.control),
+                horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.Gap.control),
+            ) {
+                PlainField("从第几周", draft.fromWeek) { draft.fromWeek = it }
+                PlainField("到第几周", draft.toWeek) { draft.toWeek = it }
+            }
+        }
     }
 }
 

@@ -25,6 +25,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -42,11 +43,20 @@ import click.erikaalk.cadence.designsystem.CadenceType
 import click.erikaalk.cadence.designsystem.cadenceColors
 import click.erikaalk.cadence.designsystem.cadenceColorTween
 
-/** 单行设置项。全局「Settings 默认结构」的 Mobile 定值，也高于 48dp 的触控下限。 */
-private val ROW_MIN_HEIGHT = 52.dp
+/** 单行设置项。全局「Settings 默认结构」的 Mobile 定值，正好等于触控下限。 */
+private val ROW_MIN_HEIGHT = 48.dp
 
 /** 带一行说明时的最小高度。 */
-private val ROW_MIN_HEIGHT_WITH_SUBTITLE = 72.dp
+private val ROW_MIN_HEIGHT_WITH_SUBTITLE = 64.dp
+
+/**
+ * 行内容距容器左右边缘的距离。
+ *
+ * 在 Card 里是 Card 的水平内边距，在浮层里是页面边距。由 [SettingsSection] 注入，
+ * 调用方不用管。注意内边距加在**行自己身上**而不是 Card 上：
+ * 那样 Pressed 的填充才能铺满整张 Card 的宽度。
+ */
+internal val LocalRowInset = staticCompositionLocalOf { CadenceSpacing.cardPaddingX }
 
 /**
  * 行与行之间的分割线，从内容左边缘起，不通栏。
@@ -54,7 +64,7 @@ private val ROW_MIN_HEIGHT_WITH_SUBTITLE = 72.dp
  * 分割线只用在确实需要视觉边界的相邻内容之间，不为每一行机械加线。
  */
 @Composable
-fun RowDivider(modifier: Modifier = Modifier, inset: Dp = CadenceSpacing.Padding.pageX) {
+fun RowDivider(modifier: Modifier = Modifier, inset: Dp = LocalRowInset.current) {
     Box(
         modifier
             .fillMaxWidth()
@@ -134,7 +144,7 @@ fun SettingRow(
                 minHeight = if (subtitle == null) ROW_MIN_HEIGHT else ROW_MIN_HEIGHT_WITH_SUBTITLE,
             )
             .padding(
-                horizontal = CadenceSpacing.Padding.pageX,
+                horizontal = LocalRowInset.current,
                 vertical = CadenceSpacing.Padding.controlY,
             )
             .semantics(mergeDescendants = true) {},

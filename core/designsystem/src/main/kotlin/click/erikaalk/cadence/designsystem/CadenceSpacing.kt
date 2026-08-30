@@ -31,34 +31,37 @@ object CadenceSpacing {
         val related = space1
 
         /** 同组相邻控件。 */
-        val control = space3
+        val control = space2
 
         /** 同一 Section 内的小组。 */
-        val group = space5
+        val group = space4
 
-        /** 两个 Section。固定用它，不许拿 40 以上的空白制造层级。 */
-        val section = space7
+        /** 两个 Section。固定用它；页面标题与首组、Section 之间都不许超过 32。 */
+        val section = space6
     }
 
     object Padding {
         val controlX = space4
-        val controlY = space3
+        val controlY = 10.dp
 
         /** Surface 内边距。 */
-        val container = space4
+        val container = 14.dp
 
         val pageX = space5
-        val pageY = space5
+        val pageY = space4
     }
 
-    /**
-     * 页面标题到第一个 Section 的距离。比 [Gap.section] 大一档，
-     * 因为标题和它下面那一组不是并列关系。
-     */
-    val pageTitleToSection = space8
+    /** 页面标题到第一个组标题。 */
+    val pageTitleToSection = space6
 
-    /** 组标题到它第一行的距离。 */
-    val sectionTitleToRow = space3
+    /** 组标题到它下面那张 Card。 */
+    val sectionTitleToCard = space2
+
+    /** Card 到组级说明。 */
+    val cardToFooter = space2
+
+    /** Card 自己的水平内边距。垂直内边距是 0，高度由行的最小高度决定。 */
+    val cardPaddingX = space4
 
     /** 课程块之间的缝。等高格子里唯一的密度例外，别拿它当通用间距。 */
     val gridGap = 2.dp
