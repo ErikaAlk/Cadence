@@ -47,10 +47,11 @@ fun SectionHeader(text: String, modifier: Modifier = Modifier) {
         style = CadenceType.sectionTitle,
         color = cadenceColors.text.primary,
         modifier = modifier.padding(
-            start = CadenceSpacing.Padding.page,
-            end = CadenceSpacing.Padding.page,
+            start = CadenceSpacing.Padding.pageX,
+            end = CadenceSpacing.Padding.pageX,
+            // 两个 Section 之间固定 gap.section。页面标题下面那一处再由调用方补足到 32
             top = CadenceSpacing.Gap.section,
-            bottom = CadenceSpacing.Gap.related,
+            bottom = CadenceSpacing.sectionTitleToRow,
         ),
     )
 }
@@ -63,8 +64,8 @@ fun SectionFooter(text: String, modifier: Modifier = Modifier) {
         style = CadenceType.secondary,
         color = cadenceColors.text.secondary,
         modifier = modifier.padding(
-            start = CadenceSpacing.Padding.page,
-            end = CadenceSpacing.Padding.page,
+            start = CadenceSpacing.Padding.pageX,
+            end = CadenceSpacing.Padding.pageX,
             top = CadenceSpacing.Gap.related,
         ),
     )

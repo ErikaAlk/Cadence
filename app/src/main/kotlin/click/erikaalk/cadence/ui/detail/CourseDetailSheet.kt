@@ -88,7 +88,7 @@ fun CourseDetailSheet(
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = CadenceSpacing.space8)) {
             Column(
                 Modifier.padding(
-                    horizontal = CadenceSpacing.Padding.page,
+                    horizontal = CadenceSpacing.Padding.pageX,
                     vertical = CadenceSpacing.Gap.related,
                 ),
             ) {
@@ -343,21 +343,14 @@ private fun ColorPickerDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(CadenceSpacing.Gap.related)) {
                 (0 until colors.paletteSize).chunked(6).forEach { row ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.Gap.control)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.Gap.related)) {
                         row.forEach { index ->
                             val selected = index == current
+                            // 命中区 48，色圆点 36：视觉可以更小，命中区不能
                             Box(
                                 Modifier
-                                    .size(36.dp)
+                                    .size(48.dp)
                                     .clip(CircleShape)
-                                    .background(colors.courseColor(index))
-                                    .then(
-                                        if (selected) {
-                                            Modifier.border(2.dp, colors.text.primary, CircleShape)
-                                        } else {
-                                            Modifier
-                                        },
-                                    )
                                     .clickable(role = Role.RadioButton) { onPick(index) }
                                     // 色块本身传达不了"这是哪个颜色、选没选中"
                                     .semantics {
@@ -366,13 +359,28 @@ private fun ColorPickerDialog(
                                     },
                                 contentAlignment = Alignment.Center,
                             ) {
-                                if (selected) {
-                                    Icon(
-                                        painter = painterResource(DesignR.drawable.ic_cadence_check),
-                                        contentDescription = null,
-                                        tint = colors.onCourseColor(index),
-                                        modifier = Modifier.size(18.dp),
-                                    )
+                                Box(
+                                    Modifier
+                                        .size(36.dp)
+                                        .clip(CircleShape)
+                                        .background(colors.courseColor(index))
+                                        .then(
+                                            if (selected) {
+                                                Modifier.border(2.dp, colors.text.primary, CircleShape)
+                                            } else {
+                                                Modifier
+                                            },
+                                        ),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    if (selected) {
+                                        Icon(
+                                            painter = painterResource(DesignR.drawable.ic_cadence_check),
+                                            contentDescription = null,
+                                            tint = colors.onCourseColor(index),
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
                                 }
                             }
                         }

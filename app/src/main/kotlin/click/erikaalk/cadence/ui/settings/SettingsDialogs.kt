@@ -1,6 +1,7 @@
 package click.erikaalk.cadence.ui.settings
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -224,6 +225,7 @@ fun DiagnosticsDialog(onDismiss: () -> Unit) {
                     .verticalScroll(rememberScrollState())
                     .clip(CadenceRadius.smallShape)
                     .background(colors.surfaceSunken)
+                    .border(0.5.dp, colors.separator.subtle, CadenceRadius.smallShape)
                     .padding(CadenceSpacing.space3),
             ) {
                 Text(report, style = CadenceType.mono, color = colors.text.primary)

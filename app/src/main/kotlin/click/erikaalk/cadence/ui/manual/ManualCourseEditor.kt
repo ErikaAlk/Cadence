@@ -8,12 +8,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -40,7 +42,9 @@ import click.erikaalk.cadence.designsystem.CadenceSpacing
 import click.erikaalk.cadence.designsystem.CadenceType
 import click.erikaalk.cadence.designsystem.cadenceColors
 import click.erikaalk.cadence.designsystem.component.BannerTone
+import click.erikaalk.cadence.designsystem.component.ChoiceRow
 import click.erikaalk.cadence.designsystem.component.InlineBanner
+import click.erikaalk.cadence.designsystem.component.RowDivider
 import click.erikaalk.cadence.designsystem.component.SectionHeader
 import click.erikaalk.cadence.designsystem.component.SettingRow
 import click.erikaalk.cadence.designsystem.component.SettingsSection
@@ -50,6 +54,9 @@ import kotlinx.coroutines.launch
 import java.time.DayOfWeek
 
 private val DAY_NAMES = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
+
+/** Android 的触控下限。 */
+private val TOUCH_TARGET = 48.dp
 
 private enum class WeekMode(val label: String) {
     EVERY("每周"), ODD("单周"), EVEN("双周"), CUSTOM("自定义")
@@ -135,7 +142,7 @@ fun ManualCourseEditor(onDismiss: () -> Unit) {
                 .background(colors.canvas),
         ) {
             Row(
-                Modifier.fillMaxWidth().padding(CadenceSpacing.Padding.page),
+                Modifier.fillMaxWidth().padding(CadenceSpacing.Padding.pageX),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
@@ -170,7 +177,7 @@ fun ManualCourseEditor(onDismiss: () -> Unit) {
                 InlineBanner(
                     text = it,
                     tone = BannerTone.Error,
-                    modifier = Modifier.padding(horizontal = CadenceSpacing.Padding.page),
+                    modifier = Modifier.padding(horizontal = CadenceSpacing.Padding.pageX),
                 )
             }
 
@@ -181,7 +188,7 @@ fun ManualCourseEditor(onDismiss: () -> Unit) {
             ) {
                 SectionHeader("课程")
                 Column(
-                    Modifier.padding(horizontal = CadenceSpacing.Padding.page),
+                    Modifier.padding(horizontal = CadenceSpacing.Padding.pageX),
                     verticalArrangement = Arrangement.spacedBy(CadenceSpacing.Gap.control),
                 ) {
                     OutlinedTextField(
@@ -238,26 +245,26 @@ fun ManualCourseEditor(onDismiss: () -> Unit) {
 @Composable
 private fun SessionEditor(draft: SessionDraftState) {
     val colors = cadenceColors
+    var pickDay by remember { mutableStateOf(false) }
+
+    // 星期是 7 个互斥项。7 个 chip 横排在 360dp 屏上每个只有 45dp 宽，够不到 48dp 的
+    // 触控下限；纵向铺 7 行 Radio 又会让"三次上课"变成 21 行。所以走 Picker：
+    // 一行显示当前值，点开在浮层里用 ChoiceRow 选。
+    SettingRow(
+        title = "星期",
+        value = DAY_NAMES[draft.day.value - 1],
+        onClick = { pickDay = true },
+    )
+    RowDivider()
+
     Column(
-        Modifier.padding(horizontal = CadenceSpacing.Padding.page),
+        Modifier.padding(
+            start = CadenceSpacing.Padding.pageX,
+            end = CadenceSpacing.Padding.pageX,
+            top = CadenceSpacing.Gap.group,
+        ),
         verticalArrangement = Arrangement.spacedBy(CadenceSpacing.Gap.group),
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(CadenceSpacing.Gap.related)) {
-            Text("星期", style = CadenceType.body, color = colors.text.primary)
-            Row(horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.Gap.inline)) {
-                DAY_NAMES.forEachIndexed { i, label ->
-                    val day = DayOfWeek.of(i + 1)
-                    Chip(
-                        label = label.removePrefix("周"),
-                        fullLabel = label,
-                        selected = draft.day == day,
-                        modifier = Modifier.weight(1f),
-                        onClick = { draft.day = day },
-                    )
-                }
-            }
-        }
-
         Row(horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.Gap.control)) {
             NumberField("开始节次", draft.startText) { draft.startText = it }
             NumberField("结束节次", draft.endText) { draft.endText = it }
@@ -265,11 +272,11 @@ private fun SessionEditor(draft: SessionDraftState) {
 
         Column(verticalArrangement = Arrangement.spacedBy(CadenceSpacing.Gap.related)) {
             Text("周次", style = CadenceType.body, color = colors.text.primary)
+            // 4 个互斥项、标签短、要直接比较：分段选择
             Row(horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.Gap.inline)) {
                 WeekMode.entries.forEach { mode ->
                     Chip(
                         label = mode.label,
-                        fullLabel = mode.label,
                         selected = draft.mode == mode,
                         modifier = Modifier.weight(1f),
                         onClick = { draft.mode = mode },
@@ -298,18 +305,40 @@ private fun SessionEditor(draft: SessionDraftState) {
             PlainField("教师", draft.teacher, KeyboardType.Text) { draft.teacher = it }
         }
     }
+
+    if (pickDay) {
+        AlertDialog(
+            onDismissRequest = { pickDay = false },
+            title = { Text("星期") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    DAY_NAMES.forEachIndexed { i, label ->
+                        val day = DayOfWeek.of(i + 1)
+                        ChoiceRow(
+                            label,
+                            selected = draft.day == day,
+                            onSelect = { draft.day = day; pickDay = false },
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { pickDay = false }) { Text("取消", color = colors.accent.text) }
+            },
+            containerColor = colors.surfaceElevated,
+        )
+    }
 }
 
 /**
- * 互斥且选项少，用分段选择。
+ * 分段选择。2–4 个互斥项、标签短、需要直接比较时才用它。
  *
  * 选中态用 accent.subtle 加 accent.border，不是整块刷成品牌色——
- * 品牌色是染色剂不是油漆，一行七个实心蓝块会把整页的重心抢走。
+ * 品牌色是染色剂不是油漆，一行实心蓝块会把整页的重心抢走。
  */
 @Composable
 private fun Chip(
     label: String,
-    fullLabel: String,
     selected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -317,6 +346,7 @@ private fun Chip(
     val colors = cadenceColors
     Box(
         modifier
+            .defaultMinSize(minHeight = TOUCH_TARGET)
             .clip(CadenceRadius.smallShape)
             .background(if (selected) colors.accent.subtle else colors.fill.control)
             .border(
@@ -324,7 +354,7 @@ private fun Chip(
                 color = if (selected) colors.accent.border else Color.Transparent,
                 shape = CadenceRadius.smallShape,
             )
-            .clickable(role = Role.RadioButton, onClickLabel = fullLabel, onClick = onClick)
+            .clickable(role = Role.RadioButton, onClick = onClick)
             .padding(vertical = CadenceSpacing.Gap.related),
         contentAlignment = Alignment.Center,
     ) {

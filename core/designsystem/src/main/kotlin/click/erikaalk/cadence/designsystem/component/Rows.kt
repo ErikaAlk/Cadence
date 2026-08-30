@@ -40,10 +40,13 @@ import click.erikaalk.cadence.designsystem.CadenceRadius
 import click.erikaalk.cadence.designsystem.CadenceSpacing
 import click.erikaalk.cadence.designsystem.CadenceType
 import click.erikaalk.cadence.designsystem.cadenceColors
-import click.erikaalk.cadence.designsystem.cadenceTween
+import click.erikaalk.cadence.designsystem.cadenceColorTween
 
-/** 行的最小高度。触控目标不小于 48dp，这里给到 56 让两行文字也不挤。 */
-private val ROW_MIN_HEIGHT = 56.dp
+/** 单行设置项。全局「Settings 默认结构」的 Mobile 定值，也高于 48dp 的触控下限。 */
+private val ROW_MIN_HEIGHT = 52.dp
+
+/** 带一行说明时的最小高度。 */
+private val ROW_MIN_HEIGHT_WITH_SUBTITLE = 72.dp
 
 /**
  * 行与行之间的分割线，从内容左边缘起，不通栏。
@@ -51,7 +54,7 @@ private val ROW_MIN_HEIGHT = 56.dp
  * 分割线只用在确实需要视觉边界的相邻内容之间，不为每一行机械加线。
  */
 @Composable
-fun RowDivider(modifier: Modifier = Modifier, inset: Dp = CadenceSpacing.Padding.page) {
+fun RowDivider(modifier: Modifier = Modifier, inset: Dp = CadenceSpacing.Padding.pageX) {
     Box(
         modifier
             .fillMaxWidth()
@@ -95,7 +98,7 @@ fun SettingRow(
             focused -> colors.fill.hover
             else -> Color.Transparent
         },
-        animationSpec = cadenceTween(CadenceMotion.IMMEDIATE),
+        animationSpec = cadenceColorTween(CadenceMotion.IMMEDIATE),
         label = "rowBackground",
     )
 
@@ -127,10 +130,12 @@ fun SettingRow(
                 color = if (focused && actionable) colors.accent.focus else Color.Transparent,
                 shape = CadenceRadius.smallShape,
             )
-            .defaultMinSize(minHeight = ROW_MIN_HEIGHT)
+            .defaultMinSize(
+                minHeight = if (subtitle == null) ROW_MIN_HEIGHT else ROW_MIN_HEIGHT_WITH_SUBTITLE,
+            )
             .padding(
-                horizontal = CadenceSpacing.Padding.page,
-                vertical = CadenceSpacing.Padding.control,
+                horizontal = CadenceSpacing.Padding.pageX,
+                vertical = CadenceSpacing.Padding.controlY,
             )
             .semantics(mergeDescendants = true) {},
         verticalAlignment = Alignment.CenterVertically,
@@ -143,7 +148,7 @@ fun SettingRow(
                     subtitle,
                     style = CadenceType.secondary,
                     color = supportColor,
-                    modifier = Modifier.padding(top = CadenceSpacing.Gap.inline),
+                    modifier = Modifier.padding(top = CadenceSpacing.Gap.related),
                 )
             }
         }
@@ -154,7 +159,7 @@ fun SettingRow(
                 color = supportColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(start = CadenceSpacing.Gap.related),
+                modifier = Modifier.padding(start = CadenceSpacing.Gap.inline),
             )
         }
         if (trailing != null) {

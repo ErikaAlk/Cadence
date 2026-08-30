@@ -40,7 +40,7 @@ fun EmptyState(
     Column(
         modifier
             .fillMaxWidth()
-            .padding(CadenceSpacing.Padding.page),
+            .padding(CadenceSpacing.Padding.pageX),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(CadenceSpacing.Gap.related),
     ) {
@@ -59,8 +59,8 @@ fun EmptyState(
                     .clip(CadenceRadius.smallShape)
                     .clickable(role = Role.Button, onClick = onAction)
                     .padding(
-                        horizontal = CadenceSpacing.Gap.control,
-                        vertical = CadenceSpacing.Gap.related,
+                        horizontal = CadenceSpacing.Padding.controlX,
+                        vertical = CadenceSpacing.Padding.controlY,
                     ),
             )
         }
@@ -96,11 +96,11 @@ fun InlineBanner(
             .background(family.subtle)
             .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
             .padding(
-                horizontal = CadenceSpacing.Padding.control,
-                vertical = CadenceSpacing.Gap.control,
+                horizontal = CadenceSpacing.Padding.controlX,
+                vertical = CadenceSpacing.Padding.controlY,
             ),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.Gap.related),
+        horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.Gap.inline),
     ) {
         Icon(
             painter = painterResource(R.drawable.ic_cadence_warning),

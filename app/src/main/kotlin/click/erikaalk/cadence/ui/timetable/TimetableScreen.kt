@@ -13,12 +13,14 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
@@ -64,6 +66,9 @@ import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
+
+/** Android 的触控下限。 */
+private val TOUCH_TARGET = 48.dp
 
 private val CELL_HEIGHT = 56.dp
 private val PERIOD_COLUMN_WIDTH = 36.dp
@@ -164,7 +169,7 @@ private fun TimetableContent(
             text = "开学日期没核对过，周次可能整体偏一周",
             actionLabel = "去核对",
             onClick = { askCurrentWeek = true },
-            modifier = Modifier.padding(horizontal = CadenceSpacing.Padding.page),
+            modifier = Modifier.padding(horizontal = CadenceSpacing.Padding.pageX),
         )
     }
 
@@ -226,7 +231,7 @@ private fun WeekHeader(
         Modifier
             .fillMaxWidth()
             .padding(
-                horizontal = CadenceSpacing.Padding.page,
+                horizontal = CadenceSpacing.Padding.pageX,
                 vertical = CadenceSpacing.Gap.control,
             ),
         verticalAlignment = Alignment.CenterVertically,
@@ -254,10 +259,10 @@ private fun WeekHeader(
                 modifier = Modifier
                     .clip(CadenceRadius.smallShape)
                     .clickable(role = Role.Button, onClick = onBackToToday)
-                    .padding(
-                        horizontal = CadenceSpacing.Gap.related,
-                        vertical = CadenceSpacing.Gap.inline,
-                    ),
+                    // 命中区不小于 48dp，视觉上仍然只是一行字
+                    .defaultMinSize(minWidth = TOUCH_TARGET, minHeight = TOUCH_TARGET)
+                    .wrapContentSize(Alignment.Center)
+                    .padding(horizontal = CadenceSpacing.Gap.inline),
             )
         }
     }
@@ -498,7 +503,7 @@ private fun BoxScope.CourseBlock(
                 Text(
                     it,
                     style = CadenceType.gridDetail,
-                    color = onBackground.copy(alpha = 0.8f),
+                    color = onBackground,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )

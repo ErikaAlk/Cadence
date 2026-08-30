@@ -130,8 +130,11 @@ fun SettingsScreen(topInset: Dp, bottomInset: Dp) {
                 style = CadenceType.pageTitle,
                 color = colors.text.primary,
                 modifier = Modifier.padding(
-                    horizontal = CadenceSpacing.Padding.page,
-                    vertical = CadenceSpacing.Gap.control,
+                    start = CadenceSpacing.Padding.pageX,
+                    end = CadenceSpacing.Padding.pageX,
+                    top = CadenceSpacing.Padding.pageY,
+                    // 页面标题到首个 Section 固定 32；SectionHeader 自己已经带了 gap.section
+                    bottom = CadenceSpacing.pageTitleToSection - CadenceSpacing.Gap.section,
                 ),
             )
 
@@ -437,7 +440,7 @@ fun SettingsScreen(topInset: Dp, bottomInset: Dp) {
             snackbar,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(horizontal = CadenceSpacing.Padding.page)
+                .padding(horizontal = CadenceSpacing.Padding.pageX)
                 .padding(bottom = bottomInset),
         )
     }
