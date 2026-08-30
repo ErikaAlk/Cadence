@@ -70,7 +70,7 @@ Cadence = 极简、无广告、local-first 的大学课表 App。教务系统只
 
 ```
 :app ──────────────► 全部（UI / Widget / 提醒展示 / DI 装配）
-  :core:designsystem   颜色·字号·间距·组件（唯一允许写十六进制的地方）
+  :core:designsystem   语义 Token（颜色·字号·间距·圆角·材质·动效）与共享组件
   :core:data           Room · DataStore · Repository · Sync 编排 · Keystore
   :core:domain         纯 Kotlin：Resolver · DiffEngine · ReminderPlanner · 调色分配
   :core:model          纯 Kotlin：实体与值类型，无依赖
@@ -240,3 +240,10 @@ export JAVA_HOME="/c/Program Files/Android/Android Studio/jbr"
 - 改了功能 / 命令 / 版本号 → **同一次改动**里更新 `README.md` 和 `更新记录.md`（倒序置顶，带日期+版本）。
 - 加了测试就把对应修复改回去跑一遍，确认它真的红——绿灯不等于有效。
 - 视觉相关的改动先看 `docs/设计规范.md`，别自己发明第二套配色。
+- **色值只在 `CadencePalette.kt`**（`internal`）。第二处是 `app/src/main/res/values*` 下的
+  三个颜色资源，那是 XML 读不到 Kotlin 常量的镜像（windowBackground、小组件预览底、
+  Glance 强调色），改一处必须改两处。业务代码只消费语义角色，不许临时调 Alpha 造状态色。
+- 改了色板跑 `:core:designsystem:test`：对比度门槛（正文 4.5、边界与焦点 3、
+  每个课程色上的字 4.5）由它钉着，不是靠肉眼看。
+- **语义分组不等于 Card**。设置页、课程详情、添加课程的每一组都直接坐在 canvas 上，
+  靠 Section 标题、间距和行间分割线分组。别再把它们包回圆角容器。

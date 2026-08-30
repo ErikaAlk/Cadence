@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 设置：齿轮。八齿 + 圆环，圆心的孔靠 evenOdd 挖出来。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FF000000"
+        android:pathData="M17.60,13.75 L21.60,13.75 L21.60,10.25 L17.60,10.25 ZM14.72,17.20 L17.55,20.03 L20.03,17.55 L17.20,14.72 ZM10.25,17.60 L10.25,21.60 L13.75,21.60 L13.75,17.60 ZM6.80,14.72 L3.97,17.55 L6.45,20.03 L9.28,17.20 ZM6.40,10.25 L2.40,10.25 L2.40,13.75 L6.40,13.75 ZM9.28,6.80 L6.45,3.97 L3.97,6.45 L6.80,9.28 ZM13.75,6.40 L13.75,2.40 L10.25,2.40 L10.25,6.40 ZM17.20,9.28 L20.03,6.45 L17.55,3.97 L14.72,6.80 Z" />
+    <path
+        android:fillColor="#FF000000"
+        android:fillType="evenOdd"
+        android:pathData="M4.70,12.00 a7.30,7.30 0 1,0 14.60,0 a7.30,7.30 0 1,0 -14.60,0 Z M9.10,12.00 a2.90,2.90 0 1,0 5.80,0 a2.90,2.90 0 1,0 -5.80,0 Z" />
+</vector>

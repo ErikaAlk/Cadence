@@ -1,6 +1,7 @@
 package click.erikaalk.cadence.designsystem
 
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
@@ -9,98 +10,94 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.ReadOnlyComposable
-import androidx.compose.runtime.staticCompositionLocalOf
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalContext
 
 /**
- * 间距走 8dp 网格；课程块之间 2dp 是密度例外，仅此一处。
+ * 主题入口。颜色、字号、间距、圆角、材质、动效六组 Token 都从这里进 Composition，
+ * 业务组件只消费语义角色，不散写十六进制、sp、dp 和动画时长。
+ *
+ * Light 与 Dark 是[两套独立映射][lightCadenceColors]，不是反色。
  */
-object CadenceSpacing {
-    val xs = 4.dp
-    val s = 8.dp
-    val m = 12.dp
-    val l = 16.dp
-    val xl = 24.dp
-    val xxl = 32.dp
-
-    /** 课程块之间的缝。 */
-    val gridGap = 2.dp
-}
-
-object CadenceShape {
-    val control = 6.dp
-    val container = 10.dp
-}
-
-/**
- * 字号档位。数值来自 docs/设计规范.md，别在页面里写死 sp。
- */
-object CadenceType {
-    val pageTitle = TextStyle(fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
-    val sectionTitle = TextStyle(fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-    val body = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.Normal)
-    val bodyEmphasis = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.Medium)
-    val secondary = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.Normal)
-    val footnote = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.Normal)
-    val blockTitle = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.Medium, lineHeight = 13.sp)
-    val blockDetail = TextStyle(fontSize = 10.sp, fontWeight = FontWeight.Normal, lineHeight = 12.sp)
-    val bigNumber = TextStyle(fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
-}
-
-private val cadenceTypography = Typography(
-    titleLarge = CadenceType.pageTitle,
-    titleMedium = CadenceType.sectionTitle,
-    bodyLarge = CadenceType.body,
-    bodyMedium = CadenceType.body,
-    bodySmall = CadenceType.secondary,
-    labelSmall = CadenceType.footnote,
-)
-
 @Composable
 fun CadenceTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     content: @Composable () -> Unit,
 ) {
-    val colors = if (darkTheme) darkCadenceColors() else lightCadenceColors()
-    val scheme = if (darkTheme) {
-        darkColorScheme(
-            primary = colors.accent,
-            onPrimary = colors.onAccent,
-            background = colors.background,
-            onBackground = colors.label,
-            surface = colors.surface,
-            onSurface = colors.label,
-            surfaceVariant = colors.fill,
-            onSurfaceVariant = colors.labelSecondary,
-            error = colors.destructive,
-            outline = colors.separator,
-        )
-    } else {
-        lightColorScheme(
-            primary = colors.accent,
-            onPrimary = colors.onAccent,
-            background = colors.background,
-            onBackground = colors.label,
-            surface = colors.surface,
-            onSurface = colors.label,
-            surfaceVariant = colors.fill,
-            onSurfaceVariant = colors.labelSecondary,
-            error = colors.destructive,
-            outline = colors.separator,
-        )
-    }
+    val colors = remember(darkTheme) { if (darkTheme) darkCadenceColors() else lightCadenceColors() }
+    val context = LocalContext.current
+    val reducedMotion = remember(context) { reducedMotionOf(context) }
 
     CompositionLocalProvider(
         LocalCadenceColors provides colors,
-        LocalContentColor provides colors.label,
+        LocalReducedMotion provides reducedMotion,
+        LocalContentColor provides colors.text.primary,
     ) {
-        MaterialTheme(colorScheme = scheme, typography = cadenceTypography, content = content)
+        MaterialTheme(
+            colorScheme = colors.toMaterialScheme(),
+            typography = cadenceTypography,
+            content = content,
+        )
     }
 }
 
 /** 取当前主题色板。 */
 val cadenceColors: CadenceColors
     @Composable @ReadOnlyComposable get() = LocalCadenceColors.current
+
+/**
+ * 把语义角色桥接到 Material3，让 AlertDialog、ModalBottomSheet、Switch、
+ * OutlinedTextField、Snackbar 这些原生控件直接落在我们的色板上。
+ *
+ * 优先用框架原生控件加语义主题映射，不重造基础交互。
+ */
+private fun CadenceColors.toMaterialScheme(): ColorScheme {
+    val base = if (isDark) darkColorScheme() else lightColorScheme()
+    return base.copy(
+        // primary 在 Material3 里同时充当"填充色"和"强调文字色"。这里指向 accent.text：
+        // TextButton、光标、聚焦边框这些默认拿 primary 当前景色，用 accent.primary
+        // 在浅色 canvas 上只有 3.06:1，不够正文 AA。需要填充时由调用方显式传 accent.primary。
+        primary = accent.text,
+        onPrimary = text.inverse,
+        primaryContainer = accent.subtle,
+        onPrimaryContainer = accent.text,
+
+        background = canvas,
+        onBackground = text.primary,
+
+        // Dialog / Sheet 这些浮层走 surface 系列，所以指到 surfaceElevated
+        surface = surfaceElevated,
+        onSurface = text.primary,
+        surfaceVariant = fill.control,
+        onSurfaceVariant = text.secondary,
+        surfaceContainerLowest = canvas,
+        surfaceContainerLow = surface,
+        surfaceContainer = surfaceElevated,
+        surfaceContainerHigh = surfaceElevated,
+        surfaceContainerHighest = surfaceElevated,
+
+        error = semantic.error.text,
+        onError = semantic.error.onSolid,
+        errorContainer = semantic.error.subtle,
+        onErrorContainer = semantic.error.text,
+
+        outline = separator.strong,
+        outlineVariant = separator.subtle,
+        scrim = scrim,
+
+        inverseSurface = text.primary,
+        inverseOnSurface = text.inverse,
+    )
+}
+
+private val cadenceTypography = Typography(
+    titleLarge = CadenceType.pageTitle,
+    titleMedium = CadenceType.title,
+    titleSmall = CadenceType.sectionTitle,
+    bodyLarge = CadenceType.body,
+    bodyMedium = CadenceType.body,
+    bodySmall = CadenceType.secondary,
+    labelLarge = CadenceType.button,
+    labelMedium = CadenceType.secondary,
+    labelSmall = CadenceType.caption,
+)

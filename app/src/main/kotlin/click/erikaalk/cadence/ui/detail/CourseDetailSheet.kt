@@ -15,6 +15,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -30,15 +31,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import click.erikaalk.cadence.core.designsystem.R as DesignR
 import click.erikaalk.cadence.designsystem.CadenceSpacing
 import click.erikaalk.cadence.designsystem.CadenceType
-import click.erikaalk.cadence.designsystem.GroupFooter
-import click.erikaalk.cadence.designsystem.InsetGroup
-import click.erikaalk.cadence.designsystem.SectionCaption
-import click.erikaalk.cadence.designsystem.SettingRow
-import click.erikaalk.cadence.designsystem.SwitchRow
 import click.erikaalk.cadence.designsystem.cadenceColors
+import click.erikaalk.cadence.designsystem.component.SettingRow
+import click.erikaalk.cadence.designsystem.component.SettingsSection
+import click.erikaalk.cadence.designsystem.component.SwitchRow
 import click.erikaalk.cadence.domain.WeekSetText
 import click.erikaalk.cadence.graph
 import click.erikaalk.cadence.model.Course
@@ -53,6 +57,8 @@ private val DAY_NAMES = listOf("周一", "周二", "周三", "周四", "周五",
 
 /**
  * 课程详情。看信息 + 改用户自己那部分（显示名 / 颜色 / 备注 / 隐藏 / 本地覆盖）。
+ *
+ * Sheet 本身就是这一屏唯一的 Surface，里面**不再套卡片**。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -77,19 +83,29 @@ fun CourseDetailSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = colors.background,
+        containerColor = colors.surfaceElevated,
     ) {
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = CadenceSpacing.xxl)) {
-            Column(Modifier.padding(horizontal = CadenceSpacing.xl, vertical = CadenceSpacing.s)) {
-                Text(course.shownName, style = CadenceType.pageTitle, color = colors.label)
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = CadenceSpacing.space8)) {
+            Column(
+                Modifier.padding(
+                    horizontal = CadenceSpacing.Padding.page,
+                    vertical = CadenceSpacing.Gap.related,
+                ),
+            ) {
+                Text(course.shownName, style = CadenceType.title, color = colors.text.primary)
                 if (course.displayName != null && course.displayName != course.officialName) {
-                    Text(course.officialName, style = CadenceType.secondary, color = colors.labelSecondary)
+                    Text(
+                        course.officialName,
+                        style = CadenceType.secondary,
+                        color = colors.text.secondary,
+                    )
                 }
             }
 
-            SectionCaption("上课")
-            InsetGroup(
-                listOf(
+            SettingsSection(
+                title = "上课",
+                footer = if (session.isOverridden) "这节课有本地覆盖，教务同步不会把它改回去。" else null,
+                rows = listOf(
                     { SettingRow("星期", value = DAY_NAMES[session.dayOfWeek.value - 1]) },
                     { SettingRow("节次", value = "第 ${session.startPeriod}-${session.endPeriod} 节") },
                     {
@@ -113,13 +129,11 @@ fun CourseDetailSheet(
                     },
                 ),
             )
-            if (session.isOverridden) {
-                GroupFooter("这节课有本地覆盖，教务同步不会把它改回去。")
-            }
 
-            SectionCaption("我的设置")
-            InsetGroup(
-                listOf(
+            SettingsSection(
+                title = "我的设置",
+                footer = "隐藏后这门课不会出现在课表、小组件和上课提醒里。",
+                rows = listOf(
                     {
                         SettingRow(
                             "显示名称",
@@ -128,14 +142,20 @@ fun CourseDetailSheet(
                         )
                     },
                     {
-                        SettingRow("颜色", onClick = { editing = EditTarget.Color }, trailing = {
-                            Box(
-                                Modifier
-                                    .size(20.dp)
-                                    .clip(CircleShape)
-                                    .background(colors.courseColor(course.colorIndex)),
-                            )
-                        })
+                        SettingRow(
+                            "颜色",
+                            // 色块旁边写出颜色名：只给一个圆点的话，读屏和色觉障碍都拿不到这个值
+                            value = colors.courseName(course.colorIndex),
+                            onClick = { editing = EditTarget.Color },
+                            trailing = {
+                                Box(
+                                    Modifier
+                                        .size(20.dp)
+                                        .clip(CircleShape)
+                                        .background(colors.courseColor(course.colorIndex)),
+                                )
+                            },
+                        )
                     },
                     {
                         SettingRow(
@@ -155,11 +175,11 @@ fun CourseDetailSheet(
                     },
                 ),
             )
-            GroupFooter("隐藏后这门课不会出现在课表、小组件和上课提醒里。")
 
-            SectionCaption("本地覆盖")
-            InsetGroup(
-                listOf(
+            SettingsSection(
+                title = "本地覆盖",
+                footer = "覆盖只改这台设备上显示和提醒用的值，教务原始数据保持不变。",
+                rows = listOf(
                     {
                         SettingRow(
                             "覆盖教室",
@@ -184,12 +204,11 @@ fun CourseDetailSheet(
                     },
                 ),
             )
-            GroupFooter("覆盖只改这台设备上显示和提醒用的值，教务原始数据保持不变。")
 
             if (course.isManual) {
-                SectionCaption("手动课程")
-                InsetGroup(
-                    listOf(
+                SettingsSection(
+                    title = "手动课程",
+                    rows = listOf(
                         {
                             SettingRow(
                                 "删除这门课",
@@ -246,7 +265,8 @@ fun CourseDetailSheet(
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
             title = { Text("删除「${course.shownName}」") },
-            text = { Text("删除后无法恢复，需要重新添加。") },
+            // 不可逆的动作要说清对象、范围和后果，不写"确定吗"
+            text = { Text("连同它的全部上课时间一起删除，无法恢复，需要重新添加。") },
             confirmButton = {
                 TextButton(onClick = {
                     scope.launch {
@@ -255,12 +275,12 @@ fun CourseDetailSheet(
                     }
                     confirmDelete = false
                     onDismiss()
-                }) { Text("删除", color = colors.destructive) }
+                }) { Text("删除", color = colors.semantic.error.text) }
             },
             dismissButton = {
                 TextButton(onClick = { confirmDelete = false }) { Text("取消") }
             },
-            containerColor = colors.surface,
+            containerColor = colors.surfaceElevated,
         )
     }
 }
@@ -303,10 +323,10 @@ private fun TextEditDialog(
             )
         },
         confirmButton = {
-            TextButton(onClick = { onConfirm(text.trim()) }) { Text("保存", color = colors.accent) }
+            TextButton(onClick = { onConfirm(text.trim()) }) { Text("保存", color = colors.accent.text) }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
-        containerColor = colors.surface,
+        containerColor = colors.surfaceElevated,
     )
 }
 
@@ -321,30 +341,38 @@ private fun ColorPickerDialog(
         onDismissRequest = onDismiss,
         title = { Text("课程颜色") },
         text = {
-            Column {
+            Column(verticalArrangement = Arrangement.spacedBy(CadenceSpacing.Gap.related)) {
                 (0 until colors.paletteSize).chunked(6).forEach { row ->
-                    Row(
-                        Modifier.fillMaxWidth().padding(vertical = CadenceSpacing.xs),
-                        horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.m),
-                    ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.Gap.control)) {
                         row.forEach { index ->
+                            val selected = index == current
                             Box(
                                 Modifier
-                                    .size(32.dp)
+                                    .size(36.dp)
                                     .clip(CircleShape)
                                     .background(colors.courseColor(index))
                                     .then(
-                                        if (index == current) {
-                                            Modifier.border(2.dp, colors.label, CircleShape)
+                                        if (selected) {
+                                            Modifier.border(2.dp, colors.text.primary, CircleShape)
                                         } else {
                                             Modifier
                                         },
                                     )
-                                    .clickable { onPick(index) },
+                                    .clickable(role = Role.RadioButton) { onPick(index) }
+                                    // 色块本身传达不了"这是哪个颜色、选没选中"
+                                    .semantics {
+                                        contentDescription = colors.courseName(index) +
+                                            if (selected) "，已选择" else ""
+                                    },
                                 contentAlignment = Alignment.Center,
                             ) {
-                                if (index == current) {
-                                    Text("✓", color = colors.onCourseColor(index), style = CadenceType.footnote)
+                                if (selected) {
+                                    Icon(
+                                        painter = painterResource(DesignR.drawable.ic_cadence_check),
+                                        contentDescription = null,
+                                        tint = colors.onCourseColor(index),
+                                        modifier = Modifier.size(18.dp),
+                                    )
                                 }
                             }
                         }
@@ -352,7 +380,7 @@ private fun ColorPickerDialog(
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("完成", color = colors.accent) } },
-        containerColor = colors.surface,
+        confirmButton = { TextButton(onClick = onDismiss) { Text("完成", color = colors.accent.text) } },
+        containerColor = colors.surfaceElevated,
     )
 }

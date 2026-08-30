@@ -11,6 +11,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlurEffect
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.layer.GraphicsLayer
@@ -23,6 +24,39 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 
 /**
+ * 材质层级。
+ *
+ * Android 这边只有一层真材质：悬浮导航条底下的背景模糊。页面底层用 `canvas` 实色
+ * （没有 Mica 这种系统底材），浮层压暗交给 Dialog / Sheet 自己的 scrim。
+ *
+ * **一个视觉区域只有一个主要材质层级**：不要 Canvas、Card、Button、Tab 全部玻璃化。
+ * 材质也不能成为文字可读的前提——不支持时按语义实色回退，功能一样成立。
+ */
+object CadenceMaterial {
+
+    /** 有没有真模糊。RenderEffect 是 API 31 起才有的。 */
+    val isBlurSupported: Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+
+    /** 悬浮条的模糊半径。 */
+    val floatingBlurRadius = 24.dp
+
+    /**
+     * 压在模糊之上的那层底色。
+     *
+     * 纯模糊在深色背景上等于没有，而且文字压在花花绿绿的课程块上会看不清。
+     * 没有模糊能力时直接给接近不透明的实色，不做降级提示。
+     */
+    fun floatingScrim(colors: CadenceColors): Color {
+        val alpha = when {
+            !isBlurSupported -> if (colors.isDark) 0.94f else 0.96f
+            colors.isDark -> 0.62f
+            else -> 0.72f
+        }
+        return colors.surfaceElevated.copy(alpha = alpha)
+    }
+}
+
+/**
  * 悬浮控件底下的**真背景模糊**。
  *
  * `Modifier.blur()` 糊的是元素自己，不是它背后的东西，所以做不了这个效果。
@@ -31,20 +65,12 @@ import androidx.compose.ui.unit.dp
  * 1. 页面内容先录进 [Backdrop.content] 这一层，然后原样画出来（不带任何效果）；
  * 2. 悬浮条在自己的位置上，把那一层**平移到自己脚下**再录进第二层，
  *    第二层挂着 [BlurEffect]，画出来就是"背后那块被高斯模糊过"。
- *
- * 模糊靠 RenderEffect，**只有 API 31+ 有**；更早的系统自动退回不透明度更高的纯色，
- * 不会崩，只是没有磨砂感。
  */
 class Backdrop internal constructor(
     internal val content: GraphicsLayer,
     internal val blurred: GraphicsLayer,
 ) {
     internal var barOffset by mutableStateOf(Offset.Zero)
-
-    companion object {
-        /** 有没有真模糊。设置页要显示状态时也可以问它。 */
-        val isBlurSupported: Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-    }
 }
 
 @Composable
@@ -74,10 +100,13 @@ fun Modifier.provideBackdrop(backdrop: Backdrop): Modifier = drawWithContent {
  * 挂在**悬浮条**上：画出它背后那块被模糊过的内容。
  * 必须和 [provideBackdrop] 处在同一个根布局下，位置才对得上。
  */
-fun Modifier.blurBackdrop(backdrop: Backdrop, radius: Dp = 24.dp): Modifier = this
+fun Modifier.blurBackdrop(
+    backdrop: Backdrop,
+    radius: Dp = CadenceMaterial.floatingBlurRadius,
+): Modifier = this
     .onGloballyPositioned { backdrop.barOffset = it.positionInRoot() }
     .drawBehind {
-        if (!Backdrop.isBlurSupported) return@drawBehind
+        if (!CadenceMaterial.isBlurSupported) return@drawBehind
         val r = radius.toPx()
         backdrop.blurred.renderEffect = BlurEffect(r, r, TileMode.Clamp)
         backdrop.blurred.record(
