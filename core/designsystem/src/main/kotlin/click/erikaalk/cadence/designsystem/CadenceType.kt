@@ -21,8 +21,13 @@ object CadenceType {
     /** 重要模块标题、核心对象名称。 */
     val title = TextStyle(fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.SemiBold)
 
-    /** Section 标题。靠字重、位置和间距建立层级，不靠缩小字号。 */
-    val sectionTitle = TextStyle(fontSize = 16.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold)
+    /**
+     * Section 标题。靠字重、位置和间距建立层级，不靠缩小字号。
+     *
+     * 18 比全局规范的 Mobile 参考档（15–17）高一档，是项目级覆盖：
+     * 组标题不能比它统辖的选项标题（[body] 17）还小，否则层级是反的。
+     */
+    val sectionTitle = TextStyle(fontSize = 18.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold)
 
     /** 主体 UI 文本。 */
     val body = TextStyle(fontSize = 17.sp, lineHeight = 24.sp, fontWeight = FontWeight.Normal)
