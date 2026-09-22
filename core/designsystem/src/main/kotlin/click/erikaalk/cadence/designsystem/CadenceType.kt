@@ -17,8 +17,13 @@ import androidx.compose.ui.unit.sp
  */
 object CadenceType {
 
-    /** 页面或窗口一级标题。 */
-    val pageTitle = TextStyle(fontSize = 28.sp, lineHeight = 34.sp, fontWeight = FontWeight.SemiBold)
+    /**
+     * 页面或窗口一级标题。
+     *
+     * 24sp 是 WCAG「大号文本」的下限，所以这一档（和 [metric]）可以按 3:1 验收；
+     * [title] 及以下一律 4.5:1。别为了"更有气势"往上加，加了并不改变验收档位。
+     */
+    val pageTitle = TextStyle(fontSize = 24.sp, lineHeight = 30.sp, fontWeight = FontWeight.SemiBold)
 
     /** 重要模块标题、核心对象名称。 */
     val title = TextStyle(fontSize = 20.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold)
@@ -40,8 +45,8 @@ object CadenceType {
     /** 时间、单位、极弱辅助信息。**不作小标题用。** */
     val caption = TextStyle(fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Normal)
 
-    /** 关键数字。 */
-    val metric = TextStyle(fontSize = 26.sp, lineHeight = 32.sp, fontWeight = FontWeight.SemiBold)
+    /** 关键数字。不必再用彩色 Card 强调。 */
+    val metric = TextStyle(fontSize = 24.sp, lineHeight = 30.sp, fontWeight = FontWeight.SemiBold)
 
     /** 控件文字。 */
     val button = TextStyle(fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium)
@@ -76,6 +81,7 @@ object CadenceType {
      * 只能由框架应用一次。
      */
     fun resolvedTable(): String = buildString {
+        appendLine("designSystemRevision = $CADENCE_DESIGN_SYSTEM_REVISION")
         appendLine("Token            size/lineHeight  weight")
         listOf(
             "pageTitle" to pageTitle, "title" to title, "sectionTitle" to sectionTitle,

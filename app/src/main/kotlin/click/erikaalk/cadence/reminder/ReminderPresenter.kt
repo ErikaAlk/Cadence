@@ -45,6 +45,20 @@ internal fun remainingText(now: LocalDateTime, start: LocalDateTime): String {
     }
 }
 
+/**
+ * 标题带上地点。流体云的展开卡片和锁屏卡片只保证画标题——正文那一行被倒计时顶掉了
+ * （ColorOS 16、HyperOS 真机都这样），写在 contentText 里的地点根本看不见。
+ */
+internal fun reminderTitle(name: String, location: String?): String =
+    if (location.isNullOrBlank()) name else "$name · $location"
+
+/**
+ * 上课那一刻由系统自己撤掉通知（`setTimeoutAfter`），不等我们的闹钟。
+ * App 被清后台、自启动又没放开时闹钟醒不过来，没有这条通知会停在「0 min」一直挂着。
+ */
+internal fun timeoutMillis(plan: ReminderPlan, now: LocalDateTime): Long =
+    Duration.between(now, plan.hideAt).toMillis().coerceAtLeast(1)
+
 internal fun contentIntent(context: Context): PendingIntent = PendingIntent.getActivity(
     context,
     0,
@@ -80,22 +94,21 @@ class LiveUpdatePresenter(private val context: Context) : ReminderPresenter {
 
         val builder = Notification.Builder(context, CadenceApp.CHANNEL_REMINDER)
             .setSmallIcon(R.drawable.ic_stat_cadence)
-            .setContentTitle(target.course.shownName)
-            .setContentText(buildString {
-                append(target.start.format(TIME))
-                target.session.location?.takeIf { it.isNotBlank() }?.let { append(" · ").append(it) }
-            })
+            .setContentTitle(reminderTitle(target.course.shownName, target.session.location))
+            .setContentText(target.start.format(TIME))
             .setOngoing(true)
             .setCategory(Notification.CATEGORY_PROGRESS)
             .setWhen(startMillis)
             .setShowWhen(true)
             .setUsesChronometer(true)
             .setChronometerCountDown(true)
-            // 小状态只放"课名 · 剩余分钟"，不堆别的
+            // 胶囊里只放"图标 + 剩余分钟"。这是个静态字串，靠 ReminderScheduler 每 5 分钟刷一次；
+            // 不设它的话 AOSP 会在胶囊里画 when 的倒计时，ColorOS 认不认还没在真机上验过。
             .setShortCriticalText(minutesLeft.toString() + " min")
             // 流体云要在锁屏上也能看见，所以必须 PUBLIC
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setContentIntent(contentIntent(context))
+            .setTimeoutAfter(timeoutMillis(plan, now))
             .addExtras(extras)
 
         // 进度条从"提醒出现"走到"上课"，是 Live Update 的标准表达
@@ -139,16 +152,10 @@ class StandardNotificationPresenter(private val context: Context) : ReminderPres
         val target = plan.target
         val startMillis = target.start.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
 
-        val text = buildString {
-            append(target.start.format(TIME))
-            target.session.location?.takeIf { it.isNotBlank() }?.let { append(" · ").append(it) }
-            append(" · ").append(remainingText(now, target.start))
-        }
-
         val notification = NotificationCompat.Builder(context, CadenceApp.CHANNEL_REMINDER)
             .setSmallIcon(R.drawable.ic_stat_cadence)
-            .setContentTitle(target.course.shownName)
-            .setContentText(text)
+            .setContentTitle(reminderTitle(target.course.shownName, target.session.location))
+            .setContentText(target.start.format(TIME) + " · " + remainingText(now, target.start))
             .setOngoing(true)
             .setWhen(startMillis)
             .setShowWhen(true)
@@ -157,6 +164,7 @@ class StandardNotificationPresenter(private val context: Context) : ReminderPres
             .setCategory(NotificationCompat.CATEGORY_EVENT)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setContentIntent(contentIntent(context))
+            .setTimeoutAfter(timeoutMillis(plan, now))
             .build()
 
         manager.notify(REMINDER_NOTIFICATION_ID, notification)

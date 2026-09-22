@@ -1,0 +1,137 @@
+package click.erikaalk.cadence.domain
+
+import click.erikaalk.cadence.model.WeekSet
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.time.DayOfWeek
+import java.time.Instant
+import java.time.ZoneId
+
+/**
+ * 导出的 .ics 既要能进手机日历，也要能被轻屿课表的「.ics 日历导入」认出来。
+ * 后者不满足时**不报错**，只说"未识别到可导入课程"，所以只能靠测试钉住。
+ */
+class IcsExportTest {
+
+    private val zone: ZoneId = ZoneId.of("Asia/Shanghai")
+    private val now: Instant = Instant.parse("2026-09-10T02:00:00Z")
+
+    private val math = TestSchedule.course("math", "高等数学")
+
+    private fun build(vararg sessions: click.erikaalk.cadence.model.EffectiveSession) =
+        IcsExport.build(TestSchedule.schedule(*sessions), now = now, zone = zone)
+
+    private fun eventCount(ics: String) = ics.split("BEGIN:VEVENT").size - 1
+
+    /** 折行还原成逻辑行，跟对方的 `_unfoldLines` 一个做法。 */
+    private fun unfold(ics: String): List<String> {
+        val out = mutableListOf<String>()
+        for (line in ics.split("\r\n")) {
+            if (line.startsWith(" ") && out.isNotEmpty()) out[out.lastIndex] += line.substring(1)
+            else out += line
+        }
+        return out
+    }
+
+    private fun field(ics: String, key: String): String =
+        unfold(ics).first { it.startsWith("$key:") }.removePrefix("$key:")
+
+    // ── 轻屿课表那边的硬要求 ────────────────────────────────
+
+    @Test
+    fun `DESCRIPTION 第一行必须是节次，这是它认不出课程的根因`() {
+        val ics = build(TestSchedule.session("s1", math, DayOfWeek.TUESDAY, 3, 4))
+        val first = field(ics, "DESCRIPTION").split("\\n").first()
+        assertTrue(first, Regex("""第\s*(\d+)\s*-\s*(\d+)\s*节""").containsMatchIn(first))
+        assertEquals("第 3-4 节", first)
+    }
+
+    @Test
+    fun `DESCRIPTION 第二行地点、第三行教师，中间不许插别的`() {
+        val ics = build(TestSchedule.session("s1", math, DayOfWeek.TUESDAY, 3, 4))
+        val lines = field(ics, "DESCRIPTION").split("\\n")
+        assertEquals("天山堂 A110", lines[1])
+        assertEquals("张三", lines[2])
+    }
+
+    @Test
+    fun `连续周次压成一条带 RRULE 的事件，不是每周一条`() {
+        val ics = build(
+            TestSchedule.session("s1", math, DayOfWeek.TUESDAY, 3, 4, weeks = WeekSet.range(1, 16)),
+        )
+        assertEquals(1, eventCount(ics))
+        assertTrue(ics, ics.contains("RRULE:FREQ=WEEKLY;INTERVAL=1;UNTIL=20261222T023000Z"))
+    }
+
+    @Test
+    fun `单周次用 INTERVAL 等于 2`() {
+        val ics = build(
+            TestSchedule.session("s1", math, DayOfWeek.TUESDAY, 3, 4, weeks = WeekSet.of(1, 3, 5)),
+        )
+        assertEquals(1, eventCount(ics))
+        assertTrue(ics, ics.contains("RRULE:FREQ=WEEKLY;INTERVAL=2;UNTIL=20261006T023000Z"))
+    }
+
+    @Test
+    fun `压不成一段的周次拆成几条事件，不退回逐周展开`() {
+        val ics = build(
+            TestSchedule.session(
+                "s1", math, DayOfWeek.TUESDAY, 3, 4,
+                weeks = WeekSet.of(1, 2, 3, 5, 7, 9),
+            ),
+        )
+        assertEquals(2, eventCount(ics))
+    }
+
+    @Test
+    fun `只上一周的课不带 RRULE`() {
+        val ics = build(
+            TestSchedule.session("s1", math, DayOfWeek.TUESDAY, 3, 4, weeks = WeekSet.of(9)),
+        )
+        assertEquals(1, eventCount(ics))
+        assertFalse(ics, ics.contains("RRULE"))
+    }
+
+    // ── 通用的日历格式 ──────────────────────────────────────
+
+    @Test
+    fun `时间写成 UTC，10 点半的课在东八区导出成 0230Z`() {
+        val ics = build(
+            TestSchedule.session("s1", math, DayOfWeek.TUESDAY, 3, 4, weeks = WeekSet.of(1)),
+        )
+        assertTrue(ics, ics.contains("DTSTART:20260908T023000Z"))
+        assertTrue(ics, ics.contains("DTEND:20260908T041000Z"))
+    }
+
+    @Test
+    fun `换行是 CRLF，RFC 5545 只认这个`() {
+        val ics = build(TestSchedule.session("s1", math, DayOfWeek.MONDAY, 1, 2))
+        assertFalse("有裸 LF", Regex("(?<!\\r)\\n").containsMatchIn(ics))
+    }
+
+    @Test
+    fun `长行按字节折到 75 以内，且不会把一个汉字劈成两半`() {
+        val long = TestSchedule.course("long", "非常非常非常非常长的一门课程名称用来撑爆折行阈值试试看")
+        val ics = build(
+            TestSchedule.session(
+                "s1", long, DayOfWeek.MONDAY, 1, 2,
+                weeks = WeekSet.of(1),
+                location = "一个同样很长的教学楼名称加上房间号 A-1234",
+            ),
+        )
+        for (line in ics.split("\r\n")) {
+            assertTrue("超长：$line", line.toByteArray(Charsets.UTF_8).size <= 75)
+        }
+        // 折回来必须还是原来那串字，字符没被劈坏
+        assertEquals(long.officialName, field(ics, "SUMMARY"))
+    }
+
+    @Test
+    fun `逗号和分号要转义，否则日历会把一行读成好几个字段`() {
+        val tricky = TestSchedule.course("t", "算法,导论;上")
+        val ics = build(TestSchedule.session("s1", tricky, DayOfWeek.MONDAY, 1, 2, weeks = WeekSet.of(1)))
+        assertTrue(ics, ics.contains("SUMMARY:算法\\,导论\\;上"))
+    }
+}

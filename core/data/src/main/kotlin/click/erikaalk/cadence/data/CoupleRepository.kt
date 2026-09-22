@@ -1,0 +1,265 @@
+package click.erikaalk.cadence.data
+
+import android.content.Context
+import click.erikaalk.cadence.domain.MikcbFormat
+import click.erikaalk.cadence.model.PartnerSchedule
+import click.erikaalk.cadence.model.Schedule
+import click.erikaalk.cadence.provider.ProviderLog
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
+import okhttp3.Credentials
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.File
+import java.io.IOException
+import java.time.Duration
+import java.time.Instant
+
+/**
+ * 情侣课表：跟轻屿课表（mikcb）互通。
+ *
+ * **没有服务器**，就是一个共享的 WebDAV 目录加两个槽位文件：
+ * 我写 `couple-slot-<我的槽>.mikcb`，读 `couple-slot-<对方的槽>.mikcb`。
+ * 路径、文件名、目录都照抄轻屿课表的默认值（`couple_webdav_config.dart`），
+ * 对方那边不用改任何设置就能对上。**别为了好看改名**，改了就不通了。
+ *
+ * 两台设备必须选不同的槽位。选同一个的后果不是报错，是各自把对方的文件
+ * 覆盖掉、然后把自己的课表当成"TA 的课表"读回来——所以槽位在设置里是显式选的。
+ *
+ * 对方的课表**不进数据库**：它整份只读、整份替换，建表反而要为它写迁移。
+ * 原样存一份 JSON 在私有目录，重启后直接读回来。
+ */
+class CoupleRepository(
+    context: Context,
+    private val settings: SettingsStore,
+    private val authStore: AuthStore,
+) {
+
+    private val cacheFile = File(context.filesDir, PARTNER_FILE)
+
+    private val http = OkHttpClient.Builder()
+        .connectTimeout(Duration.ofSeconds(15))
+        .readTimeout(Duration.ofSeconds(30))
+        .writeTimeout(Duration.ofSeconds(30))
+        .build()
+
+    private val _partner = MutableStateFlow<PartnerSchedule?>(null)
+
+    /** TA 的课表。没连接、没拉到、或者解析不了都是 null。 */
+    val partner: StateFlow<PartnerSchedule?> = _partner.asStateFlow()
+
+    /** 启动时把上次拉到的读回来，别等这次同步成功才有得看。 */
+    suspend fun restore() = withContext(Dispatchers.IO) {
+        val text = runCatching { cacheFile.takeIf { it.exists() }?.readText() }.getOrNull()
+            ?: return@withContext
+        _partner.value = runCatching { MikcbFormat.decode(text) }.getOrNull()
+    }
+
+    // ── 连接 ────────────────────────────────────────────────
+
+    /**
+     * 试一次再存。存了才发现密码不对的话，用户看到的是"已连接"却永远同步失败。
+     * 返回 null 表示成功，否则是给用户看的那句话。
+     */
+    suspend fun connect(user: String, password: String, slot: Int, myName: String): String? =
+        withContext(Dispatchers.IO) {
+            val auth = Credentials.basic(user.trim(), password)
+            val probe = runCatching {
+                // PROPFIND 而不是 GET：网盘根目录多半不给 GET，但一定给 PROPFIND
+                http.newCall(
+                    Request.Builder()
+                        .url(BASE_URL)
+                        .header("Authorization", auth)
+                        .header("Depth", "0")
+                        .method("PROPFIND", null)
+                        .build(),
+                ).execute().use { it.code }
+            }.getOrElse { return@withContext networkMessage(it) }
+
+            when {
+                probe == 401 || probe == 403 -> return@withContext "账号或应用密码不对"
+                probe >= 400 -> return@withContext "坚果云返回 $probe"
+            }
+
+            authStore.putSecret(SECRET_KEY, password)
+            settings.setCoupleAccount(user.trim(), slot, myName.trim())
+            null
+        }
+
+    /** 只断网盘。TA 的课表留着——课表页上那些块不该因为换个网盘账号就消失。 */
+    suspend fun disconnect() {
+        authStore.clearSecret(SECRET_KEY)
+        settings.clearCouple()
+    }
+
+    /** 解除绑定：把 TA 的课表丢掉，网盘连接不动。 */
+    suspend fun forgetPartner() {
+        withContext(Dispatchers.IO) { runCatching { cacheFile.delete() } }
+        settings.setCoupleUpdatedAt(0)
+        _partner.value = null
+    }
+
+    // ── 不走网盘的那条路 ────────────────────────────────────
+
+    /**
+     * 生成一份给对方的课表文件内容，直接发微信也行。
+     *
+     * 网盘不是必须的：这条路让没有坚果云的人也能用，代价是每次调课都要重发一次。
+     */
+    suspend fun exportForPartner(schedule: Schedule): String {
+        val config = settings.current().couple
+        return encodeMine(schedule, config)
+    }
+
+    /** 从文件导入 TA 的课表。解析不了就原样返回那句话，本地缓存不动。 */
+    suspend fun importFromText(text: String): String? = withContext(Dispatchers.IO) {
+        val parsed = runCatching { MikcbFormat.decode(text) }
+            .getOrElse { return@withContext it.message ?: "这份文件读不懂" }
+        runCatching { cacheFile.writeText(text) }
+        settings.setCoupleUpdatedAt(System.currentTimeMillis())
+        _partner.value = parsed
+        null
+    }
+
+    /** 设置页上要显示"我在读哪个文件"，让两个人能当场核对槽位有没有选重。 */
+    fun partnerRemotePath(config: CoupleSettings): String =
+        REMOTE_FOLDER + slotFileName(config.partnerSlot)
+
+    fun myRemotePath(config: CoupleSettings): String =
+        REMOTE_FOLDER + slotFileName(config.slot)
+
+    // ── 同步 ────────────────────────────────────────────────
+
+    /** 把我的课表写进我的槽位，让对方的轻屿课表能拉到。 */
+    suspend fun push(schedule: Schedule): String? = withContext(Dispatchers.IO) {
+        val config = settings.current().couple
+        val auth = auth(config) ?: return@withContext NOT_CONNECTED
+        val body = encodeMine(schedule, config)
+        runCatching {
+            ensureFolder(auth)
+            http.newCall(
+                Request.Builder()
+                    .url(fileUrl(config.slot))
+                    .header("Authorization", auth)
+                    .put(body.toRequestBody(JSON))
+                    .build(),
+            ).execute().use { response ->
+                if (!response.isSuccessful) return@withContext "上传失败：坚果云返回 " + response.code
+            }
+        }.getOrElse { return@withContext networkMessage(it) }
+        ProviderLog.d(TAG, "已上传我的课表到槽位 " + config.slot)
+        null
+    }
+
+    /** 拉对方的槽位。成功时刷新 [partner]。 */
+    suspend fun pull(): String? = withContext(Dispatchers.IO) {
+        val config = settings.current().couple
+        val auth = auth(config) ?: return@withContext NOT_CONNECTED
+        val text = runCatching {
+            http.newCall(
+                Request.Builder()
+                    .url(fileUrl(config.partnerSlot))
+                    .header("Authorization", auth)
+                    .get()
+                    .build(),
+            ).execute().use { response ->
+                when {
+                    response.code == 404 -> return@withContext PARTNER_MISSING
+                    !response.isSuccessful -> return@withContext "拉取失败：坚果云返回 " + response.code
+                    else -> response.body?.byteStream()?.reader()?.use { it.readText(MAX_CHARS) }
+                }
+            }
+        }.getOrElse { return@withContext networkMessage(it) }
+
+        if (text.isNullOrBlank()) return@withContext PARTNER_MISSING
+
+        val parsed = runCatching { MikcbFormat.decode(text) }
+            .getOrElse { return@withContext it.message ?: "TA 的课表读不懂" }
+
+        // 先落盘再更新内存：反过来的话进程被杀就丢了，下次打开又是空的
+        runCatching { cacheFile.writeText(text) }
+        settings.setCoupleUpdatedAt(System.currentTimeMillis())
+        _partner.value = parsed
+        null
+    }
+
+    // ── WebDAV ──────────────────────────────────────────────
+
+    private fun auth(config: CoupleSettings): String? {
+        if (!config.connected) return null
+        val password = authStore.secret(SECRET_KEY) ?: return null
+        return Credentials.basic(config.webdavUser, password)
+    }
+
+    /**
+     * 目录不存在时 PUT 会 409，所以逐级 MKCOL。
+     * **405 是"已经有了"，不是错误**，不能当失败处理。
+     */
+    private fun ensureFolder(auth: String) {
+        var path = ""
+        for (segment in REMOTE_FOLDER.trim('/').split('/')) {
+            path += "/$segment"
+            http.newCall(
+                Request.Builder()
+                    .url(BASE_URL.trimEnd('/') + path + "/")
+                    .header("Authorization", auth)
+                    .method("MKCOL", null)
+                    .build(),
+            ).execute().close()
+        }
+    }
+
+    private fun encodeMine(schedule: Schedule, config: CoupleSettings): String =
+        MikcbFormat.encode(
+            schedule = schedule,
+            profileName = config.myName.ifBlank { MikcbFormat.DEFAULT_PARTNER_NAME },
+            exportedAt = Instant.now(),
+        )
+
+    private fun slotFileName(slot: Int): String =
+        "couple-slot-" + (if (slot == 2) 2 else 1) + ".mikcb"
+
+    private fun fileUrl(slot: Int): String =
+        BASE_URL.trimEnd('/') + REMOTE_FOLDER + slotFileName(slot)
+
+    /** 网络异常不给用户看类名。同时避免把 URL 或凭据带进消息里。 */
+    private fun networkMessage(error: Throwable): String =
+        if (error is IOException) "连不上坚果云，检查网络" else "同步出错了"
+
+    companion object {
+        const val NOT_CONNECTED = "还没连接坚果云"
+        const val PARTNER_MISSING = "TA 还没上传课表"
+
+        /** 坚果云的 WebDAV 入口。轻屿课表的默认值，两边必须一致。 */
+        const val BASE_URL = "https://dav.jianguoyun.com/dav/"
+
+        /** 轻屿课表的默认共享目录。**改了就跟对方对不上**。 */
+        const val REMOTE_FOLDER = "/Apps/qingyu-couple/"
+
+        private const val PARTNER_FILE = "partner-timetable.mikcb"
+        private const val SECRET_KEY = "couple_webdav_password"
+        private const val TAG = "Couple"
+
+        private val JSON = "application/json; charset=utf-8".toMediaType()
+
+        /** 别让一个畸形的大文件把内存吃光。一份课表几十 KB，4 MB 已经很宽了。 */
+        private const val MAX_CHARS = 4 * 1024 * 1024
+    }
+}
+
+/** [readText] 没有带上限的重载，自己截。超出上限的部分直接丢，解析会失败并给出提示。 */
+private fun java.io.Reader.readText(limit: Int): String {
+    val buffer = CharArray(limit)
+    var total = 0
+    while (total < limit) {
+        val read = read(buffer, total, limit - total)
+        if (read < 0) break
+        total += read
+    }
+    return String(buffer, 0, total)
+}

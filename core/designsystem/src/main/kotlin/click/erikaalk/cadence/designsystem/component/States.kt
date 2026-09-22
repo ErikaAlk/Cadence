@@ -1,7 +1,9 @@
 package click.erikaalk.cadence.designsystem.component
 
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -11,6 +13,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -24,6 +27,7 @@ import click.erikaalk.cadence.designsystem.CadenceSemanticFamily
 import click.erikaalk.cadence.designsystem.CadenceSpacing
 import click.erikaalk.cadence.designsystem.CadenceType
 import click.erikaalk.cadence.designsystem.cadenceColors
+import click.erikaalk.cadence.designsystem.cadenceFocusRing
 
 /**
  * 空状态。说明现状，给**一个**最相关的下一步。
@@ -51,13 +55,22 @@ fun EmptyState(
             textAlign = TextAlign.Center,
         )
         if (actionLabel != null && onAction != null) {
+            val interaction = remember { MutableInteractionSource() }
             Text(
                 actionLabel,
                 style = CadenceType.button,
                 color = colors.accent.text,
                 modifier = Modifier
+                    .cadenceFocusRing(interaction, CadenceRadius.smallShape)
                     .clip(CadenceRadius.smallShape)
-                    .clickable(role = Role.Button, onClick = onAction)
+                    // indication 走主题默认的 ripple：焦点环只管 Focus，
+                    // Pressed 还得有反馈，不能因为补了焦点环就把它去掉
+                    .clickable(
+                        interactionSource = interaction,
+                        indication = LocalIndication.current,
+                        role = Role.Button,
+                        onClick = onAction,
+                    )
                     .padding(
                         horizontal = CadenceSpacing.Padding.controlX,
                         vertical = CadenceSpacing.Padding.controlY,
@@ -89,12 +102,26 @@ fun InlineBanner(
         BannerTone.Warning -> colors.semantic.warning
         BannerTone.Error -> colors.semantic.error
     }
+    val interaction = remember { MutableInteractionSource() }
+    val indication = LocalIndication.current
     Row(
         modifier
             .fillMaxWidth()
+            .cadenceFocusRing(interaction, CadenceRadius.mediumShape)
             .clip(CadenceRadius.mediumShape)
             .background(family.subtle)
-            .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
+            .then(
+                if (onClick != null) {
+                    Modifier.clickable(
+                        interactionSource = interaction,
+                        indication = indication,
+                        role = Role.Button,
+                        onClick = onClick,
+                    )
+                } else {
+                    Modifier
+                },
+            )
             .padding(
                 horizontal = CadenceSpacing.Padding.controlX,
                 vertical = CadenceSpacing.Padding.controlY,

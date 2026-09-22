@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -21,13 +22,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import click.erikaalk.cadence.CadenceGraph
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import click.erikaalk.cadence.designsystem.CadenceBackdrop
 import click.erikaalk.cadence.designsystem.CadenceRadius
 import click.erikaalk.cadence.designsystem.CadenceSpacing
 import click.erikaalk.cadence.designsystem.CadenceType
+import click.erikaalk.cadence.designsystem.component.CadenceDialog
 import click.erikaalk.cadence.designsystem.component.ChoiceRow
+import click.erikaalk.cadence.designsystem.component.PrimaryButton
 import click.erikaalk.cadence.designsystem.cadenceColors
 import click.erikaalk.cadence.domain.ActiveSessionResolver
 import click.erikaalk.cadence.domain.TeachingWeeks
@@ -48,9 +53,13 @@ import java.util.UUID
 
 /**
  * 学期设置。教学周全靠它算，所以放在设置页显眼位置。
+ *
+ * 走双层材质的短决定弹窗（[CadenceDialog]）：三个字段一个保存，没有第二条路。
+ * 取消由标题行那个 × 承担，不再单独排一个按钮——两个并排的文字按钮里
+ * 「取消」和「保存」看着一样重，用户得读完才知道该点哪个。
  */
 @Composable
-fun SemesterDialog(onDismiss: () -> Unit) {
+fun SemesterDialog(visible: Boolean, backdrop: CadenceBackdrop, onDismiss: () -> Unit) {
     val graph = LocalContext.current.graph
     val colors = cadenceColors
     val scope = rememberCoroutineScope()
@@ -60,60 +69,59 @@ fun SemesterDialog(onDismiss: () -> Unit) {
     var name by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(Unit) {
+    // 每次打开都重读一遍：上一次关掉之后用户可能同步过，界面上的值不该是旧的
+    LaunchedEffect(visible) {
+        if (!visible) return@LaunchedEffect
         val current = graph.repository.activeSemester()
         startDate = current?.firstMonday?.toString() ?: LocalDate.now().toString()
         totalWeeks = current?.totalWeeks?.toString() ?: CadenceGraph.DEFAULT_TOTAL_WEEKS.toString()
         name = current?.name ?: "当前学期"
+        error = null
     }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("学期") },
-        text = {
-            Column {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text("名称") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = startDate,
-                    onValueChange = { startDate = it; error = null },
-                    label = { Text("开学日期 2026-09-07") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().padding(top = CadenceSpacing.space2),
-                )
-                OutlinedTextField(
-                    value = totalWeeks,
-                    onValueChange = { totalWeeks = it; error = null },
-                    label = { Text("总周数") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().padding(top = CadenceSpacing.space2),
-                )
-                error?.let {
-                    Text(
-                        it,
-                        style = CadenceType.secondary,
-                        color = colors.semantic.error.text,
-                        modifier = Modifier.padding(top = CadenceSpacing.space2),
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = {
+    CadenceDialog(visible = visible, onDismiss = onDismiss, title = "学期", backdrop = backdrop) {
+        OutlinedTextField(
+            value = name,
+            onValueChange = { name = it },
+            label = { Text("名称") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().padding(top = CadenceSpacing.Gap.control),
+        )
+        OutlinedTextField(
+            value = startDate,
+            onValueChange = { startDate = it; error = null },
+            label = { Text("开学日期 2026-09-07") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().padding(top = CadenceSpacing.space2),
+        )
+        OutlinedTextField(
+            value = totalWeeks,
+            onValueChange = { totalWeeks = it; error = null },
+            label = { Text("总周数") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().padding(top = CadenceSpacing.space2),
+        )
+        error?.let {
+            Text(
+                it,
+                style = CadenceType.secondary,
+                color = colors.semantic.error.text,
+                modifier = Modifier.padding(top = CadenceSpacing.space2),
+            )
+        }
+        PrimaryButton(
+            text = "保存",
+            modifier = Modifier.padding(top = CadenceSpacing.Gap.group),
+            onClick = {
                 val date = runCatching { LocalDate.parse(startDate.trim()) }.getOrNull()
                 val weeks = totalWeeks.trim().toIntOrNull()
                 if (date == null) {
                     error = "日期格式应为 2026-09-07"
-                    return@TextButton
+                    return@PrimaryButton
                 }
                 if (weeks == null || weeks !in 1..60) {
                     error = "总周数应在 1 到 60 之间"
-                    return@TextButton
+                    return@PrimaryButton
                 }
                 scope.launch {
                     val current = graph.repository.activeSemester()
@@ -132,11 +140,9 @@ fun SemesterDialog(onDismiss: () -> Unit) {
                     graph.postCommit.onScheduleChanged()
                     onDismiss()
                 }
-            }) { Text("保存", color = colors.accent.text) }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
-        containerColor = colors.surfaceElevated,
-    )
+            },
+        )
+    }
 }
 
 /**
@@ -147,56 +153,68 @@ fun SemesterDialog(onDismiss: () -> Unit) {
  * 就是这么错的：课程、教室、节次全对，整张表偏一周，很难自己看出来。
  */
 @Composable
-fun CurrentWeekDialog(onDismiss: () -> Unit) {
+fun CurrentWeekDialog(visible: Boolean, backdrop: CadenceBackdrop, onDismiss: () -> Unit) {
     val graph = LocalContext.current.graph
-    val colors = cadenceColors
     val scope = rememberCoroutineScope()
 
     val schedule by graph.repository.observeSchedule()
         .collectAsStateWithLifecycle(initialValue = null)
-    val current = schedule ?: return
-    val semester = current.semester ?: return
+    val current = schedule
+    val semester = current?.semester
     val today = LocalDate.now()
-    val shownWeek = remember(current) { ActiveSessionResolver(current).teachingWeekOf(today) }
+    val shownWeek = remember(current) {
+        current?.let { ActiveSessionResolver(it).teachingWeekOf(today) }
+    }
 
     // 学期外（还没开学、或者已经放假）根本没有"本周是第几周"这个答案。
     // 硬让用户从列表里选一个，反算出来的开学日期只会更歪——真机上就差点这么把
     // 已经调对的 08-31 设回 08-24。这种时候直接改日期。
-    if (shownWeek == null) {
-        SemesterDialog(onDismiss = onDismiss)
+    if (semester == null || shownWeek == null) {
+        SemesterDialog(visible = visible, backdrop = backdrop, onDismiss = onDismiss)
         return
     }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("本周是第几周") },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                (1..semester.totalWeeks).forEach { week ->
-                    ChoiceRow(
-                        "第 $week 周",
-                        selected = week == shownWeek,
-                        onSelect = {
-                            scope.launch {
-                                graph.repository.setActiveSemester(
-                                    semester.copy(
-                                        startDate = TeachingWeeks.firstMondayFor(today, week),
-                                    ),
-                                )
-                                graph.settings.setSemesterConfirmed(true)
-                                graph.postCommit.onScheduleChanged()
-                                onDismiss()
-                            }
-                        },
-                    )
-                }
+    CadenceDialog(
+        visible = visible,
+        onDismiss = onDismiss,
+        title = "本周是第几周",
+        backdrop = backdrop,
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(max = WEEK_LIST_MAX_HEIGHT)
+                .verticalScroll(rememberScrollState()),
+        ) {
+            (1..semester.totalWeeks).forEach { week ->
+                ChoiceRow(
+                    "第 $week 周",
+                    selected = week == shownWeek,
+                    onSelect = {
+                        scope.launch {
+                            graph.repository.setActiveSemester(
+                                semester.copy(
+                                    startDate = TeachingWeeks.firstMondayFor(today, week),
+                                ),
+                            )
+                            graph.settings.setSemesterConfirmed(true)
+                            graph.postCommit.onScheduleChanged()
+                            onDismiss()
+                        }
+                    },
+                )
             }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("取消", color = colors.accent.text) } },
-        containerColor = colors.surfaceElevated,
-        modifier = Modifier.padding(vertical = 24.dp),
-    )
+        }
+    }
 }
+
+/**
+ * 周次列表最多这么高，超了自己滚。
+ *
+ * 面板是短决定弹窗，不该长成半页——19 周就是 19 行 48dp，不封顶会顶到屏幕两端。
+ * 封顶之后弹窗仍然是"打断一下"的尺寸，滚动条也告诉用户下面还有。
+ */
+private val WEEK_LIST_MAX_HEIGHT = 320.dp
 
 /**
  * 解析诊断（设计需求 §42）。
@@ -303,4 +321,112 @@ private fun describe(result: ProviderResult<NormalizedSchedule>): String {
             is ProviderError.Unknown -> "未知错误：" + e.detail
         }
     }
+}
+
+/**
+ * 连接坚果云，和对方的轻屿课表对上。
+ *
+ * 两台设备**必须选不同的槽位**：选同一个的后果不是报错，而是各自覆盖对方的文件、
+ * 再把自己的课表当成"TA 的课表"读回来——看起来一切正常，只是两个人的课一模一样。
+ * 所以这一项是显式选的，不给默认猜。
+ */
+@Composable
+fun CoupleConnectDialog(onDismiss: () -> Unit, onConnected: () -> Unit) {
+    val graph = LocalContext.current.graph
+    val colors = cadenceColors
+    val scope = rememberCoroutineScope()
+
+    var user by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var myName by remember { mutableStateOf("") }
+    var slot by remember { mutableStateOf(1) }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(Unit) {
+        val current = graph.settings.current().couple
+        user = current.webdavUser
+        myName = current.myName
+        slot = current.slot
+    }
+
+    AlertDialog(
+        onDismissRequest = { if (!busy) onDismiss() },
+        title = { Text("连接坚果云") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text(
+                    "密码用坚果云「账户信息 → 安全选项 → 添加应用密码」生成的那串，不是账号密码。",
+                    style = CadenceType.secondary,
+                    color = colors.text.secondary,
+                    modifier = Modifier.padding(bottom = CadenceSpacing.space3),
+                )
+                OutlinedTextField(
+                    value = user,
+                    onValueChange = { user = it; error = null },
+                    label = { Text("坚果云账号（邮箱）") },
+                    singleLine = true,
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = { password = it; error = null },
+                    label = { Text("应用密码") },
+                    singleLine = true,
+                    enabled = !busy,
+                    visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth().padding(top = CadenceSpacing.space2),
+                )
+                OutlinedTextField(
+                    value = myName,
+                    onValueChange = { myName = it },
+                    label = { Text("我的名字（TA 那边看到的）") },
+                    singleLine = true,
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth().padding(top = CadenceSpacing.space2),
+                )
+                Text(
+                    "两个人必须选不同的槽位，选重了会互相覆盖课表。",
+                    style = CadenceType.secondary,
+                    color = colors.text.secondary,
+                    modifier = Modifier.padding(top = CadenceSpacing.space3),
+                )
+                ChoiceRow("我是 1 号", selected = slot == 1, enabled = !busy, onSelect = { slot = 1 })
+                ChoiceRow("我是 2 号", selected = slot == 2, enabled = !busy, onSelect = { slot = 2 })
+                error?.let {
+                    Text(
+                        it,
+                        style = CadenceType.secondary,
+                        color = colors.semantic.error.text,
+                        modifier = Modifier.padding(top = CadenceSpacing.space2),
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = !busy,
+                onClick = {
+                    if (user.isBlank() || password.isBlank()) {
+                        error = "账号和应用密码都要填"
+                        return@TextButton
+                    }
+                    busy = true
+                    scope.launch {
+                        val failure = graph.couple.connect(user, password, slot, myName)
+                        busy = false
+                        if (failure != null) {
+                            error = failure
+                            return@launch
+                        }
+                        onConnected()
+                        onDismiss()
+                    }
+                },
+            ) { Text(if (busy) "连接中…" else "连接", color = colors.accent.text) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss, enabled = !busy) { Text("取消") } },
+        containerColor = colors.surfaceElevated,
+    )
 }

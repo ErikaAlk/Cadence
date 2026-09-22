@@ -15,6 +15,10 @@ datastore = "1.1.7"
 glance = "1.2.0"
 webkit = "1.14.0"
 
+# haze 1.7+ 是用 Kotlin 2.3.20 编的，配 Kotlin 2.2.20 会报 "compiled with a newer version"。
+# 1.6.10 是最后一版用 Kotlin 2.1.0 编的，跟这套锁死的工具链兼容。要升先升整组。
+haze = "1.6.10"
+
 okhttp = "4.12.0"
 jsoup = "1.23.2"
 serializationJson = "1.9.0"
@@ -38,6 +42,8 @@ compose-ui-tooling = { module = "androidx.compose.ui:ui-tooling" }
 compose-ui-tooling-preview = { module = "androidx.compose.ui:ui-tooling-preview" }
 compose-material3 = { module = "androidx.compose.material3:material3" }
 compose-foundation = { module = "androidx.compose.foundation:foundation" }
+
+haze = { module = "dev.chrisbanes.haze:haze", version.ref = "haze" }
 
 androidx-room-runtime = { module = "androidx.room:room-runtime", version.ref = "room" }
 androidx-room-ktx = { module = "androidx.room:room-ktx", version.ref = "room" }

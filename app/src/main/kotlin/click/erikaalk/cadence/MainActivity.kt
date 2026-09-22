@@ -8,26 +8,16 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.annotation.DrawableRes
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.material3.Icon
-import androidx.compose.material3.Text
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -35,28 +25,21 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.core.content.ContextCompat
 import click.erikaalk.cadence.core.designsystem.R as DesignR
-import click.erikaalk.cadence.designsystem.Backdrop
-import click.erikaalk.cadence.designsystem.CadenceElevation
-import click.erikaalk.cadence.designsystem.CadenceMaterial
-import click.erikaalk.cadence.designsystem.CadenceMotion
-import click.erikaalk.cadence.designsystem.CadenceRadius
 import click.erikaalk.cadence.designsystem.CadenceSpacing
 import click.erikaalk.cadence.designsystem.CadenceTheme
-import click.erikaalk.cadence.designsystem.CadenceType
-import click.erikaalk.cadence.designsystem.blurBackdrop
-import click.erikaalk.cadence.designsystem.cadenceColorTween
 import click.erikaalk.cadence.designsystem.cadenceColors
-import click.erikaalk.cadence.designsystem.cadenceShadow
-import click.erikaalk.cadence.designsystem.provideBackdrop
+import click.erikaalk.cadence.designsystem.component.CadenceNavBar
+import click.erikaalk.cadence.designsystem.component.FloatingTabBar
+import click.erikaalk.cadence.designsystem.component.TabItem
 import click.erikaalk.cadence.designsystem.rememberBackdrop
+import click.erikaalk.cadence.designsystem.provideBackdrop
 import click.erikaalk.cadence.sync.ForegroundSync
+import click.erikaalk.cadence.ui.settings.CurrentWeekDialog
+import click.erikaalk.cadence.ui.settings.SemesterDialog
 import click.erikaalk.cadence.ui.settings.SettingsScreen
 import click.erikaalk.cadence.ui.timetable.TimetableScreen
 
@@ -93,130 +76,113 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class Tab(val label: String, @param:DrawableRes val icon: Int) {
-    TIMETABLE("课表", DesignR.drawable.ic_cadence_timetable),
-    SETTINGS("设置", DesignR.drawable.ic_cadence_settings),
-}
+private val TABS = listOf(
+    TabItem("课表", DesignR.drawable.ic_cadence_timetable),
+    TabItem("设置", DesignR.drawable.ic_cadence_settings),
+)
 
-// 全局 4.6 给的是定值，不是建议值
-private val BAR_HEIGHT = 64.dp
-private val BAR_INNER_PADDING = 8.dp
-private val BAR_ITEM_MIN_WIDTH = 88.dp
-private val BAR_ITEM_PADDING_X = 16.dp
-private val BAR_SIDE_MARGIN = 16.dp
-private val BAR_BOTTOM_MARGIN = 8.dp
-private val BAR_ICON_SIZE = 24.dp
+private const val TAB_TIMETABLE = 0
 
+/**
+ * 提到根上的短决定弹窗。
+ *
+ * 提上来是因为**两件事都必须发生在根这一层**：Scrim 要盖住悬浮导航（全局 2.5 的层叠顺序，
+ * 导航不能浮在 Scrim 之上），后方整页虚化要采到**整屏**——包括导航条本身，
+ * 虚化里才看得见被推远的它，而不是让它凭空消失。
+ *
+ * 「本周是第几周」两个页面都能开（课表页的提示条、设置页的行），所以它本来也是共用状态。
+ */
+private enum class RootDialog { CurrentWeek, Semester }
+
+/**
+ * 根布局。
+ *
+ * **顶部页面导航长在各自的页面里**，不在这一层：两个页面的标题和操作都由页面自己的状态
+ * 决定（课表是第几周、回不回得到本周、连没连情侣课表），提到根上就得为每一样再拉一条回调，
+ * 而这里只有两个平级 Tab、没有导航栈，那条回调链换不来任何东西。
+ *
+ * 根这一层只管三件跨页面的事：一个共用的材质采样源、量出来的导航条高度、
+ * 以及浮在导航之上的 Toast 宿主。
+ */
 @Composable
 private fun CadenceRoot() {
-    var tab by remember { mutableStateOf(Tab.TIMETABLE) }
+    var tab by remember { mutableStateOf(TAB_TIMETABLE) }
     val colors = cadenceColors
+    val density = LocalDensity.current
+    var rootDialog by remember { mutableStateOf<RootDialog?>(null) }
+    // 两个采样源，职责不同：
+    // - content：只包页面内容，给顶栏和悬浮导航用。悬浮层必须在采样范围之外，否则会采到自己，
+    //   所以它挂在页面内容上，由页面自己 provideBackdrop，不在这里包。
+    // - screen：把页面和两条悬浮层一起包进去，给弹窗用。这样弹窗后方的虚化里
+    //   还看得见被推远的导航条。
     val backdrop = rememberBackdrop()
+    val screenBackdrop = rememberBackdrop()
+    val snackbar = remember { SnackbarHostState() }
 
     val topInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    // 内容一路铺到屏幕底，悬浮条压在上面；页面自己留出这么多底部内边距，
-    // 最后一行才不会被挡住。公式来自全局 4.6：条高 + 8 + Safe Area + 16。
-    val contentBottomInset = BAR_HEIGHT + BAR_BOTTOM_MARGIN + navInset + CadenceSpacing.space4
+
+    // 导航条高度**量出来**，不拿常量算：系统字号放大时它会长高，
+    // 照常量留白会让最后一节课被挡住。
+    var navBarHeight by remember { mutableStateOf(CadenceNavBar.height) }
+    val contentBottomInset = CadenceNavBar.contentBottomInset(navBarHeight, navInset)
+    val toastBottomInset = CadenceNavBar.toastBottomInset(navBarHeight, navInset)
 
     Box(Modifier.fillMaxSize().background(colors.canvas)) {
-        Box(Modifier.fillMaxSize().provideBackdrop(backdrop)) {
-            when (tab) {
-                Tab.TIMETABLE -> TimetableScreen(
+        Box(Modifier.fillMaxSize().provideBackdrop(screenBackdrop)) {
+            if (tab == TAB_TIMETABLE) {
+                TimetableScreen(
+                    backdrop = backdrop,
                     topInset = topInset,
                     bottomInset = contentBottomInset,
-                    onOpenSettings = { tab = Tab.SETTINGS },
+                    onOpenSettings = { tab = 1 },
+                    onCheckCurrentWeek = { rootDialog = RootDialog.CurrentWeek },
                 )
-
-                Tab.SETTINGS -> SettingsScreen(topInset = topInset, bottomInset = contentBottomInset)
+            } else {
+                SettingsScreen(
+                    backdrop = backdrop,
+                    topInset = topInset,
+                    bottomInset = contentBottomInset,
+                    snackbar = snackbar,
+                    onOpenCurrentWeek = { rootDialog = RootDialog.CurrentWeek },
+                    onOpenSemester = { rootDialog = RootDialog.Semester },
+                )
             }
-        }
 
-        FloatingTabBar(
-            selected = tab,
-            onSelect = { tab = it },
-            backdrop = backdrop,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(horizontal = BAR_SIDE_MARGIN, vertical = 0.dp)
-                .padding(bottom = navInset + BAR_BOTTOM_MARGIN),
-        )
-    }
-}
-
-/**
- * 悬浮导航条。
- *
- * 宽度由两个导航项决定，不是通栏加圆角——那样不算悬浮。
- * 圆角走胶囊语义（[CadenceRadius.full]），这是"容器 10dp"之外唯一的例外。
- * 底下是真高斯模糊，不支持时按 [CadenceMaterial.floatingScrim] 退回实色。
- * 整条只有这一层材质，内部不再套第二层胶囊。
- *
- * 阴影走 `elevation.2`，**不再另加描边**：Border 与 Shadow 不同时出现。
- */
-@Composable
-private fun FloatingTabBar(
-    selected: Tab,
-    onSelect: (Tab) -> Unit,
-    backdrop: Backdrop,
-    modifier: Modifier = Modifier,
-) {
-    val colors = cadenceColors
-    Row(
-        modifier
-            .height(BAR_HEIGHT)
-            .cadenceShadow(CadenceElevation.level2, CadenceRadius.full, colors.isDark)
-            .clip(CadenceRadius.full)
-            .blurBackdrop(backdrop)
-            .background(CadenceMaterial.floatingScrim(colors))
-            .padding(BAR_INNER_PADDING),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center,
-    ) {
-        Tab.entries.forEach { entry ->
-            TabItem(
-                tab = entry,
-                selected = entry == selected,
-                onClick = { onSelect(entry) },
+            FloatingTabBar(
+                tabs = TABS,
+                selectedIndex = tab,
+                onSelect = { tab = it },
+                backdrop = backdrop,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(horizontal = CadenceNavBar.sideMargin)
+                    .padding(bottom = navInset + CadenceNavBar.bottomMargin)
+                    .onSizeChanged { navBarHeight = with(density) { it.height.toDp() } },
             )
         }
-    }
-}
 
-@Composable
-private fun TabItem(
-    tab: Tab,
-    selected: Boolean,
-    onClick: () -> Unit,
-) {
-    val colors = cadenceColors
-    val tint by animateColorAsState(
-        targetValue = if (selected) colors.accent.text else colors.text.secondary,
-        animationSpec = cadenceColorTween(CadenceMotion.IMMEDIATE),
-        label = "tabTint",
-    )
-    Column(
-        Modifier
-            .widthIn(min = BAR_ITEM_MIN_WIDTH)
-            .fillMaxHeight()
-            .clip(CadenceRadius.full)
-            .clickable(role = Role.Tab, onClick = onClick)
-            .padding(horizontal = BAR_ITEM_PADDING_X)
-            .semantics(mergeDescendants = true) {},
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Icon(
-            painter = painterResource(tab.icon),
-            contentDescription = null,
-            tint = tint,
-            modifier = Modifier.size(BAR_ICON_SIZE),
+        // 弹窗画在悬浮导航**之后**：Scrim 要盖住导航，导航不能浮在它之上。
+        // 两个都常驻在树上（靠 visible 控制），关闭动画才有东西可以退场。
+        CurrentWeekDialog(
+            visible = rootDialog == RootDialog.CurrentWeek,
+            backdrop = screenBackdrop,
+            onDismiss = { rootDialog = null },
         )
-        Text(
-            tab.label,
-            style = CadenceType.caption,
-            color = tint,
-            modifier = Modifier.padding(top = CadenceSpacing.Gap.related),
+        SemesterDialog(
+            visible = rootDialog == RootDialog.Semester,
+            backdrop = screenBackdrop,
+            onDismiss = { rootDialog = null },
+        )
+
+        // Toast 在最上面（全局 2.5 的层叠顺序），所以宿主放在最后，
+        // 不放在页面里——放页面里会被导航盖住，也会跟着内容滚出屏幕。
+        SnackbarHost(
+            snackbar,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(horizontal = CadenceSpacing.Padding.pageX)
+                .padding(bottom = toastBottomInset),
         )
     }
 }

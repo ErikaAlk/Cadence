@@ -7,5 +7,5 @@
     <color name="cadence_canvas">#F9FAFD</color>
     <color name="cadence_surface">#FEFEFF</color>
     <!-- accent.text。小组件走 Glance 的资源型 ColorProvider，深浅由系统切 -->
-    <color name="cadence_widget_accent">#3E54B1</color>
+    <color name="cadence_widget_accent">#3E4DB2</color>
 </resources>

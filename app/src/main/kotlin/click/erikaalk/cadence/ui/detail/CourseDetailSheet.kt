@@ -1,12 +1,8 @@
 package click.erikaalk.cadence.ui.detail
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -15,7 +11,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -31,15 +26,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import click.erikaalk.cadence.core.designsystem.R as DesignR
 import click.erikaalk.cadence.designsystem.CadenceSpacing
 import click.erikaalk.cadence.designsystem.CadenceType
 import click.erikaalk.cadence.designsystem.cadenceColors
+import click.erikaalk.cadence.designsystem.component.ColorSwatches
 import click.erikaalk.cadence.designsystem.component.SettingRow
 import click.erikaalk.cadence.designsystem.component.SettingsSection
 import click.erikaalk.cadence.designsystem.component.SwitchRow
@@ -343,54 +334,7 @@ private fun ColorPickerDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("课程颜色") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(CadenceSpacing.Gap.related)) {
-                (0 until colors.paletteSize).chunked(6).forEach { row ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(CadenceSpacing.Gap.related)) {
-                        row.forEach { index ->
-                            val selected = index == current
-                            // 命中区 48，色圆点 36：视觉可以更小，命中区不能
-                            Box(
-                                Modifier
-                                    .size(48.dp)
-                                    .clip(CircleShape)
-                                    .clickable(role = Role.RadioButton) { onPick(index) }
-                                    // 色块本身传达不了"这是哪个颜色、选没选中"
-                                    .semantics {
-                                        contentDescription = colors.courseName(index) +
-                                            if (selected) "，已选择" else ""
-                                    },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Box(
-                                    Modifier
-                                        .size(36.dp)
-                                        .clip(CircleShape)
-                                        .background(colors.courseColor(index))
-                                        .then(
-                                            if (selected) {
-                                                Modifier.border(2.dp, colors.text.primary, CircleShape)
-                                            } else {
-                                                Modifier
-                                            },
-                                        ),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    if (selected) {
-                                        Icon(
-                                            painter = painterResource(DesignR.drawable.ic_cadence_check),
-                                            contentDescription = null,
-                                            tint = colors.onCourseColor(index),
-                                            modifier = Modifier.size(18.dp),
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        },
+        text = { ColorSwatches(selected = current, onPick = onPick) },
         confirmButton = { TextButton(onClick = onDismiss) { Text("完成", color = colors.accent.text) } },
         containerColor = colors.surfaceElevated,
     )
