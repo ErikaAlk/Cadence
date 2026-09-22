@@ -1,5 +1,6 @@
 package click.erikaalk.cadence.domain
 
+import click.erikaalk.cadence.model.DayAdjustment
 import click.erikaalk.cadence.model.WeekSet
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -83,6 +84,35 @@ class IcsExportTest {
             ),
         )
         assertEquals(2, eventCount(ics))
+    }
+
+    @Test
+    fun `调休补的课单独成条，放假那天不会被 RRULE 补回来`() {
+        // 第 5 周周三放假，那周周六上周三的课：实际日期是 09-30、10-10、10-14，不是每周三
+        val s = TestSchedule.session("s1", math, DayOfWeek.WEDNESDAY, 1, 2, weeks = WeekSet.of(4, 5, 6))
+        val adjustments = listOf(
+            DayAdjustment(TestSchedule.dateOf(5, DayOfWeek.WEDNESDAY), null, "国庆"),
+            DayAdjustment(TestSchedule.dateOf(5, DayOfWeek.SATURDAY), TestSchedule.dateOf(5, DayOfWeek.WEDNESDAY), "调休"),
+        )
+        val ics = IcsExport.build(TestSchedule.schedule(s, adjustments = adjustments), now = now, zone = zone)
+        assertEquals(3, eventCount(ics))
+        assertFalse(ics, ics.contains("RRULE"))
+        assertTrue(ics, ics.contains("DTSTART:20261010T003000Z"))
+        assertFalse(ics, ics.contains("DTSTART:20261007"))
+    }
+
+    @Test
+    fun `调休补的课和原位那节 UID 不撞`() {
+        // 第 2 周周日补上第 2 周周二的课，周二本身照常上：两条事件、周次都是 2
+        val s = TestSchedule.session("s1", math, DayOfWeek.TUESDAY, 1, 2, weeks = WeekSet.of(2))
+        val adjustments = listOf(
+            DayAdjustment(TestSchedule.dateOf(2, DayOfWeek.SUNDAY), TestSchedule.dateOf(2, DayOfWeek.TUESDAY), "调休"),
+        )
+        val ics = IcsExport.build(TestSchedule.schedule(s, adjustments = adjustments), now = now, zone = zone)
+        val uids = unfold(ics).filter { it.startsWith("UID:") }
+        assertEquals(2, uids.size)
+        assertEquals(uids.toSet().size, uids.size)
+        assertTrue(uids.toString(), "UID:s1-w2@cadence.erikaalk.click" in uids)
     }
 
     @Test

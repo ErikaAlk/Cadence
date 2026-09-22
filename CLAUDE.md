@@ -64,6 +64,11 @@ Cadence = 极简、无广告、local-first 的大学课表 App。教务系统只
     刷新状态 → 更新 Widget → 取消旧提醒 → 重算 → 排新提醒。少一步就会出现
     "调课了但还按老时间提醒"。
 
+11. **放假与调休只在 `ActiveSessionResolver.classesOn` 里生效**。教务课表按「第几周星期几」排，
+    不跟着调休改；校历由 provider 的 `calendarAdjustments()` 给出（兰大在 `LzuCalendar`），
+    resolver 据此让放假那天没课、调休那天上被换过来那天的课（**周次按那天算**）。
+    网格、小组件、提醒、ICS、对外接口全经它取数，别在别处再判一遍节假日。
+
 ---
 
 ## 二、模块与依赖方向
@@ -102,6 +107,16 @@ BroadcastReceiver 都能直接 `applicationContext.graph` 拿到，够用且没�
   而这个进程树里 AF_UNIX 的 `connect` 被拦（bind 能过、connect 报 EINVAL），
   于是任何 NIO Selector 都开不了，守护进程自然连不上。
   `dangerouslyDisableSandbox` 和 `--no-daemon` 都解决不了，限制在整个进程树上。
+
+  **先试这个**（2026-09-22 实测可用，`test` + `:app:assembleDebug` 四十秒）：把 AF_UNIX
+  的临时目录指到 `C:\Windows\Temp`，Selector 就开得起来，不用出进程树。
+
+  ```bash
+  export JAVA_TOOL_OPTIONS='-Djdk.net.unixdomain.tmpdir=C:\Windows\Temp'
+  ./gradlew test :app:assembleDebug --console=plain
+  ```
+
+  不灵再退到下面的 WSL。
 
   **在 WSL 里构建**（2026-09-01 起唯一可靠的办法）。WSL2 是另一台虚拟机，
   不在这个进程树里。Arch 那个 distro 有 JDK 17（正是项目 `jvmTarget`）、
@@ -207,6 +222,11 @@ BroadcastReceiver 都能直接 `applicationContext.graph` 拿到，够用且没�
   「路径含 `/login`」：登录入口 `/academic/login/lzu/loginIds6Valid.jsp` 就在教务域里，
   已登录的会话经过它是正常跳转，算成失效会让同步在第一跳就死掉（v0.1.6 修的就是这个）。
   判定在 `LzuHttp` 的 `isAuthRedirect`，有回归测试钉着。
+- **校历（放假调休）要每年手动补**：教务处每年 7 月发下一学年校历
+  （`jwc.lzu.edu.cn/jiaowufuwu/xiaolianpai/`，页面挂瑞数，curl 和内置浏览器都拿到空页，
+  Playwright 能开），「节假日安排」一段写着哪天放假、哪天上哪天的课。抄进 `LzuCalendar`，
+  `LzuCalendarTest` 对着原文里写的星期几核一遍。校历只写到国务院当年已公布的安排，
+  2026-2027 学年第二学期和元旦调休要等国务院 2027 年放假安排（往年 11 月前后）出来再补。
 
 ## 五、OPPO 流体云：实测事实（2026-08-28）
 

@@ -11,6 +11,8 @@ data class Schedule(
     val sessions: List<EffectiveSession>,
     val defaultPeriods: PeriodSchedule,
     val periodsBySource: Map<String, PeriodSchedule> = emptyMap(),
+    /** 校历上的放假与调休，见 [DayAdjustment]。 */
+    val adjustments: List<DayAdjustment> = emptyList(),
 ) {
     fun periodsFor(sourceId: String): PeriodSchedule = periodsBySource[sourceId] ?: defaultPeriods
 

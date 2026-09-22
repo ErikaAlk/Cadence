@@ -1,5 +1,6 @@
 package click.erikaalk.cadence.domain
 
+import click.erikaalk.cadence.model.DayAdjustment
 import click.erikaalk.cadence.model.EffectiveSession
 import click.erikaalk.cadence.model.PartnerSchedule
 import click.erikaalk.cadence.model.PartnerSession
@@ -38,10 +39,14 @@ data class PartnerGridEntry(
     val endPeriod: Int,
 )
 
-/** 课表网格里的一格来源：本周上不上，决定它是正常显示还是淡化。 */
+/**
+ * 课表网格里的一格来源：本周上不上，决定它是正常显示还是淡化。
+ * [day] 是画在哪一列——调休那天上的是别的星期的课，不一定等于 `session.dayOfWeek`。
+ */
 data class WeekGridEntry(
     val session: EffectiveSession,
     val activeThisWeek: Boolean,
+    val day: DayOfWeek = session.dayOfWeek,
 )
 
 /** [partnerCover] 的一块：TA 的一节课，以及它盖住的我的课。 */
@@ -102,6 +107,8 @@ class ActiveSessionResolver(val schedule: Schedule) {
     private val visibleSessions: List<EffectiveSession> =
         schedule.sessions.filter { !it.course.hidden }
 
+    private val adjustments: Map<LocalDate, DayAdjustment> = schedule.adjustments.associateBy { it.date }
+
     // ── 教学周 ──────────────────────────────────────────────
 
     /** 该日期属于第几教学周；学期外返回 null。 */
@@ -141,9 +148,24 @@ class ActiveSessionResolver(val schedule: Schedule) {
     /**
      * 第 [week] 周的网格数据，**含**本周不上的课（[WeekGridEntry.activeThisWeek] = false），
      * 由 UI 决定淡化还是隐藏。除网格外的任何地方都不许用 activeThisWeek = false 的那些。
+     *
+     * 校历改过的那几天按 [classesOn] 来：放假那天原来的课全部算不上，
+     * 调休那天画的是被换过来的课。
      */
-    fun weekGrid(week: Int): List<WeekGridEntry> =
-        visibleSessions.map { WeekGridEntry(it, week in it.weeks) }
+    fun weekGrid(week: Int): List<WeekGridEntry> {
+        val dates = datesOfWeek(week)
+        if (dates.isEmpty()) return visibleSessions.map { WeekGridEntry(it, week in it.weeks) }
+        return dates.flatMap { date ->
+            val usual = visibleSessions.filter { it.dayOfWeek == date.dayOfWeek }
+            if (date !in adjustments) {
+                usual.map { WeekGridEntry(it, week in it.weeks) }
+            } else {
+                val held = classesOn(date).map { it.session }
+                held.map { WeekGridEntry(it, true, date.dayOfWeek) } +
+                    (usual - held.toSet()).map { WeekGridEntry(it, false, date.dayOfWeek) }
+            }
+        }
+    }
 
     /**
      * TA 的课在我的第 [week] 周网格里落在哪儿。
@@ -178,15 +200,32 @@ class ActiveSessionResolver(val schedule: Schedule) {
 
     // ── 某天 ────────────────────────────────────────────────
 
-    /** 这一天真正要上的课，按开始时间排序。本周不上的、隐藏的都不在内。 */
+    /** 校历对这天的改动（放假或调休）；平常日子是 null。 */
+    fun adjustmentOn(date: LocalDate): DayAdjustment? = adjustments[date]
+
+    /**
+     * 这一天真正要上的课，按开始时间排序。本周不上的、隐藏的、放假的都不在内；
+     * 调休那天上的是被换过来那天的课，周次也按那天算。
+     */
     fun classesOn(date: LocalDate): List<ScheduledClass> {
-        val week = teachingWeekOf(date) ?: return emptyList()
+        if (!isWithinSemester(date)) return emptyList()
+        val adjustment = adjustments[date]
+        val source = if (adjustment == null) date else adjustment.classesOf ?: return emptyList()
+        val week = teachingWeekOf(source) ?: return emptyList()
         return visibleSessions
             .asSequence()
-            .filter { it.dayOfWeek == date.dayOfWeek && week in it.weeks }
+            .filter { it.dayOfWeek == source.dayOfWeek && week in it.weeks }
             .mapNotNull { toScheduledClass(it, date, week) }
             .sortedWith(compareBy({ it.start }, { it.end }))
             .toList()
+    }
+
+    /**
+     * 小组件该显示哪天：今天还有没下课的就是今天；今天的课上完了（或者本来就没课）就是明天。
+     */
+    fun agendaDayAt(at: LocalDateTime): LocalDate {
+        val today = at.toLocalDate()
+        return if (classesOn(today).any { it.end.isAfter(at) }) today else today.plusDays(1)
     }
 
     private fun toScheduledClass(session: EffectiveSession, date: LocalDate, week: Int): ScheduledClass? {

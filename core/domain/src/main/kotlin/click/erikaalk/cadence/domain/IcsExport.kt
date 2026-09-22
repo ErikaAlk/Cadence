@@ -5,6 +5,7 @@ import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
 
 /**
  * 把课表导出成 .ics。两个用途，两边的要求都得满足：
@@ -63,16 +64,16 @@ object IcsExport {
             }
         }
 
-        // 按日期升序收集的，所以每组天然按周次递增，不用再排
+        // 按日期升序收集的，所以每组天然按日期递增，不用再排
         for ((_, group) in occurrences.groupBy { it.session.id }) {
             for (run in runsOf(group)) {
                 val first = run.first()
-                val interval = if (run.size > 1) run[1].week - first.week else 1
+                val interval = if (run.size > 1) weeksBetween(first, run[1]) ?: 1 else 1
+                // 平常的课 UID 照旧按周次，重新导入时日历认得出是同一条；
+                // 调休那天的课带实际日期——它的周次是被换过来那天的，会和原位那节撞
+                val key = if (resolver.adjustmentOn(first.date) == null) "-w" + first.week else "-" + first.date
                 out.fold("BEGIN:VEVENT")
-                out.fold(
-                    "UID:" + escape(first.session.id) + "-w" + first.week +
-                        "@cadence.erikaalk.click",
-                )
+                out.fold("UID:" + escape(first.session.id) + key + "@cadence.erikaalk.click")
                 out.fold("DTSTAMP:" + stamp)
                 out.fold("DTSTART:" + utc(first.start, zone))
                 out.fold("DTEND:" + utc(first.end, zone))
@@ -114,13 +115,16 @@ object IcsExport {
      *
      * 贪心就够：1-3,5,7-9 切成 [1,2,3] 和 [5,7,9]，两条事件，语义不丢。
      * 追求最少段数得上动态规划，而多切一条事件的代价只是日历里多一行。
+     *
+     * 公差按**实际日期**算，不按 `week`：调休那天上的是别的星期的课，`week` 是被换过来那天的周次，
+     * 拿它算会把周六补的课并进周三的 RRULE，放假那天的课又冒出来。
      */
     private fun runsOf(sorted: List<ScheduledClass>): List<List<ScheduledClass>> {
         val runs = mutableListOf<MutableList<ScheduledClass>>()
         var step = 0
         for (c in sorted) {
             val run = runs.lastOrNull()
-            val gap = if (run == null) 0 else c.week - run.last().week
+            val gap = if (run == null) 0 else weeksBetween(run.last(), c) ?: 0
             val extend = when {
                 run == null -> false
                 run.size == 1 -> gap == 1 || gap == 2
@@ -135,6 +139,13 @@ object IcsExport {
             }
         }
         return runs
+    }
+
+    /** 两次上课隔几周。不是整周（调休换了星期）或钟点不同就是 null，并不进同一条 RRULE。 */
+    private fun weeksBetween(a: ScheduledClass, b: ScheduledClass): Int? {
+        val days = ChronoUnit.DAYS.between(a.date, b.date)
+        if (days % 7 != 0L || a.start.toLocalTime() != b.start.toLocalTime()) return null
+        return (days / 7).toInt()
     }
 
     private fun utc(at: LocalDateTime, zone: ZoneId): String =

@@ -1,5 +1,6 @@
 package click.erikaalk.cadence.provider
 
+import click.erikaalk.cadence.model.DayAdjustment
 import click.erikaalk.cadence.model.NormalizedSchedule
 import click.erikaalk.cadence.model.PeriodSchedule
 import click.erikaalk.cadence.model.RemoteSemester
@@ -19,6 +20,12 @@ interface SchoolProvider {
 
     /** 学校自己的作息。给不出就返回 null，由 Cadence 用默认作息兜底。 */
     fun defaultPeriodSchedule(): PeriodSchedule?
+
+    /**
+     * 校历上的放假与调休。教务课表按「第几周星期几」排，不跟着调休改，
+     * 学校的校历要在这里补上。没有就是空表。
+     */
+    fun calendarAdjustments(): List<DayAdjustment> = emptyList()
 
     /** 可选学期列表。学校查不到就返回空列表，不算失败。 */
     suspend fun fetchSemesters(session: ProviderSession): ProviderResult<List<RemoteSemester>>

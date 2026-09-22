@@ -55,8 +55,9 @@ class CadenceGraph(private val app: Application) {
         periodsBySource.values.firstOrNull() ?: FALLBACK_PERIODS
     }
 
+    // ponytail: 校历不分来源，全体课程（含手动添加的）一起放假调休；注册第二所学校时再按来源分
     val repository: ScheduleRepository by lazy {
-        ScheduleRepository(database, defaultPeriods, periodsBySource)
+        ScheduleRepository(database, defaultPeriods, periodsBySource, registry.all.flatMap { it.calendarAdjustments() })
     }
 
     val backup: ScheduleBackup by lazy { ScheduleBackup(database) }

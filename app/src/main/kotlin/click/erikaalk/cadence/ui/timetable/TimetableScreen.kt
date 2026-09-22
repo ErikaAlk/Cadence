@@ -325,7 +325,7 @@ private fun TimetableContent(
 @Composable
 private fun TimetableSkeleton(bottomInset: Dp) {
     val scale = gridScale()
-    DayHeaderRow(dates = emptyList(), today = LocalDate.now(), scale = scale)
+    DayHeaderRow(dates = emptyList(), today = LocalDate.now(), scale = scale, labels = emptyList())
     Box(Modifier.fillMaxWidth().height(0.5.dp).background(cadenceColors.separator.subtle))
     Column(Modifier.fillMaxSize().padding(bottom = bottomInset)) {
         repeat(SKELETON_PERIODS) {
@@ -361,13 +361,15 @@ private fun CoupleToggle(on: Boolean, colorIndex: Int, onClick: () -> Unit) {
     )
 }
 
+/** [labels] 与 [dates] 一一对应：校历改过的那天（放假、调休）用它替代日期。 */
 @Composable
-private fun DayHeaderRow(dates: List<LocalDate>, today: LocalDate, scale: Float) {
+private fun DayHeaderRow(dates: List<LocalDate>, today: LocalDate, scale: Float, labels: List<String?>) {
     val colors = cadenceColors
     Row(Modifier.fillMaxWidth().height(DAY_HEADER_HEIGHT * scale)) {
         Spacer(Modifier.width(PERIOD_COLUMN_WIDTH * scale))
         DAY_NAMES.forEachIndexed { index, name ->
             val date = dates.getOrNull(index)
+            val label = labels.getOrNull(index)
             val isToday = date == today
             Column(
                 Modifier.weight(1f).fillMaxHeight(),
@@ -387,9 +389,14 @@ private fun DayHeaderRow(dates: List<LocalDate>, today: LocalDate, scale: Float)
                     )
                 }
                 Text(
-                    date?.format(MONTH_DAY).orEmpty(),
+                    label ?: date?.format(MONTH_DAY).orEmpty(),
                     style = CadenceType.gridTime,
                     color = colors.text.secondary,
+                    modifier = if (label != null && date != null) {
+                        Modifier.semantics { contentDescription = date.format(MONTH_DAY) + " " + label }
+                    } else {
+                        Modifier
+                    },
                 )
             }
         }
@@ -422,7 +429,12 @@ private fun WeekPage(
     val scale = gridScale()
 
     Column {
-        DayHeaderRow(dates = dates, today = today, scale = scale)
+        DayHeaderRow(
+            dates = dates,
+            today = today,
+            scale = scale,
+            labels = dates.map { resolver.adjustmentOn(it)?.label },
+        )
 
         Box(Modifier.fillMaxWidth().height(0.5.dp).background(colors.separator.subtle))
 
@@ -434,7 +446,7 @@ private fun WeekPage(
                     val day = DayOfWeek.of(index + 1)
                     DayColumn(
                         modifier = Modifier.weight(1f),
-                        mine = visible.filter { it.session.dayOfWeek == day },
+                        mine = visible.filter { it.day == day },
                         theirs = partnerEntries.filter { it.session.dayOfWeek == day },
                         coupleColors = coupleColors,
                         maxPeriod = maxPeriod,

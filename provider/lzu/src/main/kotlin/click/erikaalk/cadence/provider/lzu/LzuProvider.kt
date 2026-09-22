@@ -1,5 +1,6 @@
 package click.erikaalk.cadence.provider.lzu
 
+import click.erikaalk.cadence.model.DayAdjustment
 import click.erikaalk.cadence.model.NormalizedSchedule
 import click.erikaalk.cadence.model.PeriodSchedule
 import click.erikaalk.cadence.model.RemoteSemester
@@ -37,6 +38,8 @@ class LzuProvider(
     override val auth: AuthAdapter = LzuAuthAdapter()
 
     override fun defaultPeriodSchedule(): PeriodSchedule = LzuPeriods.schedule
+
+    override fun calendarAdjustments(): List<DayAdjustment> = LzuCalendar.adjustments
 
     /**
      * 学期列表。兰大这套页面上没有稳定可解析的学期起止日期，

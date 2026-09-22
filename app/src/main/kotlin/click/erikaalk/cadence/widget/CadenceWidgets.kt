@@ -58,10 +58,12 @@ class NextClassWidget : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val resolver = resolverOf(context)
         val now = LocalDateTime.now()
-        val today = now.toLocalDate()
-        val todayClasses = resolver.classesOn(today)
-        val next = todayClasses.firstOrNull { it.start.isAfter(now) }
-        val current = todayClasses.firstOrNull { it.isRunningAt(now) }
+        // 今天的课上完了（或者本来就没课）就看明天
+        val day = resolver.agendaDayAt(now)
+        val tomorrow = day != now.toLocalDate()
+        val classes = resolver.classesOn(day)
+        val next = classes.firstOrNull { it.start.isAfter(now) }
+        val current = classes.firstOrNull { it.isRunningAt(now) }
 
         provideContent {
             GlanceTheme {
@@ -74,10 +76,10 @@ class NextClassWidget : GlanceAppWidget() {
                         .clickable(actionStartActivity<MainActivity>()),
                 ) {
                     when {
+                        tomorrow && next != null -> ClassLine(next, now, prefix = "明天")
+                        tomorrow -> Placeholder("明天无课程")
                         next != null -> ClassLine(next, now, prefix = null)
                         current != null -> ClassLine(current, now, prefix = "进行中")
-                        todayClasses.isEmpty() -> Placeholder("今天没课")
-                        else -> Placeholder("今天课程结束")
                     }
                 }
             }
@@ -158,9 +160,11 @@ class TodayWidget : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val resolver = resolverOf(context)
         val now = LocalDateTime.now()
-        val today = now.toLocalDate()
-        val week = resolver.teachingWeekOf(today)
-        val classes = resolver.classesOn(today)
+        // 今天的课上完了（或者本来就没课）就换成明天的
+        val day = resolver.agendaDayAt(now)
+        val tomorrow = day != now.toLocalDate()
+        val week = resolver.teachingWeekOf(day)
+        val classes = resolver.classesOn(day)
 
         provideContent {
             GlanceTheme {
@@ -174,7 +178,8 @@ class TodayWidget : GlanceAppWidget() {
                 ) {
                     Text(
                         buildString {
-                            append(DAY_NAMES[today.dayOfWeek.value - 1])
+                            if (tomorrow) append("明天 · ")
+                            append(DAY_NAMES[day.dayOfWeek.value - 1])
                             if (week != null) append(" · 第 ").append(week).append(" 周")
                         },
                         style = TextStyle(
@@ -184,7 +189,7 @@ class TodayWidget : GlanceAppWidget() {
                     )
                     Spacer(GlanceModifier.height(6.dp()))
                     if (classes.isEmpty()) {
-                        Placeholder("今天没课")
+                        Placeholder("无课程")
                     } else {
                         classes.take(MAX_ROWS).forEach { item ->
                             Row(
