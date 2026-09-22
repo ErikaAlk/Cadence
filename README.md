@@ -12,7 +12,7 @@
 
 ---
 
-## 当前状态（v0.1.21，2026-09-07）
+## 当前状态（v0.1.23，2026-09-22）
 
 真机验证过的（一加 Ace 3 Pro / ColorOS 16 / Android 16）：
 
@@ -31,6 +31,8 @@
 | **OPPO 流体云**（Android 16 Live Updates） | ✅ 真机，胶囊显示「图标 + 剩余分钟」 |
 | 普通通知 fallback | ✅ 真机 |
 | 两个小组件（下一节课 / 今日课程） | ⚠️ 已注册并带预览；ColorOS 桌面的一键添加无效，见下 |
+| 小组件在今天的课上完后显示明天（明天没课写「无课程」） | ⚠️ 模拟器验过四种时刻，未上真机 |
+| 按兰大校历放假调休（网格空心 + 表头标注、调休日上被换过来的课） | ⚠️ 模拟器验过第 3–6 周，未上真机 |
 | 本地导出 / 导入 | ⚠️ 代码完成，未真机走一遍 |
 | 导出到日历（.ics） | ⚠️ 真机导过一次轻屿课表，v0.1.17 修了「未识别」；未导进系统日历看过 |
 | 情侣课表（和轻屿课表互通） | ⚠️ 代码完成，格式有单测，未和真机上的轻屿课表对过 |
@@ -129,6 +131,7 @@ class MyUniversityProvider : SchoolProvider {
     )
     override val auth = MyAuthAdapter()             // 判断登录完成 + 挑出必需 cookie
     override fun defaultPeriodSchedule() = MyPeriods.schedule   // 学校作息，可为 null
+    override fun calendarAdjustments() = MyCalendar.adjustments  // 校历放假调休，可省略
     override suspend fun fetchSemesters(session) = ...
     override suspend fun fetchSchedule(session, remoteTermId) = ...  // 吐 NormalizedSchedule
 }
@@ -137,7 +140,17 @@ class MyUniversityProvider : SchoolProvider {
 然后在 `CadenceGraph.registry` 那一行的列表里加上它。**不需要**改 UI、数据库、小组件或提醒——
 它们只认识 `NormalizedSchedule` 和 `periodNumber`。
 
-兰大的实现在 `provider/lzu/`，四个文件分别对应认证、取数、解析、作息，可以照抄结构。
+兰大的实现在 `provider/lzu/`，五个文件分别对应认证、取数、解析、作息、校历，可以照抄结构。
+
+## 校历：放假与调休
+
+教务课表按「第几周星期几」排，调休不会跟着改，所以校历要单独维护：
+兰大的在 `provider/lzu/LzuCalendar.kt`，照教务处每年 7 月发的校历「节假日安排」抄。
+放假那天的课不上；调休那天上被换过来那天的课，周次也按那天算。
+课表、小组件、提醒、ICS、对外接口全经 `ActiveSessionResolver.classesOn` 取数，自动跟着走。
+
+**每年要补一次**：2026-2027 学年校历只写了第一学期的中秋和国庆；
+元旦 1/1 按法定假日先放上，第二学期要等国务院 2027 年放假安排（往年 11 月前后）出来再补。
 
 ## 兰大适配：实测到的事实
 
@@ -207,7 +220,7 @@ haze 1.6.10 / compileSdk 36。理由见 [CLAUDE.md](CLAUDE.md)「环境坑」。
 
 ## 测试
 
-131 个单元测试，全部是纯 JVM，跑一次几秒：
+204 个单元测试，全部是纯 JVM，跑一次几秒：
 
 ```bash
 ./gradlew :core:model:test :core:domain:test :provider:lzu:test :core:designsystem:test
@@ -218,6 +231,8 @@ haze 1.6.10 / compileSdk 36。理由见 [CLAUDE.md](CLAUDE.md)「环境坑」。
 - **周次**：第 1 周 / 中间周 / 最后一周 / 开学前 / 学期结束后
 - **weeks 集合**：每周 / 单周 / 双周 / 1-8 / 9-16 / 不连续 / 脏数据
 - **ActiveSessionResolver**：无课 / 正在上课 / 课间 / 今日结束 / 本周不上 / 本地覆盖
+- **校历**：放假那天没课 / 调休那天上被换过来的课、单双周按那天算 / 网格画在哪一列 /
+  小组件什么时候换成明天；兰大校历的每个日期对着原文写的星期几核一遍
 - **提醒规则**：需求 §26-§30 逐条钉死，包括「上午有课但下午的课仍按提前 30 分钟」这条反例
 - **Diff**：新增 / 移除 / 修改 / 未变 / 手动课程不被删 / 换教室要认成同一节课
 - **RemoteMerge**：显示名、颜色、备注、隐藏状态在同步后原样存活

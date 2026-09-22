@@ -2,6 +2,7 @@ package click.erikaalk.cadence.domain
 
 import click.erikaalk.cadence.model.Course
 import click.erikaalk.cadence.model.CourseSession
+import click.erikaalk.cadence.model.DayAdjustment
 import click.erikaalk.cadence.model.EffectiveSession
 import click.erikaalk.cadence.model.PeriodDefinition
 import click.erikaalk.cadence.model.PeriodSchedule
@@ -86,14 +87,22 @@ object TestSchedule {
         override = override,
     )
 
-    fun schedule(vararg sessions: EffectiveSession, totalWeeks: Int = 16) = Schedule(
+    fun schedule(
+        vararg sessions: EffectiveSession,
+        totalWeeks: Int = 16,
+        adjustments: List<DayAdjustment> = emptyList(),
+    ) = Schedule(
         semester = semester(totalWeeks),
         sessions = sessions.toList(),
         defaultPeriods = periods,
+        adjustments = adjustments,
     )
 
-    fun resolver(vararg sessions: EffectiveSession, totalWeeks: Int = 16) =
-        ActiveSessionResolver(schedule(*sessions, totalWeeks = totalWeeks))
+    fun resolver(
+        vararg sessions: EffectiveSession,
+        totalWeeks: Int = 16,
+        adjustments: List<DayAdjustment> = emptyList(),
+    ) = ActiveSessionResolver(schedule(*sessions, totalWeeks = totalWeeks, adjustments = adjustments))
 
     /** 第 [week] 教学周的星期 [day]。 */
     fun dateOf(week: Int, day: DayOfWeek): LocalDate =

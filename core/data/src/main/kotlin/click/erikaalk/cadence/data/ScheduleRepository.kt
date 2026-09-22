@@ -8,6 +8,7 @@ import click.erikaalk.cadence.domain.CoursePalette
 import click.erikaalk.cadence.model.Course
 import click.erikaalk.cadence.model.CourseSession
 import click.erikaalk.cadence.model.CourseWithSessions
+import click.erikaalk.cadence.model.DayAdjustment
 import click.erikaalk.cadence.model.EffectiveSession
 import click.erikaalk.cadence.model.PeriodSchedule
 import click.erikaalk.cadence.model.Schedule
@@ -30,6 +31,7 @@ class ScheduleRepository(
     private val db: CadenceDatabase,
     private val defaultPeriods: PeriodSchedule,
     private val periodsBySource: Map<String, PeriodSchedule>,
+    private val adjustments: List<DayAdjustment> = emptyList(),
 ) {
 
     fun observeSchedule(): Flow<Schedule> = combine(
@@ -64,7 +66,7 @@ class ScheduleRepository(
             val course = courseById[s.courseId] ?: return@mapNotNull null
             EffectiveSession(s, course, overrideById[s.id])
         }
-        return Schedule(semester, effective, defaultPeriods, periodsBySource)
+        return Schedule(semester, effective, defaultPeriods, periodsBySource, adjustments)
     }
 
     // ── 课程与排课 ──────────────────────────────────────────
