@@ -14,13 +14,13 @@ import kotlin.test.assertTrue
 class CadenceTypeTest {
 
     private val expected = mapOf(
-        "pageTitle" to (28 to 34),
+        "pageTitle" to (24 to 30),
         "title" to (20 to 26),
         "sectionTitle" to (17 to 22),
         "body" to (15 to 21),
         "secondary" to (13 to 18),
         "caption" to (12 to 16),
-        "metric" to (26 to 32),
+        "metric" to (24 to 30),
         "button" to (15 to 20),
         "mono" to (14 to 20),
     )
@@ -75,5 +75,16 @@ class CadenceTypeTest {
         (expected.keys + listOf("gridTitle", "gridDetail", "gridTime")).forEach {
             assertTrue(table.contains(it), "解析表里缺 $it")
         }
+    }
+
+    @Test
+    fun `解析表带着规范版本号`() {
+        // 全局 10.1：跨项目视觉对比只在 designSystemRevision 一致时验收，
+        // 所以这个版本号必须跟着解析结果一起打出来，不能只写在文档里。
+        assertEquals("2026.09.05-material-contract", CADENCE_DESIGN_SYSTEM_REVISION)
+        assertTrue(
+            CadenceType.resolvedTable().contains(CADENCE_DESIGN_SYSTEM_REVISION),
+            "解析表里要带上 designSystemRevision",
+        )
     }
 }

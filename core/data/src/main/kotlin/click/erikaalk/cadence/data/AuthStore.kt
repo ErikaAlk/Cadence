@@ -14,7 +14,11 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 /**
- * 认证状态的落盘。**只存后续同步必需的 cookie，绝不存账号密码。**
+ * 认证状态的落盘。**教务的账号密码一个字节都不存**，只存后续同步必需的 cookie。
+ *
+ * 唯一的例外是 [putSecret]：情侣课表的 WebDAV 每次请求都要重发密码，
+ * 协议本身没有换 token 这一步，存是唯一选择。存的也只该是网盘的**应用密码**
+ * （坚果云那种一次性生成、可单独吊销的），不是网盘账号密码本身。
  *
  * 用 Android Keystore 里的 AES-GCM 密钥加密后再写进 SharedPreferences：
  * Jetpack Security（EncryptedSharedPreferences）已经废弃了，官方现在的建议就是自己走 Keystore。
@@ -55,6 +59,21 @@ class AuthStore(context: Context) {
 
     fun hasSession(sourceId: String): Boolean = load(sourceId) != null
 
+    // ── 任意密文（目前只有 WebDAV 应用密码）────────────────
+
+    fun putSecret(key: String, value: String) {
+        prefs.edit().putString(secretPrefKey(key), encrypt(value)).apply()
+    }
+
+    fun secret(key: String): String? {
+        val blob = prefs.getString(secretPrefKey(key), null) ?: return null
+        return runCatching { decrypt(blob) }.getOrNull()
+    }
+
+    fun clearSecret(key: String) {
+        prefs.edit().remove(secretPrefKey(key)).apply()
+    }
+
     // ── 加解密 ──────────────────────────────────────────────
 
     private fun encrypt(plain: String): String {
@@ -94,6 +113,8 @@ class AuthStore(context: Context) {
     }
 
     private fun key(sourceId: String) = "session_$sourceId"
+
+    private fun secretPrefKey(name: String) = "secret_$name"
 
     private fun JSONObject?.toMap(): Map<String, String> {
         if (this == null) return emptyMap()

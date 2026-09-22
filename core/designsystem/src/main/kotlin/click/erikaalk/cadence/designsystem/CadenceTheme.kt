@@ -14,6 +14,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 
 /**
+ * 这套主题对齐的全局设计规范版本。
+ *
+ * 全局 10.1 要求每个项目记录它，并且**同一设备上的跨项目视觉对比只在版本一致时验收**。
+ * 改主题前先确认 `~\.claude\DESIGN.md` 顶上的版本号还是这个值，
+ * 变了就整套重新过一遍色板、字号和材质，别只挑眼前这一处改。
+ */
+const val CADENCE_DESIGN_SYSTEM_REVISION = "2026.09.05-material-contract"
+
+/**
  * 主题入口。颜色、字号、间距、圆角、材质、动效六组 Token 都从这里进 Composition，
  * 业务组件只消费语义角色，不散写十六进制、sp、dp 和动画时长。
  *
@@ -81,7 +90,10 @@ private fun CadenceColors.toMaterialScheme(): ColorScheme {
         errorContainer = semantic.error.subtle,
         onErrorContainer = semantic.error.text,
 
-        outline = separator.strong,
+        // outline 是原生控件的**边界**（OutlinedTextField 的框就是它），
+        // 按全局 2.1 至少 3:1，所以指到 border 而不是 separator.strong——
+        // 后者是分隔线的角色，浅色下对 surface 只有 1.9:1，画出来等于没有边界。
+        outline = border,
         outlineVariant = separator.subtle,
         scrim = scrim,
 

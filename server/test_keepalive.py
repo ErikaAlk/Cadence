@@ -1,0 +1,48 @@
+"""保活服务的自检。跑：python test_keepalive.py
+
+只钉三件会真的坏事的：cookie 注入、死会话不许注册、活会话收得下。
+探测本身打真实教务，这里替换掉。
+"""
+
+import http.client
+import threading
+from http.server import ThreadingHTTPServer
+
+import keepalive
+
+
+def post(port, body):
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    c.request("POST", "/keepalive", body.encode())
+    return c.getresponse().status
+
+
+def main():
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), keepalive.Handler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    port = srv.server_address[1]
+
+    keepalive.alive = lambda c: True
+    assert post(port, "83FF9127C44809A95FC1B90FD3BB5E44.TA2") == 204
+    assert len(keepalive._sessions) == 1
+
+    # 换行 / 分号能往请求头里塞东西，必须挡在解析这一层
+    for bad in ["a; Path=/", "a\r\nX-Evil: 1", "", " "]:
+        assert post(port, bad) == 400, bad
+    assert len(keepalive._sessions) == 1
+
+    keepalive.alive = lambda c: False
+    assert post(port, "DEADBEEF00000000000000000000000") == 400
+    assert len(keepalive._sessions) == 1, "死会话不该被收下"
+
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    c.request("GET", "/health")
+    r = c.getresponse()
+    assert r.status == 200 and b'"sessions": 1' in r.read()
+
+    srv.shutdown()
+    print("全过")
+
+
+if __name__ == "__main__":
+    main()

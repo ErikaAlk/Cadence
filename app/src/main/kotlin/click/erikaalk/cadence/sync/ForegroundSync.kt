@@ -42,7 +42,16 @@ object ForegroundSync {
         val graph = app.graph
         graph.scope.launch {
             try {
-                graph.repository.observeSources().first()
+                val sources = graph.repository.observeSources().first()
+                // 保活注册和同步分开：同步有 6 小时的节流，而会话每次打开都得重报一遍
+                // ——服务端不落盘，重启即空；同步链路上换发过会话时它也变了。
+                if (graph.settings.current().keepAliveEnabled) {
+                    sources.filter { it.authState == AuthState.CONNECTED }
+                        .forEach { s -> graph.authStore.load(s.id)?.let { KeepAlive.register(it) } }
+                }
+                syncCouple(context)
+
+                sources
                     .filter { it.shouldSyncOnOpen() }
                     .forEach { source ->
                         when (val outcome = graph.sync.sync(source.id)) {
@@ -58,6 +67,21 @@ object ForegroundSync {
                 running.set(false)
             }
         }
+    }
+
+    /**
+     * 情侣课表：上传我的、拉一次 TA 的。
+     *
+     * 不做 6 小时节流。教务那边的节流是怕把学校服务器碰烦，这里是自己的网盘，
+     * 一次一读一写几十 KB；而"打开就是最新的"正是这个功能的全部意义——
+     * 隔六小时才更新的话，今天临时调的课根本传不过去。
+     */
+    private suspend fun syncCouple(context: Context) {
+        val graph = context.applicationContext.graph
+        if (!graph.settings.current().couple.connected) return
+        graph.couple.push(graph.repository.currentSchedule())
+            ?.let { ProviderLog.d(TAG, "情侣课表上传：$it") }
+        graph.couple.pull()?.let { ProviderLog.d(TAG, "情侣课表拉取：$it") }
     }
 
     private fun ScheduleSource.shouldSyncOnOpen(): Boolean {

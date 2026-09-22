@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.content.Context
 import android.util.Log
 import click.erikaalk.cadence.data.AuthStore
+import click.erikaalk.cadence.data.CoupleRepository
 import click.erikaalk.cadence.data.ScheduleBackup
 import click.erikaalk.cadence.data.ScheduleRepository
 import click.erikaalk.cadence.data.SettingsStore
@@ -62,6 +63,7 @@ class CadenceGraph(private val app: Application) {
     val settings: SettingsStore by lazy { SettingsStore(app) }
     val authStore: AuthStore by lazy { AuthStore(app) }
     val reminders: ReminderScheduler by lazy { ReminderScheduler(app, this) }
+    val couple: CoupleRepository by lazy { CoupleRepository(app, settings, authStore) }
     val postCommit: AppPostCommit by lazy { AppPostCommit(app, this) }
 
     val sync: SyncCoordinator by lazy {
@@ -91,6 +93,9 @@ class CadenceGraph(private val app: Application) {
             )
         }
         repository.ensureSource(ScheduleRepository.manualSource())
+
+        // 上次拉到的 TA 的课表先读回来，别等这次同步成功才有得看
+        couple.restore()
 
         if (repository.activeSemester() == null) {
             val today = LocalDate.now()

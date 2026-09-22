@@ -1,8 +1,10 @@
 package click.erikaalk.cadence.ui.manual
 
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,7 +31,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
@@ -41,6 +42,7 @@ import click.erikaalk.cadence.designsystem.CadenceRadius
 import click.erikaalk.cadence.designsystem.CadenceSpacing
 import click.erikaalk.cadence.designsystem.CadenceType
 import click.erikaalk.cadence.designsystem.cadenceColors
+import click.erikaalk.cadence.designsystem.cadenceFocusRing
 import click.erikaalk.cadence.designsystem.component.BannerTone
 import click.erikaalk.cadence.designsystem.component.ChoiceRow
 import click.erikaalk.cadence.designsystem.component.InlineBanner
@@ -357,6 +359,10 @@ private fun WeeksContent(draft: SessionDraftState) {
  *
  * 选中态用 accent.subtle 加 accent.border，不是整块刷成品牌色——
  * 品牌色是染色剂不是油漆，一行实心蓝块会把整页的重心抢走。
+ *
+ * **未选中的那几个也有边框。** 它们只有一块 `fill.control` 底，对身下的 Card
+ * 只有 1.19:1（深色 1.11:1），按全局 2.5「只有填充、没有边界，且填充与相邻 Surface
+ * 不足 3:1 的控件不成立」，边界得由 `border` 画出来。
  */
 @Composable
 private fun Chip(
@@ -366,17 +372,24 @@ private fun Chip(
     modifier: Modifier = Modifier,
 ) {
     val colors = cadenceColors
+    val interaction = remember { MutableInteractionSource() }
     Box(
         modifier
             .defaultMinSize(minHeight = TOUCH_TARGET)
+            .cadenceFocusRing(interaction, CadenceRadius.smallShape)
             .clip(CadenceRadius.smallShape)
             .background(if (selected) colors.accent.subtle else colors.fill.control)
             .border(
-                width = if (selected) 1.dp else 0.dp,
-                color = if (selected) colors.accent.border else Color.Transparent,
+                width = 1.dp,
+                color = if (selected) colors.accent.border else colors.border,
                 shape = CadenceRadius.smallShape,
             )
-            .clickable(role = Role.RadioButton, onClick = onClick)
+            .clickable(
+                interactionSource = interaction,
+                indication = LocalIndication.current,
+                role = Role.RadioButton,
+                onClick = onClick,
+            )
             .padding(vertical = CadenceSpacing.Gap.related),
         contentAlignment = Alignment.Center,
     ) {

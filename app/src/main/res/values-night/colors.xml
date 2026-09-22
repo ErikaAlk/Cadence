@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="cadence_canvas">#0D0F15</color>
-    <color name="cadence_surface">#15171D</color>
-    <color name="cadence_widget_accent">#A4BBFF</color>
+    <color name="cadence_canvas">#08080A</color>
+    <color name="cadence_surface">#101012</color>
+    <color name="cadence_widget_accent">#829AFF</color>
 </resources>

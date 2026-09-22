@@ -39,6 +39,8 @@ dependencies {
     implementation(libs.androidx.work.runtime.ktx)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.kotlinx.coroutines.android)
+    // 情侣课表的 WebDAV。HttpURLConnection 不认 MKCOL / PROPFIND，只能用 OkHttp。
+    implementation(libs.okhttp)
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlin.test.junit)

@@ -47,16 +47,21 @@ data class CadenceAccentColors(
     val text: Color,
     val border: Color,
     val focus: Color,
-    /** Default / Hover / Pressed 三态共用，交互时文字不会突然反色。 */
+    /**
+     * Default / Hover / Pressed 三态共用，交互时文字不会突然反色。
+     * 深浅两套不是同一个值：浅色三态够深走白字，深色 primary 很亮只能走墨字。
+     */
     val onAccent: Color,
 )
 
 /**
  * 一个语义色族的完整角色。
  *
- * [solid] 只用于状态图形和强状态控件。**Cadence 不在 solid 上放文字**：
- * 浅色 error.solid 配深字只有 4.39:1，差 0.11 到 AA。破坏性动作按规范走
- * 「[text] 文字 + 写清后果」，本来就没有红底按钮，所以这个数字用不到。
+ * [solid] 用于强状态和需要大面积辨识的状态图形。[onSolid] **逐族计算**，不是全套
+ * 同一个墨色：浅色 `error.solid` 上只有白字达标，其余七族都是墨字。
+ *
+ * 浅色 `warning.solid` 对 canvas 只有 1.89:1，这是登记在案的标定例外：
+ * 它可以作大面积填充，**作状态图形时必须加 [border] 描边**（3.06:1）。
  */
 @Immutable
 data class CadenceSemanticFamily(
@@ -89,7 +94,13 @@ data class CadenceColors(
     val text: CadenceTextColors,
     val separator: CadenceSeparatorColors,
     val fill: CadenceFillColors,
-    /** 控件边界。承担状态表达时至少 3:1。 */
+    /**
+     * 控件边界（全局的 `border.default`）。
+     *
+     * **只有填充、没有边界，且填充与相邻 Surface 不足 3:1 的控件不成立**——
+     * 分段项、色圆点这类"只有一块底色"的控件必须靠它把边界画出来。
+     * 它对全部文字承载面都 ≥3:1，有单测钉着。
+     */
     val border: Color,
     /** 浮层背后的压暗层。 */
     val scrim: Color,
@@ -133,12 +144,13 @@ data class CadenceColors(
     }
 }
 
+/** 顺序照 [CadencePalette] 的注释：solid / subtle / text / border / onSolid。 */
 private fun family(values: IntArray) = CadenceSemanticFamily(
     solid = Color(values[0]),
     subtle = Color(values[1]),
     text = Color(values[2]),
     border = Color(values[3]),
-    onSolid = Color(CadencePalette.ON_SOLID),
+    onSolid = Color(values[4]),
 )
 
 fun lightCadenceColors(): CadenceColors = CadenceColors(
@@ -152,7 +164,7 @@ fun lightCadenceColors(): CadenceColors = CadenceColors(
         secondary = Color(CadencePalette.Light.TEXT_SECONDARY),
         tertiary = Color(CadencePalette.Light.TEXT_TERTIARY),
         disabled = Color(CadencePalette.Light.TEXT_DISABLED),
-        inverse = Color(CadencePalette.Dark.TEXT_PRIMARY),
+        inverse = Color(CadencePalette.Light.TEXT_INVERSE),
     ),
     separator = CadenceSeparatorColors(
         subtle = Color(CadencePalette.Light.SEPARATOR_SUBTLE),
@@ -164,7 +176,7 @@ fun lightCadenceColors(): CadenceColors = CadenceColors(
         pressed = Color(CadencePalette.Light.FILL_PRESSED),
     ),
     border = Color(CadencePalette.Light.BORDER),
-    scrim = Color.Black.copy(alpha = 0.32f),
+    scrim = Color(CadencePalette.Light.SCRIM).copy(alpha = CadencePalette.Light.SCRIM_ALPHA),
     accent = CadenceAccentColors(
         primary = Color(CadencePalette.AccentLight.PRIMARY),
         hover = Color(CadencePalette.AccentLight.HOVER),
@@ -196,7 +208,7 @@ fun darkCadenceColors(): CadenceColors = CadenceColors(
         secondary = Color(CadencePalette.Dark.TEXT_SECONDARY),
         tertiary = Color(CadencePalette.Dark.TEXT_TERTIARY),
         disabled = Color(CadencePalette.Dark.TEXT_DISABLED),
-        inverse = Color(CadencePalette.Light.TEXT_PRIMARY),
+        inverse = Color(CadencePalette.Dark.TEXT_INVERSE),
     ),
     separator = CadenceSeparatorColors(
         subtle = Color(CadencePalette.Dark.SEPARATOR_SUBTLE),
@@ -208,7 +220,7 @@ fun darkCadenceColors(): CadenceColors = CadenceColors(
         pressed = Color(CadencePalette.Dark.FILL_PRESSED),
     ),
     border = Color(CadencePalette.Dark.BORDER),
-    scrim = Color.Black.copy(alpha = 0.48f),
+    scrim = Color(CadencePalette.Dark.SCRIM).copy(alpha = CadencePalette.Dark.SCRIM_ALPHA),
     accent = CadenceAccentColors(
         primary = Color(CadencePalette.AccentDark.PRIMARY),
         hover = Color(CadencePalette.AccentDark.HOVER),

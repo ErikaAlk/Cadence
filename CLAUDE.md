@@ -101,23 +101,34 @@ BroadcastReceiver 都能直接 `applicationContext.graph` 拿到，够用且没�
   根因不是 Gradle：JDK 21 的 `Selector.open()` 在 Windows 上走 AF_UNIX 域套接字，
   而这个进程树里 AF_UNIX 的 `connect` 被拦（bind 能过、connect 报 EINVAL），
   于是任何 NIO Selector 都开不了，守护进程自然连不上。
-  绕开办法是**用 WMI 把构建脱离进程树**，`dangerouslyDisableSandbox` 解决不了，
-  因为限制在整个进程树上。**必须同时传 `ProcessStartupInformation` 把 `ShowWindow` 设成 0**，
-  不然每跑一次构建就弹一个黑色控制台窗口：
+  `dangerouslyDisableSandbox` 和 `--no-daemon` 都解决不了，限制在整个进程树上。
 
-  ```powershell
-  $startup = New-CimInstance -ClassName Win32_ProcessStartup -ClientOnly -Property @{ ShowWindow = [uint16]0 }
-  Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{
-    CommandLine = "cmd /c <脚本路径>"; ProcessStartupInformation = $startup }
+  **在 WSL 里构建**（2026-09-01 起唯一可靠的办法）。WSL2 是另一台虚拟机，
+  不在这个进程树里。Arch 那个 distro 有 JDK 17（正是项目 `jvmTarget`）、
+  `~/Android/Sdk`（含 android-36 + build-tools 36）和 Gradle 8.14 的 wrapper 缓存：
+
+  ```bash
+  wsl -d archlinux -- bash -lc 'cd /mnt/c/Users/Thinkbook-16p/Workspace/code/Cadence
+  cp local.properties /tmp/local.properties.win
+  trap "cp /tmp/local.properties.win local.properties" EXIT
+  printf "sdk.dir=/home/erika/Android/Sdk
+" > local.properties
+  ./gradlew :app:assembleDebug test --console=plain'
   ```
 
-  输出在脚本里重定向到日志文件，这边轮询日志末尾的 `EXITCODE=`。
+  `local.properties` 里的 `sdk.dir` 是 Windows 路径，**在 WSL 下必须换成 Linux SDK**，
+  而且 `sdk.dir` 压过 `ANDROID_HOME`，设环境变量没用。用 `trap` 保证换回来，
+  否则 Windows 侧和 Android Studio 就构建不了了。跨 `/mnt/c` 大约 3 分钟。
+
+  ~~用 WMI（`Win32_Process.Create`）把构建脱出进程树~~ —— 2026-08-31 之前能用，
+  现在 `Create` 返回 `rc=0` 和一个 PID，**但那个进程什么都不产出**；`schtasks` 也是
+  exit 255。别再往这两条路上花时间了。
 - **没有全局 gradle**，只有 wrapper。Gradle 8.14 的发行包已在
   `~/.gradle/wrapper/dists` 缓存，别升级 wrapper 版本，会重新下 200MB+。
 - **版本是配对锁死的，别单独升**：Gradle 8.14 / AGP 8.12.1 / Kotlin 2.2.20 /
-  KSP 2.2.20-2.0.4 / Compose BOM 2025.10.01。Compose BOM 2026.x 是用 Kotlin 2.3~2.4
-  编的，配 Kotlin 2.2.20 会报 "compiled with a newer version of Kotlin"。
-  要升就整组一起升。
+  KSP 2.2.20-2.0.4 / Compose BOM 2025.10.01 / haze 1.6.10。
+  Compose BOM 2026.x 是用 Kotlin 2.3~2.4 编的、haze 1.7+ 是用 Kotlin 2.3.20 编的，
+  配 Kotlin 2.2.20 都会报 "compiled with a newer version of Kotlin"。要升就整组一起升。
 - **compileSdk 36**（`android-36.1` 也装着，但 AGP 8.12 不认 minor SDK，别去指它）。
 - 连着的测试机是 **PJZ110（一加 Ace 3 Pro，ColorOS 16 / Android 16 / SDK 36）**，
   `adb` 在 `%LOCALAPPDATA%\Android\Sdk\platform-tools\adb.exe`，不在 PATH。
@@ -226,10 +237,18 @@ BroadcastReceiver 都能直接 `applicationContext.graph` 拿到，够用且没�
    "应用请求提升、系统决定给不给"，没提升时那条通知照样以普通常驻通知显示。
    拿它当门槛只会让开关没打开的用户连普通提醒都收不到。它只该用来显示状态。
 3. **通知必须 `VISIBILITY_PUBLIC`**（要在锁屏上显示），`ProgressStyle` 可以带，不影响提升。
-4. **ColorOS 会给排得过密的精确闹钟加窗口**：`setExactAndAllowWhileIdle` 在系统打盹时
-   每应用约 9 分钟只放行一次，5 分钟一次会被整体降级成窗口 3 分 45 秒的不精确闹钟。
-   所以 `ReminderScheduler.REFRESH_MINUTES = 10`，**别调小**。
-   另外精确闹钟靠 `USE_EXACT_ALARM`（13+ 自动授予），不是 `SCHEDULE_EXACT_ALARM`。
+4. **ColorOS 会给第三方的 `setExactAndAllowWhileIdle` 加窗口**：约等于剩余时间的 75%，
+   打盹时每应用约 9 分钟只放行一次。2026-09-02 真机上的表现：胶囊 15 分钟不刷、
+   进度条不动、上课了还挂着「0 min」。所以提醒的**每一次唤醒**（出现、刷新、消失）
+   都走 `setAlarmClock`，刷新间隔 5 分钟；只有用户关了「准点提醒」才退回
+   `setExactAndAllowWhileIdle`，那条路 `REFRESH_IDLE_MINUTES = 10`，**别调小**。
+   另外通知带 `setTimeoutAfter` 到上课那一刻，由系统撤——App 醒不过来也不会挂着。
+   精确闹钟靠 `USE_EXACT_ALARM`（13+ 自动授予），不是 `SCHEDULE_EXACT_ALARM`。
+5. **没放开自启动的 App，进程被清掉之后闹钟叫不醒它**。表现是「只有 App 在后台
+   或小组件正好刷新时才有提醒」。这是 ColorOS 策略，代码绕不过去：设置里那行
+   「后台运行权限」跳应用信息页，让用户在耗电管理里把自启动和后台运行放开。
+6. **流体云的展开卡片只画标题、倒计时和进度条**，`contentText` 那行被倒计时顶掉
+   （HyperOS 也一样）。所以地点拼在标题里，不要只写在正文。
 
 ### 在这台设备上装包
 
@@ -238,7 +257,70 @@ ColorOS 会拦 adb 安装、弹 `com.oplus.appdetail/.InstallGuideActivity` 等�
 （`uiautomator dump` 找到坐标再 `input tap`）。**同签名的后续覆盖安装不再弹**，
 `adb shell pm install -r -t /data/local/tmp/xxx.apk` 直接过。
 
-## 六、跑起来
+## 六、情侣课表：轻屿课表的交换格式（2026-08-31 读源码）
+
+对象用**轻屿课表**（[Mutx163/mikcb](https://github.com/Mutx163/mikcb)，Flutter）。
+两边通过一个共享的坚果云 WebDAV 目录交换课表，**没有服务器，也不共用账号**。
+下面每一条都是从对方源码里读出来的硬要求，改坏了不报错，只会让对方"什么都没拉到"。
+要改先自己去读 `lib/services/transfer_package.dart` 和 `data_transfer_service.dart`。
+
+- 路径全部照抄对方默认值，**别为了好看改名**：
+  `https://dav.jianguoyun.com/dav/` + `/Apps/qingyu-couple/` +
+  `couple-slot-1.mikcb` / `couple-slot-2.mikcb`。我写自己的槽、读对方的槽。
+- **两台设备必须选不同槽位**。选重了不会报错，而是各自覆盖对方的文件、
+  再把自己的课表当成"TA 的课表"读回来——看着一切正常，只是两个人的课一模一样。
+  所以槽位在设置里是显式选的，不给默认猜。
+- `.mikcb` 就是 UTF-8 JSON。顶层 `app` 必须 `mikcb`、`schemaVersion` 必须 1。
+- **`settings` 必须存在且是对象**。对方拉情侣课表走 `parseBackupJson`，
+  它对列表宽容、对 settings 不宽容。
+- **不能带 `backupType: "full"`**，会被判成整包备份直接拒收
+  （`partner_import_requires_single_profile`）。
+- **八个列表键全给上**（`courses` / `tasks` / `scheduleItems` / `exams` /
+  `timeSchemes` / `scheduleDateRules` / `locationTimeGroups` / `profiles`，空数组也算）。
+  情侣那条路不查，但对方"从文件导入"走的 `TransferPackage.decode` 少一个键就整包拒收。
+- **`settings.semesterStartDate` 是毫秒时间戳**，不是 ISO 字符串。
+- **周次以 `customWeeks` 为准**：对方的 `Course.isInWeek` 只要它非空就完全忽略
+  startWeek/endWeek/单双周，最后再扣 `suspendedWeeks`。顺序反了会让"某周单独停课"
+  的课照常显示。任意周次集合因此能无损过去，`WeekSet` 不用降级。
+- `teacher` / `location` / `startTime` / `endTime` 在对方是**非空 String**，
+  给 null 那条课整条解析失败，没有就给空串。
+- **节次不带过去也不照抄回来**。对方多半是另一所学校，「第 3 节」两边不是同一段时间。
+  导出时按我的作息填 `startTime`/`endTime`，导入时用
+  `PeriodSchedule.periodsCovering` 按时间重新落格。
+- **周次对齐走日期，不走偏移量**：从对方的 `semesterStartDate` 推出他的第 1 周周一，
+  再和我的周一比。对方没填开学日期就整份不显示——猜一个偏移会让整张表悄悄错开一周，
+  正是不变量 10b 说的那种错法。设置里那个「周次偏移」是**用户自己挪的**（默认 0），
+  只为救「对方那份文件里的开学日期填错了」，程序仍然一周都不猜。
+- **TA 的课盖在我的课上面**（`partnerCover`，v0.1.22 起）。撞车时**不并排分车道**
+  ——并排会把两边一起挤成半格宽，课名截成「计⋯天⋯」；也不再是"撞车那节不画、
+  改点一个角标"，那样看不出 TA 这节上的是什么。盖住之后底下那节靠**点击**进详情，
+  所以 `PartnerBlock` 的 `onClick` 必须一直接着 `covered.firstOrNull()`，别改回不可点。
+- **开着情侣课表时，我的课统一一个颜色**（`CoupleColors`）：三个色都是课程色板下标，
+  存在 `CoupleSettings`。别改回"我的课各自课程色 + TA 一律粉"——那样一屏上分不出谁的课。
+- 编解码只有一处：`core/domain` 的 `MikcbFormat`，测试也只有那一处。
+  网络与凭据在 `core/data` 的 `CoupleRepository`。
+- WebDAV 应用密码经 Keystore 加密存在 `AuthStore.putSecret`。
+  **这是 `AuthStore` 文档里"不存密码"的唯一例外**：WebDAV 每次请求都要重发密码，
+  协议没有换 token 这一步。存的只该是网盘的**应用密码**，不是网盘账号密码。
+
+**导出的 .ics 也要能被它导入**（v0.1.16 踩过，表现是「未识别到可导入课程」）。
+它的 `lib/services/ics_import_service.dart` 走的是 WakeUp 那套约定，**不满足不报错**：
+
+- `DESCRIPTION` **第一行必须是「第 N-M 节」**，它只拿第一行去匹配
+  `第\s*(\d+)\s*-\s*(\d+)\s*节`，匹配不上整条丢掉。
+- 第二行地点、第三行教师，并拿事件的 `LOCATION` 字段裁决谁是谁。
+  **中间不许插「第 N 周」这类行**，会顶掉地点和教师。
+- 周次靠 `RRULE` 的 `UNTIL` 和 `INTERVAL` 还原，不是靠事件条数。
+  逐周展开会变成 N 门只上一周的同名课，所以 `IcsExport` 把上课日期压成等差段
+  （公差 1 或 2），压不成一段的拆成几条事件。
+- `DTSTART` 用 UTC（结尾 `Z`）没问题，它认。
+
+**小米超级岛要审核**（2026-08-31 查 dev.mi.com《小米超级岛 · 接入流程》）：
+要在开发者平台提交场景、上传 APK 做线上验证、通过后才拿到正式权限，还有 7~15 天灰度。
+所以 Cadence 不打算上小米的岛——对象继续用轻屿课表，两边靠上面这套格式对接。
+OPPO 那边是 Android 16 原生 Live Updates，不需要这一套，见第五节。
+
+## 七、跑起来
 
 ```bash
 export JAVA_HOME="/c/Program Files/Android/Android Studio/jbr"
@@ -248,15 +330,24 @@ export JAVA_HOME="/c/Program Files/Android/Android Studio/jbr"
 "$LOCALAPPDATA/Android/Sdk/platform-tools/adb.exe" install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-## 七、改动纪律
+## 八、改动纪律
 
 - 改了功能 / 命令 / 版本号 → **同一次改动**里更新 `README.md` 和 `更新记录.md`（倒序置顶，带日期+版本）。
 - 加了测试就把对应修复改回去跑一遍，确认它真的红——绿灯不等于有效。
 - 视觉相关的改动先看 `docs/设计规范.md`，别自己发明第二套配色。
+- 动了和轻屿课表互通的格式，先回去读第六节；那些约束在编译期一条都拦不住。
 - **色值只在 `CadencePalette.kt`**（`internal`）。第二处是 `app/src/main/res/values*` 下的
   三个颜色资源，那是 XML 读不到 Kotlin 常量的镜像（windowBackground、小组件预览底、
   Glance 强调色），改一处必须改两处。业务代码只消费语义角色，不许临时调 Alpha 造状态色。
-- 改了色板跑 `:core:designsystem:test`：对比度门槛（正文 4.5、边界与焦点 3、
-  每个课程色上的字 4.5）由它钉着，不是靠肉眼看。
-- **语义分组不等于 Card**。设置页、课程详情、添加课程的每一组都直接坐在 canvas 上，
-  靠 Section 标题、间距和行间分割线分组。别再把它们包回圆角容器。
+- 改了色板跑 `:core:designsystem:test`：对比度门槛由它钉着，不是靠肉眼看。
+  三档文字（含三级）4.5、控件边界与焦点 3、`onSolid` 4.5、每个课程色上的字 4.5，
+  而且**每档文字要在全部"文字承载面"上逐一过**——只对 canvas 验一次的色板，
+  放到 `fill.control` 或某个 `subtle` 上正好会落在 4 出头那个"看着还行、实际不合格"的区间。
+- **半透明面按合成后的颜色验对比度**，不是按它自己的色值。悬浮条的材质 Alpha 因此
+  比全局默认厚（深 0.78 / 浅 0.72），`CadenceMaterialContrastTest` 连"全局默认值在这里
+  确实不成立"也一起钉住了。想调薄先换课程色板。
+- **Mobile 的设置组、属性组默认就该是 Card**（Inset Grouped：组标题在外、行在 Card 内）。
+  别再按旧版规范把它们摊平到 canvas 上。不用 Card 的是连续正文、长表格，
+  以及浮层内部——Sheet 已经是 `surfaceElevated`，`surface` 压上去浅色只有 1.005:1。
+- 主题对齐的规范版本记在 `CADENCE_DESIGN_SYSTEM_REVISION`。全局 `DESIGN.md` 顶上的
+  版本号变了就整套重过一遍，别只挑眼前一处改。

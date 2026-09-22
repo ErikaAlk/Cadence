@@ -72,18 +72,17 @@ class ReminderScheduler(
             clearAll()
         }
 
-        // 下一次唤醒：正在显示时定期刷新小状态里的"还有几分钟"，否则等下一条提醒开始。
-        // 刷新间隔必须 >= 10 分钟：setExactAndAllowWhileIdle 在系统打盹时
-        // 每个应用大约 9 分钟只放行一次，排得太密会被整体降级成带窗口的不精确闹钟
-        // （真机实测：5 分钟一次时窗口有 3 分 45 秒）。
-        val nextWake = when {
-            active != null -> minOf(now.plusMinutes(REFRESH_MINUTES), active.hideAt)
-            else -> ReminderPlanner.nextWakeUp(resolver, now)?.showAt
-        }
-        // 正在显示时的刷新只是更新"还有几分钟"，早几分钟晚几分钟无所谓；
-        // 而"提醒该出现了"那一刻必须准点，值得用闹钟级 API。
-        if (nextWake != null) {
-            scheduleAlarm(nextWake, punctual = active == null && settings.punctualReminders)
+        // 下一次唤醒：正在显示时定期刷新胶囊里的"还有几分钟"和进度条，否则等下一条提醒开始。
+        // 两种唤醒都用同一档精度：以前刷新走普通精确闹钟，ColorOS 给它加约 75% 的窗口，
+        // 结果胶囊上的分钟数 15 分钟不动、上课了还挂着"0 min"——那就是这次改掉的病。
+        val wake = nextWake(
+            now,
+            activeHideAt = active?.hideAt,
+            upcomingShowAt = if (active == null) ReminderPlanner.nextWakeUp(resolver, now)?.showAt else null,
+            punctual = settings.punctualReminders,
+        )
+        if (wake != null) {
+            scheduleAlarm(wake.at, punctual = wake.punctual)
         } else {
             cancelAlarm()
         }
@@ -104,9 +103,9 @@ class ReminderScheduler(
      * `setAlarmClock` 是闹钟级 API，OEM 必须准点触发。
      *
      * 代价：部分系统会因此在状态栏显示闹钟图标（ColorOS 16 实测**不显示**，
-     * `next_alarm_formatted` 也保持 null）。为了把这个代价压到最小，
-     * 只给"提醒该出现了"那一刻用，显示期间的刷新走普通精确闹钟。
-     * 用户可以在设置里关掉，代价是提醒可能晚十几分钟。
+     * `next_alarm_formatted` 也保持 null）。显示期间的刷新也走它——
+     * 走普通精确闹钟的话刷新会被窗口拖到十几分钟后，胶囊上的分钟数就是死的。
+     * 用户可以在设置里关掉，代价是提醒可能晚十几分钟、显示期间只能 10 分钟刷一次。
      */
     private fun scheduleAlarm(at: LocalDateTime, punctual: Boolean) {
         val millis = at.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
@@ -156,8 +155,42 @@ class ReminderScheduler(
         const val TAG = "ReminderScheduler"
         const val ALARM_REQUEST = 42
         const val SHOW_REQUEST = 43
-        const val REFRESH_MINUTES = 10L
     }
+}
+
+/** 一次唤醒：什么时候、用不用闹钟级 API。 */
+internal data class Wake(val at: LocalDateTime, val punctual: Boolean)
+
+/**
+ * 正在显示提醒时多久刷一次胶囊。
+ *
+ * - 走 `setAlarmClock` 时 5 分钟：它不受打盹限制，OEM 也必须准点。
+ * - 退回 `setExactAndAllowWhileIdle` 时 10 分钟，**别调小**：系统打盹时这类闹钟
+ *   每应用约 9 分钟只放行一次，排得更密会被整体降级成带窗口的不精确闹钟
+ *   （真机实测：5 分钟一次时窗口 3 分 45 秒）。
+ */
+internal const val REFRESH_PUNCTUAL_MINUTES = 5L
+internal const val REFRESH_IDLE_MINUTES = 10L
+
+/**
+ * 下一次该醒来的时刻。纯函数，规则由 ReminderWakeTest 钉着：
+ * 正在显示 → 按刷新间隔醒，但不越过上课那一刻；没在显示 → 等下一条提醒出现。
+ * 唤醒精度只看用户的「准点提醒」开关，刷新和首次出现不分档。
+ */
+internal fun nextWake(
+    now: LocalDateTime,
+    activeHideAt: LocalDateTime?,
+    upcomingShowAt: LocalDateTime?,
+    punctual: Boolean,
+): Wake? {
+    val at = when {
+        activeHideAt != null -> {
+            val interval = if (punctual) REFRESH_PUNCTUAL_MINUTES else REFRESH_IDLE_MINUTES
+            minOf(now.plusMinutes(interval), activeHideAt)
+        }
+        else -> upcomingShowAt
+    } ?: return null
+    return Wake(at, punctual)
 }
 
 /** 闹钟到点：重新算一遍，该显示显示、该清掉清掉，并排下一次。 */

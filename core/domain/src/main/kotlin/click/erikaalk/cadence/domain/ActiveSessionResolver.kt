@@ -1,6 +1,8 @@
 package click.erikaalk.cadence.domain
 
 import click.erikaalk.cadence.model.EffectiveSession
+import click.erikaalk.cadence.model.PartnerSchedule
+import click.erikaalk.cadence.model.PartnerSession
 import click.erikaalk.cadence.model.Schedule
 import java.time.DayOfWeek
 import java.time.LocalDate
@@ -24,11 +26,47 @@ data class ScheduledClass(
     fun isRunningAt(at: LocalDateTime): Boolean = !at.isBefore(start) && at.isBefore(end)
 }
 
+/**
+ * 叠加显示的 TA 的一节课，已经对齐到我的周次和节次行。
+ *
+ * [startPeriod]..[endPeriod] 是**我的**节次号：对方多半是另一所学校，
+ * 他的「第 3 节」和我的不是同一段时间，所以按时间重新落格，不照抄节次号。
+ */
+data class PartnerGridEntry(
+    val session: PartnerSession,
+    val startPeriod: Int,
+    val endPeriod: Int,
+)
+
 /** 课表网格里的一格来源：本周上不上，决定它是正常显示还是淡化。 */
 data class WeekGridEntry(
     val session: EffectiveSession,
     val activeThisWeek: Boolean,
 )
+
+/** [partnerCover] 的一块：TA 的一节课，以及它盖住的我的课。 */
+data class PartnerCover(
+    val entry: PartnerGridEntry,
+    /** 被它整块盖在下面的我的课。空的话这一格本来就只有 TA 有课。 */
+    val covered: List<WeekGridEntry>,
+)
+
+/**
+ * **TA 的课全画，撞车的那节盖在我的上面。**
+ *
+ * 早先的做法是 TA 只填我的空格、撞车只在我的块上点一个点。那样"我们俩这节都有课"
+ * 能看出来，"TA 这节上的是什么"看不出来——而情侣课表要回答的正是后者。
+ * 所以撞车的格子由 TA 那块顶上去，颜色换成「一起上课」那个，我的课名让位。
+ *
+ * 不分车道是故意的：并排会把两边一起挤成半格宽，课名截成「计⋯天⋯」，
+ * 两个人的课都读不出来。盖住之后至少上面那层是完整的，
+ * 底下那节还能点开看（[covered]）。
+ */
+fun partnerCover(mine: List<WeekGridEntry>, theirs: List<PartnerGridEntry>): List<PartnerCover> {
+    fun clash(t: PartnerGridEntry, m: WeekGridEntry) =
+        t.startPeriod <= m.session.endPeriod && m.session.startPeriod <= t.endPeriod
+    return theirs.map { t -> PartnerCover(t, mine.filter { clash(t, it) }) }
+}
 
 /**
  * 教学周与日期之间的换算。**日期 ↔ 周次的算术只许写在这里**，
@@ -106,6 +144,37 @@ class ActiveSessionResolver(val schedule: Schedule) {
      */
     fun weekGrid(week: Int): List<WeekGridEntry> =
         visibleSessions.map { WeekGridEntry(it, week in it.weeks) }
+
+    /**
+     * TA 的课在我的第 [week] 周网格里落在哪儿。
+     *
+     * **周次对齐走日期，不走偏移量。** 两个人开学日期不同是常态，
+     * 换算成同一个周一再算回对方的教学周，比让用户填一个"差几周"准，
+     * 换学期时也不用重新填。对方没填开学日期就无法对齐，返回空——
+     * 猜一个偏移会让整张表悄悄错开一周，那正是不变量 10b 里说的那种错法。
+     *
+     * [weekOffset] 是**用户自己在设置里挪的**那几周，默认 0。它加在算出来的周次上，
+     * 只为救"对方那份文件里的开学日期填错了"这种情况——程序仍然一周都不猜。
+     *
+     * 只返回对方**本周确实要上**的课：叠加层没有"淡化非本周"这一说，
+     * 那是自己课表才有的信息，别人的非本周课只会让格子更挤。
+     */
+    fun partnerGrid(
+        partner: PartnerSchedule,
+        week: Int,
+        weekOffset: Int = 0,
+    ): List<PartnerGridEntry> {
+        val myMonday = mondayOfWeek(week) ?: return emptyList()
+        val theirMonday = partner.firstMonday ?: return emptyList()
+        val theirWeek = ChronoUnit.WEEKS.between(theirMonday, myMonday).toInt() + 1 + weekOffset
+        if (theirWeek !in 1..partner.totalWeeks) return emptyList()
+        val periods = schedule.defaultPeriods
+        return partner.sessions.mapNotNull { s ->
+            if (theirWeek !in s.weeks) return@mapNotNull null
+            val range = periods.periodsCovering(s.startTime, s.endTime) ?: return@mapNotNull null
+            PartnerGridEntry(s, range.first, range.last)
+        }
+    }
 
     // ── 某天 ────────────────────────────────────────────────
 

@@ -5,6 +5,8 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
@@ -28,7 +30,54 @@ data class CadenceSettings(
      * 没确认过就在课表页顶上挂一条提示，别让它默默错着。
      */
     val semesterConfirmed: Boolean = false,
+    /**
+     * 把教务会话交给保活服务器。
+     *
+     * **默认关，而且必须默认关**：打开等于把会话发到别人的机器上，是个信任边界，
+     * 得用户自己点头。关着的时候一个字节都不发。
+     */
+    val keepAliveEnabled: Boolean = false,
+    val couple: CoupleSettings = CoupleSettings(),
 )
+
+/**
+ * 情侣课表。两个人各写各的槽位文件、各读对方那个，没有服务器。
+ *
+ * [webdavUser] 为空就表示没连接——不另设一个 enabled 开关，
+ * 两个状态早晚会不一致，而"有没有账号"本来就是唯一的事实。
+ */
+data class CoupleSettings(
+    val webdavUser: String = "",
+    /** 我写哪个槽。两台设备必须选不同的，否则会互相覆盖、各自读到自己。 */
+    val slot: Int = 1,
+    /** 对方在他手机上看到的名字。 */
+    val myName: String = "",
+    /** 课表页上叠不叠加显示 TA 的课。关掉不影响后台照常同步。 */
+    val showOnTimetable: Boolean = true,
+    /**
+     * 叠加时的三个颜色，取自课程色板的下标（designsystem 里那 11 色）。
+     *
+     * **开着情侣课表时我的课不再各是各的颜色**：一屏上要一眼分出"谁的课"，
+     * 十一种颜色里再挑出一个粉来代表 TA 是分不出来的。
+     * 所以我的课统一 [myColor]、TA 的统一 [partnerColor]、两个人都有课的那格 [sharedColor]。
+     */
+    val myColor: Int = 6,
+    val partnerColor: Int = 9,
+    val sharedColor: Int = 8,
+    /**
+     * 日期对齐之后再挪几周，0 = 无偏移。
+     *
+     * 程序自己一周都不猜（见 ActiveSessionResolver.partnerGrid），这是留给
+     * "对方那份文件里的开学日期填错了" 的手动救场，用户自己挪才会不为 0。
+     */
+    val weekOffset: Int = 0,
+    /** 上次拿到 TA 的课表的时刻（epoch millis），0 = 还没拿到过。 */
+    val updatedAt: Long = 0,
+) {
+    val connected: Boolean get() = webdavUser.isNotBlank()
+
+    val partnerSlot: Int get() = if (slot == 2) 1 else 2
+}
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "cadence_settings")
 
@@ -42,6 +91,18 @@ class SettingsStore(private val context: Context) {
             liveUpdateEnabled = p[KEY_LIVE_UPDATE] ?: true,
             punctualReminders = p[KEY_PUNCTUAL] ?: true,
             semesterConfirmed = p[KEY_SEMESTER_CONFIRMED] ?: false,
+            keepAliveEnabled = p[KEY_KEEP_ALIVE] ?: false,
+            couple = CoupleSettings(
+                webdavUser = p[KEY_COUPLE_USER].orEmpty(),
+                slot = if (p[KEY_COUPLE_SLOT] == 2) 2 else 1,
+                myName = p[KEY_COUPLE_MY_NAME].orEmpty(),
+                showOnTimetable = p[KEY_COUPLE_SHOW] ?: true,
+                myColor = p[KEY_COUPLE_MY_COLOR] ?: 6,
+                partnerColor = p[KEY_COUPLE_PARTNER_COLOR] ?: 9,
+                sharedColor = p[KEY_COUPLE_SHARED_COLOR] ?: 8,
+                weekOffset = p[KEY_COUPLE_WEEK_OFFSET] ?: 0,
+                updatedAt = p[KEY_COUPLE_UPDATED_AT] ?: 0,
+            ),
         )
     }
 
@@ -62,6 +123,37 @@ class SettingsStore(private val context: Context) {
     suspend fun setSemesterConfirmed(confirmed: Boolean) =
         edit { it[KEY_SEMESTER_CONFIRMED] = confirmed }
 
+    suspend fun setKeepAliveEnabled(enabled: Boolean) =
+        edit { it[KEY_KEEP_ALIVE] = enabled }
+
+    suspend fun setCoupleAccount(user: String, slot: Int, myName: String) = edit {
+        it[KEY_COUPLE_USER] = user
+        it[KEY_COUPLE_SLOT] = if (slot == 2) 2 else 1
+        it[KEY_COUPLE_MY_NAME] = myName
+    }
+
+    suspend fun setCoupleShown(shown: Boolean) = edit { it[KEY_COUPLE_SHOW] = shown }
+
+    suspend fun setCoupleColors(my: Int, partner: Int, shared: Int) = edit {
+        it[KEY_COUPLE_MY_COLOR] = my
+        it[KEY_COUPLE_PARTNER_COLOR] = partner
+        it[KEY_COUPLE_SHARED_COLOR] = shared
+    }
+
+    /** 挪的范围钉在 ±10 周：再多就不是"对方填错了"，是选错了人的课表。 */
+    suspend fun setCoupleWeekOffset(weeks: Int) = edit {
+        it[KEY_COUPLE_WEEK_OFFSET] = weeks.coerceIn(-10, 10)
+    }
+
+    suspend fun setCoupleUpdatedAt(millis: Long) = edit { it[KEY_COUPLE_UPDATED_AT] = millis }
+
+    /** 只断网盘，TA 的课表还留着——那两件事在界面上也是两个按钮。 */
+    suspend fun clearCouple() = edit {
+        it.remove(KEY_COUPLE_USER)
+        it.remove(KEY_COUPLE_SLOT)
+        it.remove(KEY_COUPLE_MY_NAME)
+    }
+
     private suspend fun edit(block: (androidx.datastore.preferences.core.MutablePreferences) -> Unit) {
         context.dataStore.edit(block)
     }
@@ -72,5 +164,15 @@ class SettingsStore(private val context: Context) {
         val KEY_LIVE_UPDATE = booleanPreferencesKey("live_update_enabled")
         val KEY_PUNCTUAL = booleanPreferencesKey("punctual_reminders")
         val KEY_SEMESTER_CONFIRMED = booleanPreferencesKey("semester_confirmed")
+        val KEY_KEEP_ALIVE = booleanPreferencesKey("keep_alive_enabled")
+        val KEY_COUPLE_USER = stringPreferencesKey("couple_webdav_user")
+        val KEY_COUPLE_SLOT = intPreferencesKey("couple_slot")
+        val KEY_COUPLE_MY_NAME = stringPreferencesKey("couple_my_name")
+        val KEY_COUPLE_SHOW = booleanPreferencesKey("couple_show_on_timetable")
+        val KEY_COUPLE_MY_COLOR = intPreferencesKey("couple_my_color")
+        val KEY_COUPLE_PARTNER_COLOR = intPreferencesKey("couple_partner_color")
+        val KEY_COUPLE_SHARED_COLOR = intPreferencesKey("couple_shared_color")
+        val KEY_COUPLE_WEEK_OFFSET = intPreferencesKey("couple_week_offset")
+        val KEY_COUPLE_UPDATED_AT = longPreferencesKey("couple_updated_at")
     }
 }
