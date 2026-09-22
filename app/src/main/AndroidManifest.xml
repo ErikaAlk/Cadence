@@ -14,6 +14,14 @@
         android:maxSdkVersion="32" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
+    <!-- 别的应用读课表要用户点允许（拾笺用它判断现在在上哪节课）。dangerous 级：
+         装了就给的 normal 级谁都能读，signature 级又绑死同一把签名钥匙。 -->
+    <permission
+        android:name="click.erikaalk.cadence.permission.READ_SCHEDULE"
+        android:description="@string/permission_read_schedule_desc"
+        android:label="@string/permission_read_schedule"
+        android:protectionLevel="dangerous" />
+
     <application
         android:name=".CadenceApp"
         android:allowBackup="true"
@@ -40,6 +48,13 @@
             android:name=".ui.login.LoginActivity"
             android:exported="false"
             android:label="@string/login_title" />
+
+        <!-- 只读课表接口，见 share/ScheduleShareProvider 与 docs/对外接口.md -->
+        <provider
+            android:name=".share.ScheduleShareProvider"
+            android:authorities="click.erikaalk.cadence.schedule"
+            android:exported="true"
+            android:permission="click.erikaalk.cadence.permission.READ_SCHEDULE" />
 
         <receiver
             android:name=".reminder.ReminderReceiver"
