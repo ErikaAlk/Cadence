@@ -4,7 +4,9 @@ import click.erikaalk.cadence.data.db.CadenceDatabase
 import click.erikaalk.cadence.data.db.toEntity
 import click.erikaalk.cadence.data.db.toModel
 import click.erikaalk.cadence.domain.ActiveSessionResolver
+import androidx.room.withTransaction
 import click.erikaalk.cadence.domain.CoursePalette
+import click.erikaalk.cadence.domain.EventSlot
 import click.erikaalk.cadence.model.Course
 import click.erikaalk.cadence.model.CourseSession
 import click.erikaalk.cadence.model.CourseWithSessions
@@ -16,6 +18,7 @@ import click.erikaalk.cadence.model.ScheduleSource
 import click.erikaalk.cadence.model.Semester
 import click.erikaalk.cadence.model.SessionOverride
 import click.erikaalk.cadence.model.SourceType
+import click.erikaalk.cadence.model.WeekSet
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
@@ -161,6 +164,54 @@ class ScheduleRepository(
         db.sessions().upsert(sessions.map { it.toSession(courseId).toEntity() })
     }
 
+    // ── 别的应用加的活动（拾笺的讲座之类） ─────────────────────
+
+    /**
+     * 按 [key] 覆盖写一次活动：同一个 key 再写一遍就是改时间、改名字。存成手动课程
+     * （不变量 5：同步永不删它），用户在 Cadence 里改过的显示名、颜色、隐藏照旧保留。
+     */
+    suspend fun putExternalEvent(key: String, title: String, location: String?, slot: EventSlot) {
+        val id = externalCourseId(key)
+        val now = Instant.now()
+        val draft = ManualSessionDraft(
+            id = id,
+            dayOfWeek = slot.dayOfWeek,
+            startPeriod = slot.startPeriod,
+            endPeriod = slot.endPeriod,
+            weeks = WeekSet.of(slot.week),
+            location = location,
+        )
+        db.withTransaction {
+            val existing = db.courses().byId(id)?.toModel()
+            if (existing != null) {
+                // upsert 是 REPLACE：先删后插，会连着把上课安排和用户的本地调整级联删掉。已有的只改名字
+                db.courses().update(existing.copy(officialName = title, updatedAt = now).toEntity())
+            } else {
+                db.courses().upsert(listOf(Course(
+                    id = id,
+                    sourceId = Course.SOURCE_MANUAL,
+                    sourceCourseId = key,
+                    officialName = title,
+                    colorIndex = CoursePalette.assign(Course.SOURCE_MANUAL + "#" + key, usedColors()),
+                    createdAt = now,
+                    updatedAt = now,
+                ).toEntity()))
+            }
+            // 时段没变（只改了名字）就不动上课安排，用户对它的本地调整留着
+            if (db.sessions().byCourse(id).map { it.toModel() } != listOf(draft.toSession(id))) {
+                replaceManualSessions(id, listOf(draft))
+            }
+        }
+    }
+
+    /** 拿掉 [key] 那次活动，本来就没有返回 false。 */
+    suspend fun deleteExternalEvent(key: String): Boolean {
+        val id = externalCourseId(key)
+        if (db.courses().byId(id) == null) return false
+        deleteCourse(id)
+        return true
+    }
+
     suspend fun renameCourse(courseId: String, officialName: String) =
         updateCourse(courseId) { it.copy(officialName = officialName) }
 
@@ -174,6 +225,9 @@ class ScheduleRepository(
 
     companion object {
         const val MANUAL_SOURCE_NAME = "手动添加"
+
+        /** 别的应用加的活动用固定 ID：对外接口读出来的 class_id 就是「ext:应用包名:外部 ID@日期」。 */
+        fun externalCourseId(key: String) = "ext:$key"
 
         fun manualSource() = ScheduleSource(
             id = Course.SOURCE_MANUAL,

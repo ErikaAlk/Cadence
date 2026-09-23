@@ -21,4 +21,6 @@
 
     <string name="permission_read_schedule">读取 Cadence 课表</string>
     <string name="permission_read_schedule_desc">读取你要上的课：课程名、上课时间、地点和教师。不能修改课表。</string>
+    <string name="permission_write_schedule">往 Cadence 课表里加活动</string>
+    <string name="permission_write_schedule_desc">把讲座这类活动加进课表、由课表提醒，改期或取消时跟着改、删。只能动它自己加的，改不了教务课程。</string>
 </resources>
