@@ -8,20 +8,24 @@ import android.net.Uri
 import click.erikaalk.cadence.CadenceApp
 import click.erikaalk.cadence.CadenceGraph
 import click.erikaalk.cadence.domain.classesBetween
+import click.erikaalk.cadence.domain.eventSlot
 import kotlinx.coroutines.runBlocking
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneId
 
 /**
- * 给别的应用读课表的只读接口。拾笺用它判断「现在在上哪节课」：上课时拍的照片带上课程信息，
- * 快递短信等这段课上完再提醒。
+ * 给别的应用读课表、往课表里加活动的接口。拾笺用它判断「现在在上哪节课」：上课时拍的照片带上课程信息，
+ * 快递短信等这段课上完再提醒；「没课的同学参加」的讲座查过没课，就加进课表、由课表提醒。
  *
  * ```
- * content://click.erikaalk.cadence.schedule/classes?from=<毫秒>&to=<毫秒>
+ * content://click.erikaalk.cadence.schedule/classes?from=<毫秒>&to=<毫秒>   读（READ_SCHEDULE）
+ * content://click.erikaalk.cadence.schedule/events                           加、改（WRITE_SCHEDULE）
+ * content://click.erikaalk.cadence.schedule/events/<外部 ID>                 删（WRITE_SCHEDULE）
  * ```
  *
- * - 只读，没有增删改。调用方要有 [PERMISSION]（dangerous 级，用户在调用方那边点允许）。
+ * - 读要 [PERMISSION]，写要 [WRITE_PERMISSION]，都是 dangerous 级，用户在调用方那边点允许。
+ * - 加进来的活动是手动课程，只能动调用方自己加的（外部 ID 前面拼上调用方包名），碰不到教务课程。
  * - 数据全部经 [classesBetween] 走 `ActiveSessionResolver`：周次、单双周、隐藏课程的判断
  *   和课表页、提醒是同一处（不变量 1、6）。
  * - 时间按本机时区换成毫秒给出去，调用方不必知道作息表。
@@ -89,19 +93,66 @@ class ScheduleShareProvider : ContentProvider() {
 
     override fun getType(uri: Uri): String = "vnd.android.cursor.dir/vnd.click.erikaalk.cadence.class"
 
-    override fun insert(uri: Uri, values: ContentValues?): Uri =
-        throw UnsupportedOperationException("课表只读")
+    /**
+     * 加一次活动，同一个 external_id 再加一遍就是改。放不进课表（学期外、放假、没有对得上的节次）
+     * 返回 null，调用方自己提醒。
+     */
+    override fun insert(uri: Uri, values: ContentValues?): Uri? {
+        require(uri.pathSegments == listOf(PATH_EVENTS)) { "只能往 $PATH_EVENTS 写" }
+        requireNotNull(values) { "没有内容" }
+        val externalId = values.getAsString("external_id")
+        require(externalId != null && EXTERNAL_ID.matches(externalId)) { "external_id 要是 1-64 位字母、数字或 -_.:" }
+        val title = values.getAsString("title")?.trim()?.take(MAX_TEXT)
+        require(!title.isNullOrEmpty()) { "title 不能为空" }
+        val start = values.getAsLong("start_ms")
+        val end = values.getAsLong("end_ms")
+        require(start != null && end != null && end > start) { "start_ms/end_ms 要是毫秒时间戳，结束晚于开始" }
+        val location = values.getAsString("location")?.trim()?.take(MAX_TEXT)?.takeIf { it.isNotEmpty() }
+        val key = key(externalId)
+
+        val zone = ZoneId.systemDefault()
+        val graph = graph()
+        return runBlocking {
+            val slot = graph.repository.currentResolver().eventSlot(
+                LocalDateTime.ofInstant(Instant.ofEpochMilli(start), zone),
+                LocalDateTime.ofInstant(Instant.ofEpochMilli(end), zone),
+            ) ?: return@runBlocking null
+            graph.repository.putExternalEvent(key, title, location, slot)
+            graph.postCommit.onScheduleChanged()
+            uri.buildUpon().appendPath(externalId).build()
+        }
+    }
 
     override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?): Int =
-        throw UnsupportedOperationException("课表只读")
+        throw UnsupportedOperationException("改活动就再 insert 一次同一个 external_id")
 
-    override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int =
-        throw UnsupportedOperationException("课表只读")
+    /** 拿掉一次活动，返回拿掉了几条（0 或 1）。 */
+    override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int {
+        val externalId = uri.pathSegments.takeIf { it.size == 2 && it[0] == PATH_EVENTS }?.get(1)
+        require(externalId != null && EXTERNAL_ID.matches(externalId)) { "只能删 $PATH_EVENTS/<external_id>" }
+        val key = key(externalId)
+        val graph = graph()
+        return runBlocking {
+            if (!graph.repository.deleteExternalEvent(key)) return@runBlocking 0
+            graph.postCommit.onScheduleChanged()
+            1
+        }
+    }
+
+    /** 外部 ID 前面拼上调用方包名：一个应用只能改、删自己加的。 */
+    private fun key(externalId: String): String {
+        val caller = requireNotNull(callingPackage) { "认不出调用方" }
+        return "$caller:$externalId"
+    }
 
     companion object {
         const val AUTHORITY = "click.erikaalk.cadence.schedule"
         const val PERMISSION = "click.erikaalk.cadence.permission.READ_SCHEDULE"
+        const val WRITE_PERMISSION = "click.erikaalk.cadence.permission.WRITE_SCHEDULE"
         const val PATH_CLASSES = "classes"
+        const val PATH_EVENTS = "events"
+        private val EXTERNAL_ID = Regex("[A-Za-z0-9_.:-]{1,64}")
+        private const val MAX_TEXT = 60
         private const val MAX_RANGE_MS = 8L * 24 * 60 * 60 * 1000
 
         /** 列顺序是对外约定，只许在末尾加，不许改名、挪位。 */
