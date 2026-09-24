@@ -30,21 +30,26 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -55,6 +60,7 @@ import click.erikaalk.cadence.data.CadenceSettings
 import click.erikaalk.cadence.data.CoupleSettings
 import click.erikaalk.cadence.data.OffWeekMode
 import click.erikaalk.cadence.designsystem.CadenceBackdrop
+import click.erikaalk.cadence.designsystem.CadenceMotion
 import click.erikaalk.cadence.designsystem.CadenceRadius
 import click.erikaalk.cadence.designsystem.CadenceSpacing
 import click.erikaalk.cadence.designsystem.CadenceType
@@ -80,9 +86,12 @@ import click.erikaalk.cadence.model.Schedule
 import click.erikaalk.cadence.ui.detail.CourseDetailSheet
 import java.time.DayOfWeek
 import java.time.LocalDate
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
+import kotlin.math.abs
 
 /** Android 的触控下限。 */
 private val TOUCH_TARGET = 48.dp
@@ -279,17 +288,30 @@ private fun TimetableContent(
     onWeekChange: (shown: Int, today: Int) -> Unit,
 ) {
     val resolver = remember(schedule) { ActiveSessionResolver(schedule) }
-    val today = LocalDate.now()
+    // 按值记住：同一天里重组拿到的是同一个对象。LocalDate 在 Compose 眼里不稳定、按引用比，
+    // 每次 now() 一个新实例，这一层一重组（回到前台时课表会重发一遍），三页网格就得跟着全部重做
+    val today = LocalDate.now().let { remember(it) { it } }
     val totalWeeks = resolver.totalWeeks.coerceAtLeast(1)
     val todayWeek = resolver.displayWeekFor(today)
 
     val pager = rememberPagerState(initialPage = (todayWeek - 1).coerceIn(0, totalWeeks - 1)) { totalWeeks }
     var detailSession by remember { mutableStateOf<EffectiveSession?>(null) }
 
-    // 翻页时把当前周次报给顶栏。放 LaunchedEffect 而不是直接在组合里调，
-    // 是因为它写的是上层的 state——组合期间写别人的 state 会引起再一次重组
-    LaunchedEffect(pager.currentPage, todayWeek) {
-        onWeekChange(pager.currentPage + 1, todayWeek)
+    // 停稳的那一页：没在滚、并且对齐了。分页器自带的 settledPage 不能用——拖动和松手后的惯性
+    // 是两次 scroll，惯性一开始它就换成了 currentPage，惯性还在滑，下一周就开工了。
+    // 顶栏的周次也跟它走：currentPage 在手指拖过半页时就变，换标题、长出「回到本周」都会挤进滑动中间那一帧。
+    // 页码在 snapshotFlow 里读，**不在组合里读**，否则翻一页整个课表都要重组一遍。
+    // 起始是 null：切到课表页时头一帧只做眼前这一周，左右两周等底栏那段颜色过渡走完再做，
+    // 别让三周挤在同一帧里、也别卡在动画中间。
+    var restingPage by remember { mutableStateOf<Int?>(null) }
+    LaunchedEffect(pager, todayWeek) {
+        snapshotFlow {
+            pager.currentPage.takeIf { !pager.isScrollInProgress && pager.currentPageOffsetFraction == 0f }
+        }.filterNotNull().collect {
+            onWeekChange(it + 1, todayWeek)
+            if (restingPage == null) delay(CadenceMotion.IMMEDIATE.toLong())
+            restingPage = it
+        }
     }
 
     LaunchedEffect(jumpTo) {
@@ -298,18 +320,38 @@ private fun TimetableContent(
         onJumped()
     }
 
-    HorizontalPager(state = pager, modifier = Modifier.fillMaxSize()) { page ->
-        WeekPage(
-            resolver = resolver,
-            week = page + 1,
-            today = today,
-            offWeekMode = offWeekMode,
-            partner = partner,
-            coupleColors = coupleColors,
-            weekOffset = weekOffset,
-            bottomInset = bottomInset,
-            onSessionClick = { detailSession = it },
-        )
+    // 一周网格在 debug 包里现做一次要二三十毫秒（120Hz 一帧只有 8.3），所以**只在停着的时候做**：
+    // 左右两周提前组合、排好、画好，手指一动那一帧就是现成的。
+    HorizontalPager(
+        state = pager,
+        beyondViewportPageCount = 1,
+        modifier = Modifier.fillMaxSize(),
+    ) { page ->
+        // 手指一动，看得见的变成两页，再往外那一页也进了组合范围——它这时还在屏幕外，
+        // 先给个空壳，停稳后再做，否则每次起手那一帧都得现做一整周。已经滑进屏幕的照做：
+        // 快速连翻赶上了宁可顿一下，也不能让空白页滑出来。
+        val ready by remember(page) {
+            derivedStateOf {
+                page == pager.currentPage ||
+                    restingPage?.let { abs(page - it) <= 1 } == true ||
+                    pager.layoutInfo.visiblePagesInfo.any { it.index == page }
+            }
+        }
+        if (ready) {
+            WeekPage(
+                resolver = resolver,
+                week = page + 1,
+                today = today,
+                offWeekMode = offWeekMode,
+                partner = partner,
+                coupleColors = coupleColors,
+                weekOffset = weekOffset,
+                bottomInset = bottomInset,
+                onSessionClick = { detailSession = it },
+            )
+        } else {
+            Spacer(Modifier.fillMaxSize())
+        }
     }
 
     detailSession?.let { session ->
@@ -371,8 +413,16 @@ private fun DayHeaderRow(dates: List<LocalDate>, today: LocalDate, scale: Float,
             val date = dates.getOrNull(index)
             val label = labels.getOrNull(index)
             val isToday = date == today
+            val dateText = date?.format(MONTH_DAY)
             Column(
-                Modifier.weight(1f).fillMaxHeight(),
+                Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    // 一列一个语义节点，理由见 [CourseBlock]
+                    .clearAndSetSemantics {
+                        contentDescription = listOfNotNull(name, dateText, label, "今天".takeIf { isToday })
+                            .joinToString("，")
+                    },
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
             ) {
@@ -388,16 +438,7 @@ private fun DayHeaderRow(dates: List<LocalDate>, today: LocalDate, scale: Float,
                         color = if (isToday) colors.accent.text else colors.text.primary,
                     )
                 }
-                Text(
-                    label ?: date?.format(MONTH_DAY).orEmpty(),
-                    style = CadenceType.gridTime,
-                    color = colors.text.secondary,
-                    modifier = if (label != null && date != null) {
-                        Modifier.semantics { contentDescription = date.format(MONTH_DAY) + " " + label }
-                    } else {
-                        Modifier
-                    },
-                )
+                Text(label ?: dateText.orEmpty(), style = CadenceType.gridTime, color = colors.text.secondary)
             }
         }
     }
@@ -481,14 +522,26 @@ private fun PeriodColumn(resolver: ActiveSessionResolver, maxPeriod: Int, scale:
     val periods = resolver.schedule.defaultPeriods
     Column(Modifier.width(PERIOD_COLUMN_WIDTH * scale)) {
         (1..maxPeriod).forEach { n ->
+            val start = periods.startOf(n)
+            val end = periods.endOf(n)
             Column(
-                Modifier.height(CELL_HEIGHT * scale).fillMaxWidth(),
+                Modifier
+                    .height(CELL_HEIGHT * scale)
+                    .fillMaxWidth()
+                    // 读屏一节停一次，不是时间、节次、时间停三次
+                    .clearAndSetSemantics {
+                        contentDescription = if (start != null && end != null) {
+                            "第 $n 节，${start.format(PERIOD_TIME)} 到 ${end.format(PERIOD_TIME)}"
+                        } else {
+                            "第 $n 节"
+                        }
+                    },
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
             ) {
-                PeriodTime(periods.startOf(n))
+                PeriodTime(start)
                 Text("$n", style = CadenceType.gridDetail, color = cadenceColors.text.secondary)
-                PeriodTime(periods.endOf(n))
+                PeriodTime(end)
             }
         }
     }
@@ -528,18 +581,19 @@ private fun DayColumn(
         assignLanes(cover.map { Span(it.entry.session.id, it.entry.startPeriod, it.entry.endPeriod) })
     }
     val cell = CELL_HEIGHT * scale
+    val separator = cadenceColors.separator.subtle
 
-    Box(modifier.height(cell * maxPeriod)) {
-        // 节次分隔线画在最底层，课程块盖在上面
-        (1 until maxPeriod).forEach { n ->
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .height(0.5.dp)
-                    .offset(y = cell * n)
-                    .background(cadenceColors.separator.subtle),
-            )
-        }
+    Box(
+        modifier
+            .height(cell * maxPeriod)
+            // 节次分隔线画在最底层，课程块盖在上面。一次画完，不是一条线一个 Box：
+            // 那样一页七列要多出七十多个布局节点，翻到新的一周就得多做七十多份
+            .drawBehind {
+                val step = cell.toPx()
+                val line = Size(size.width, 0.5.dp.toPx())
+                for (n in 1 until maxPeriod) drawRect(separator, topLeft = Offset(0f, step * n), size = line)
+            },
+    ) {
         mine.forEach { entry ->
             CourseBlock(
                 session = entry.session,
@@ -655,7 +709,7 @@ private fun BoxScope.PartnerBlock(
                 },
             )
             .padding(horizontal = 3.dp, vertical = 2.dp)
-            .semantics(mergeDescendants = true) { contentDescription = label },
+            .clearAndSetSemantics { contentDescription = label },
     ) {
         Column {
             // 课名占满格子里所有能用的行。**不设 maxLines**：格子有 2-4 节高时
@@ -738,7 +792,11 @@ private fun BoxScope.CourseBlock(
             )
             .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick)
             .padding(horizontal = 3.dp, vertical = 2.dp)
-            .semantics(mergeDescendants = true) { contentDescription = label },
+            // **整块只留一个语义节点**：label 已经把课名、节次、地点、教师念全了，块里那两行字
+            // 再各算一个节点纯属重复。只要开着任何无障碍服务（ColorOS 自带的 scengine、GKD 这类
+            // 跳广告工具都算），滑动时节点树每帧都要重算，一页一百多个节点能占掉一帧的一半。
+            // 放在 clickable 后面，按钮角色和点击都还在。
+            .clearAndSetSemantics { contentDescription = label },
     ) {
         Column {
             // 网格里写简称，详情页和提醒仍是全名，见 [CourseAbbrev]

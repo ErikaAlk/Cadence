@@ -152,6 +152,14 @@ BroadcastReceiver 都能直接 `applicationContext.graph` 拿到，够用且没�
   报 `Can't open file`。前面加 `MSYS_NO_PATHCONV=1`。但加了之后 `adb push` 的**本地**路径
   又得写成 Windows 形式（`C:/Users/...`），写 `/c/Users/...` 会 `cannot stat`。
   两边路径风格不一样，别只改一处。
+- **量性能别只看 debug 包**。debug 包（可调试、走 JIT）的 Compose 在 PJZ110 上慢好几倍：
+  同样翻八次周，滑动中超出帧预算的帧 debug 64 个、release 6 个（2026-09-23，v0.1.25 改动之前）。
+  对照时用 debug 密钥临时签 release（`-Pandroid.injected.signing.store.file=<~/.android/debug.keystore>`、
+  口令和别名都是 `android` / `androiddebugkey`），签名相同能直接覆盖装、数据不丢；
+  装完 `adb shell cmd package compile -m speed-profile -f click.erikaalk.cadence` 模拟商店装完的状态。
+  `assembleRelease` 目前会被 lintVital 拦下（`data_extraction_rules.xml` 排除的 `cadence_auth.xml`
+  不在包含路径里，早就有的问题），测性能时加 `-x lintVitalAnalyzeRelease -x lintVitalReportRelease -x lintVitalRelease`。
+  帧数据用 Perfetto 录（`atrace_apps: "click.erikaalk.cadence"`），`dumpsys gfxinfo` 分不清卡在哪一步。
 
 ## 四、兰大教务：实测事实（2026-08-28）
 
