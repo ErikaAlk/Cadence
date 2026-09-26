@@ -4,108 +4,46 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import click.erikaalk.cadence.model.ColorContrast
+import click.erikaalk.coloroskit.tokens.CoTokens
 
 /**
- * 语义颜色角色。业务代码只认这里的名字，不认视觉名（`blue500` 这类），
- * 也不许自己 `copy(alpha = ...)` 临时造一个状态色——每个状态都有生成好的独立值。
+ * 语义色角色表。**页面只认这里的名字**，不认色阶也不认十六进制，也不许自己 `copy(alpha = …)` 造状态色。
  *
- * 三套体系互相独立：
- * - [CadenceColors] 的 Neutral 部分构成绝大部分界面，负责空间、结构和信息层级；
- * - [CadenceAccentColors] 负责品牌识别、当前选中和主要操作；
- * - [CadenceSemanticColors] 负责系统状态、结果和风险，**不受品牌色影响**。
+ * 中性色、错误色逐项取设计库的 token（[CoTokens.Color]），强调色取 [CadenceThemeColor]，深浅两套由库给；
+ * 只有课程色板是 Cadence 自己的（[CadencePalette]），那是内容色，不是界面色。
+ *
+ * 颜色克制（全局 DESIGN.md 第 4 章）：页面是中性色，主题色每屏只点一处；红只给删除和错误；
+ * 其余颜色来自内容本身——在这里就是课程块。
  */
-@Immutable
-data class CadenceTextColors(
-    val primary: Color,
-    val secondary: Color,
-    val tertiary: Color,
-    val disabled: Color,
-    val inverse: Color,
-)
-
-@Immutable
-data class CadenceSeparatorColors(
-    val subtle: Color,
-    val strong: Color,
-)
-
-/** 中性控件填充。也是行的 Pressed / Focus 底色。 */
-@Immutable
-data class CadenceFillColors(
-    val control: Color,
-    val hover: Color,
-    val pressed: Color,
-)
-
-@Immutable
-data class CadenceAccentColors(
-    val primary: Color,
-    val hover: Color,
-    val pressed: Color,
-    val subtle: Color,
-    val subtleHover: Color,
-    val text: Color,
-    val border: Color,
-    val focus: Color,
-    /**
-     * Default / Hover / Pressed 三态共用，交互时文字不会突然反色。
-     * 深浅两套不是同一个值：浅色三态够深走白字，深色 primary 很亮只能走墨字。
-     */
-    val onAccent: Color,
-)
-
-/**
- * 一个语义色族的完整角色。
- *
- * [solid] 用于强状态和需要大面积辨识的状态图形。[onSolid] **逐族计算**，不是全套
- * 同一个墨色：浅色 `error.solid` 上只有白字达标，其余七族都是墨字。
- *
- * 浅色 `warning.solid` 对 canvas 只有 1.89:1，这是登记在案的标定例外：
- * 它可以作大面积填充，**作状态图形时必须加 [border] 描边**（3.06:1）。
- */
-@Immutable
-data class CadenceSemanticFamily(
-    val solid: Color,
-    val subtle: Color,
-    val text: Color,
-    val border: Color,
-    val onSolid: Color,
-)
-
-@Immutable
-data class CadenceSemanticColors(
-    val success: CadenceSemanticFamily,
-    val warning: CadenceSemanticFamily,
-    val error: CadenceSemanticFamily,
-    val info: CadenceSemanticFamily,
-)
-
 @Immutable
 data class CadenceColors(
     val isDark: Boolean,
-    /** 页面基础背景。 */
-    val canvas: Color,
-    /** 空间或交互上独立的区域。 */
-    val surface: Color,
-    /** 位于内容上方：Dialog、Sheet、悬浮条的实色回退。 */
-    val surfaceElevated: Color,
-    /** 视觉上内嵌：输入区、只读的诊断正文。 */
-    val surfaceSunken: Color,
-    val text: CadenceTextColors,
-    val separator: CadenceSeparatorColors,
-    val fill: CadenceFillColors,
-    /**
-     * 控件边界（全局的 `border.default`）。
-     *
-     * **只有填充、没有边界，且填充与相邻 Surface 不足 3:1 的控件不成立**——
-     * 分段项、色圆点这类"只有一块底色"的控件必须靠它把边界画出来。
-     * 它对全部文字承载面都 ≥3:1，有单测钉着。
-     */
-    val border: Color,
-    /** 浮层背后的压暗层。 */
-    val scrim: Color,
-    val accent: CadenceAccentColors,
-    val semantic: CadenceSemanticColors,
+
+    /** 平铺页底（Background）：课表网格。白，暗色纯黑。 */
+    val page: Color,
+    /** 卡片页底（BackgroundWithCard）：设置、详情。灰，暗色纯黑。 */
+    val pageGrouped: Color,
+
+    /** 标题、正文。 */
+    val textPrimary: Color,
+    /** 摘要、元信息、分组标题、页脚。 */
+    val textSecondary: Color,
+    /** 禁用、节次时间这类弱辅助。**不许承载完成任务必需的信息。** */
+    val textTertiary: Color,
+
+    /** 网格线、卡片内分割线。 */
+    val divider: Color,
+
+    /** 主题色本身：「今天」那一点、控件选中态。 */
+    val accent: Color,
+    /** 可点文字、「今天」的字。 */
+    val accentText: Color,
+    /** 键盘焦点描边（主题色文字 40%）。 */
+    val focusOutline: Color,
+
+    /** 删除类按钮、输入错误。 */
+    val error: Color,
+
     private val coursePalette: IntArray,
 ) {
     /** 稳定取色；越界自动回绕，不会因为脏数据崩掉。 */
@@ -128,8 +66,8 @@ data class CadenceColors(
     /**
      * 非本周课程的底色。**不是实心块**——只留一层极淡的课程色。
      *
-     * 深浅是程度差异，实心与否是类别差异，后者才一眼可辨。
-     * 这层淡填充配 [dimmedCourseStroke] 的描边。
+     * 深浅是程度差异，实心与否是类别差异，后者才一眼可辨（真机上淡色实心块照样像"这周有课"）。
+     * 这层淡填充配 [dimmedCourseStroke] 的描边，字用 [textSecondary]。
      */
     fun dimmedCourseFill(index: Int): Color = courseColor(index).copy(alpha = DIM_FILL_ALPHA)
 
@@ -144,101 +82,30 @@ data class CadenceColors(
     }
 }
 
-/** 顺序照 [CadencePalette] 的注释：solid / subtle / text / border / onSolid。 */
-private fun family(values: IntArray) = CadenceSemanticFamily(
-    solid = Color(values[0]),
-    subtle = Color(values[1]),
-    text = Color(values[2]),
-    border = Color(values[3]),
-    onSolid = Color(values[4]),
-)
+private fun colors(dark: Boolean): CadenceColors {
+    val c = CoTokens.Color
+    val t = CadenceThemeColor
+    return CadenceColors(
+        isDark = dark,
+        page = c.bg.of(dark),
+        pageGrouped = c.bgGrouped.of(dark),
+        textPrimary = c.label1.of(dark),
+        textSecondary = c.label2.of(dark),
+        textTertiary = c.label3.of(dark),
+        divider = c.divider.of(dark),
+        accent = t.primary.of(dark),
+        accentText = t.primaryText.of(dark),
+        focusOutline = t.focusOutline.of(dark),
+        error = c.error.of(dark),
+        coursePalette = if (dark) CadencePalette.COURSE_DARK else CadencePalette.COURSE_LIGHT,
+    )
+}
 
-fun lightCadenceColors(): CadenceColors = CadenceColors(
-    isDark = false,
-    canvas = Color(CadencePalette.Light.CANVAS),
-    surface = Color(CadencePalette.Light.SURFACE),
-    surfaceElevated = Color(CadencePalette.Light.SURFACE_ELEVATED),
-    surfaceSunken = Color(CadencePalette.Light.SURFACE_SUNKEN),
-    text = CadenceTextColors(
-        primary = Color(CadencePalette.Light.TEXT_PRIMARY),
-        secondary = Color(CadencePalette.Light.TEXT_SECONDARY),
-        tertiary = Color(CadencePalette.Light.TEXT_TERTIARY),
-        disabled = Color(CadencePalette.Light.TEXT_DISABLED),
-        inverse = Color(CadencePalette.Light.TEXT_INVERSE),
-    ),
-    separator = CadenceSeparatorColors(
-        subtle = Color(CadencePalette.Light.SEPARATOR_SUBTLE),
-        strong = Color(CadencePalette.Light.SEPARATOR_STRONG),
-    ),
-    fill = CadenceFillColors(
-        control = Color(CadencePalette.Light.FILL_CONTROL),
-        hover = Color(CadencePalette.Light.FILL_HOVER),
-        pressed = Color(CadencePalette.Light.FILL_PRESSED),
-    ),
-    border = Color(CadencePalette.Light.BORDER),
-    scrim = Color(CadencePalette.Light.SCRIM).copy(alpha = CadencePalette.Light.SCRIM_ALPHA),
-    accent = CadenceAccentColors(
-        primary = Color(CadencePalette.AccentLight.PRIMARY),
-        hover = Color(CadencePalette.AccentLight.HOVER),
-        pressed = Color(CadencePalette.AccentLight.PRESSED),
-        subtle = Color(CadencePalette.AccentLight.SUBTLE),
-        subtleHover = Color(CadencePalette.AccentLight.SUBTLE_HOVER),
-        text = Color(CadencePalette.AccentLight.TEXT),
-        border = Color(CadencePalette.AccentLight.BORDER),
-        focus = Color(CadencePalette.AccentLight.FOCUS),
-        onAccent = Color(CadencePalette.AccentLight.ON_ACCENT),
-    ),
-    semantic = CadenceSemanticColors(
-        success = family(CadencePalette.SemanticLight.SUCCESS),
-        warning = family(CadencePalette.SemanticLight.WARNING),
-        error = family(CadencePalette.SemanticLight.ERROR),
-        info = family(CadencePalette.SemanticLight.INFO),
-    ),
-    coursePalette = CadencePalette.COURSE_LIGHT,
-)
+private val LIGHT = colors(dark = false)
+private val DARK = colors(dark = true)
 
-fun darkCadenceColors(): CadenceColors = CadenceColors(
-    isDark = true,
-    canvas = Color(CadencePalette.Dark.CANVAS),
-    surface = Color(CadencePalette.Dark.SURFACE),
-    surfaceElevated = Color(CadencePalette.Dark.SURFACE_ELEVATED),
-    surfaceSunken = Color(CadencePalette.Dark.SURFACE_SUNKEN),
-    text = CadenceTextColors(
-        primary = Color(CadencePalette.Dark.TEXT_PRIMARY),
-        secondary = Color(CadencePalette.Dark.TEXT_SECONDARY),
-        tertiary = Color(CadencePalette.Dark.TEXT_TERTIARY),
-        disabled = Color(CadencePalette.Dark.TEXT_DISABLED),
-        inverse = Color(CadencePalette.Dark.TEXT_INVERSE),
-    ),
-    separator = CadenceSeparatorColors(
-        subtle = Color(CadencePalette.Dark.SEPARATOR_SUBTLE),
-        strong = Color(CadencePalette.Dark.SEPARATOR_STRONG),
-    ),
-    fill = CadenceFillColors(
-        control = Color(CadencePalette.Dark.FILL_CONTROL),
-        hover = Color(CadencePalette.Dark.FILL_HOVER),
-        pressed = Color(CadencePalette.Dark.FILL_PRESSED),
-    ),
-    border = Color(CadencePalette.Dark.BORDER),
-    scrim = Color(CadencePalette.Dark.SCRIM).copy(alpha = CadencePalette.Dark.SCRIM_ALPHA),
-    accent = CadenceAccentColors(
-        primary = Color(CadencePalette.AccentDark.PRIMARY),
-        hover = Color(CadencePalette.AccentDark.HOVER),
-        pressed = Color(CadencePalette.AccentDark.PRESSED),
-        subtle = Color(CadencePalette.AccentDark.SUBTLE),
-        subtleHover = Color(CadencePalette.AccentDark.SUBTLE_HOVER),
-        text = Color(CadencePalette.AccentDark.TEXT),
-        border = Color(CadencePalette.AccentDark.BORDER),
-        focus = Color(CadencePalette.AccentDark.FOCUS),
-        onAccent = Color(CadencePalette.AccentDark.ON_ACCENT),
-    ),
-    semantic = CadenceSemanticColors(
-        success = family(CadencePalette.SemanticDark.SUCCESS),
-        warning = family(CadencePalette.SemanticDark.WARNING),
-        error = family(CadencePalette.SemanticDark.ERROR),
-        info = family(CadencePalette.SemanticDark.INFO),
-    ),
-    coursePalette = CadencePalette.COURSE_DARK,
-)
+fun lightCadenceColors(): CadenceColors = LIGHT
 
-val LocalCadenceColors = staticCompositionLocalOf { darkCadenceColors() }
+fun darkCadenceColors(): CadenceColors = DARK
+
+val LocalCadenceColors = staticCompositionLocalOf { LIGHT }

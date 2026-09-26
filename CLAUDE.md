@@ -1,6 +1,6 @@
 # CLAUDE.md — Cadence
 
-给 agent 看的。人看的现状在 [README.md](README.md)，视觉取值在 [docs/设计规范.md](docs/设计规范.md)，
+给 agent 看的。人看的现状在 [README.md](README.md)，界面的设计来源是设计库 coloros-ui-kit（项目覆盖在 [docs/设计规范.md](docs/设计规范.md)），
 产品需求原文在 [设计需求.md](设计需求.md)（那份是甲方原话，**不要改它**）。
 
 Cadence = 极简、无广告、local-first 的大学课表 App。教务系统只是数据源，不是入口。
@@ -69,13 +69,24 @@ Cadence = 极简、无广告、local-first 的大学课表 App。教务系统只
     resolver 据此让放假那天没课、调休那天上被换过来那天的课（**周次按那天算**）。
     网格、小组件、提醒、ICS、对外接口全经它取数，别在别处再判一遍节假日。
 
+12. **界面只有一个设计来源：设计库 coloros-ui-kit**（全局 DESIGN.md 第 1 章，v0.2.0 起）。
+    页面用库的组件（顶栏、卡片分组、悬浮底栏、面板、对话框、弹出菜单、按钮、分段按钮、步进器、开关、输入框、滚轮、空状态），
+    颜色 / 字号 / 间距 / 圆角 / 动效取库的 token。**库里缺的通用件先补进库**（写 spec、参数进 token）再在这里用，
+    不在项目里另起一套。`core:designsystem` 只剩两件事：把库的 token 映射成语义名
+    （`CadenceColors` / `CadenceType` / `CadenceGap` / `CadencePadding`），和课表域的内容
+    （课程色板、色板选择器、课程块的按压反馈 `cadenceClickable`）。Material3 和 haze 已删，别加回来。
+    **主题色是 COUI 蓝**（`CadenceThemeColor`，和启动图标同一路蓝），**每屏只点一处**：课表页是「今天」那一列，
+    其余只有控件选中态和可点文字。课程块、标题、图标主体不许用它。
+    **课表网格是项目覆盖**：平铺白底、等高格子、12 / 10 两档字、非本周空心块，都写在 `docs/设计规范.md`。
+
 ---
 
 ## 二、模块与依赖方向
 
 ```
 :app ──────────────► 全部（UI / Widget / 提醒展示 / DI 装配）
-  :core:designsystem   语义 Token（颜色·字号·间距·圆角·材质·动效）与共享组件
+  :core:designsystem   设计库之上的一层：语义色 / 字号 / 间距（映射到库的 token）+ 课程色板与课表域组件
+    └ api 依赖 click.erikaalk.coloroskit:kit   设计库，includeBuild（和本仓库并排放在 code/ 下）
   :core:data           Room · DataStore · Repository · Sync 编排 · Keystore
   :core:domain         纯 Kotlin：Resolver · DiffEngine · ReminderPlanner · 调色分配
   :core:model          纯 Kotlin：实体与值类型，无依赖
@@ -89,7 +100,7 @@ Cadence = 极简、无广告、local-first 的大学课表 App。教务系统只
 - `core:domain` 只依赖 `core:model`（**纯 JVM 模块，不许引 android**，这样单测跑得快）。
 - `core:data` 依赖 model / domain / provider:api，**不依赖 provider:lzu**。
 - `provider:lzu` 只被 `:app` 引用，在 `CadenceGraph` 里注册进 Registry。
-- `core:designsystem` 只依赖 model（要认识课程色枚举），不碰 data。
+- `core:designsystem` 只依赖 model（要认识课程色枚举）和设计库，不碰 data。
 
 DI 用手写容器 `CadenceGraph`（`app/di`），不上 Hilt——Glance Widget、Worker、
 BroadcastReceiver 都能直接 `applicationContext.graph` 拿到，够用且没有注解处理开销。
@@ -118,7 +129,8 @@ BroadcastReceiver 都能直接 `applicationContext.graph` 拿到，够用且没�
 
   不灵再退到下面的 WSL。
 
-  **在 WSL 里构建**（2026-09-01 起唯一可靠的办法）。WSL2 是另一台虚拟机，
+  **在 WSL 里构建**（2026-09-01 起唯一可靠的办法；v0.2.0 工具链换代之后，WSL 那边的 SDK 和 Gradle 缓存没跟着装，
+  设计库也得放在 WSL 看得到的并排位置，**这条路没重新验证过**）。WSL2 是另一台虚拟机，
   不在这个进程树里。Arch 那个 distro 有 JDK 17（正是项目 `jvmTarget`）、
   `~/Android/Sdk`（含 android-36 + build-tools 36）和 Gradle 8.14 的 wrapper 缓存：
 
@@ -138,14 +150,18 @@ BroadcastReceiver 都能直接 `applicationContext.graph` 拿到，够用且没�
   ~~用 WMI（`Win32_Process.Create`）把构建脱出进程树~~ —— 2026-08-31 之前能用，
   现在 `Create` 返回 `rc=0` 和一个 PID，**但那个进程什么都不产出**；`schtasks` 也是
   exit 255。别再往这两条路上花时间了。
-- **没有全局 gradle**，只有 wrapper。Gradle 8.14 的发行包已在
-  `~/.gradle/wrapper/dists` 缓存，别升级 wrapper 版本，会重新下 200MB+。
-- **版本是配对锁死的，别单独升**：Gradle 8.14 / AGP 8.12.1 / Kotlin 2.2.20 /
-  KSP 2.2.20-2.0.4 / Compose BOM 2025.10.01 / haze 1.6.10。
-  Compose BOM 2026.x 是用 Kotlin 2.3~2.4 编的、haze 1.7+ 是用 Kotlin 2.3.20 编的，
-  配 Kotlin 2.2.20 都会报 "compiled with a newer version of Kotlin"。要升就整组一起升。
-- **compileSdk 36**（`android-36.1` 也装着，但 AGP 8.12 不认 minor SDK，别去指它）。
-- 连着的测试机是 **PJZ110（一加 Ace 3 Pro，ColorOS 16 / Android 16 / SDK 36）**，
+- **没有全局 gradle**，只有 wrapper。Gradle 9.7.1 的发行包已在
+  `~/.gradle/wrapper/dists` 缓存，别单独升级 wrapper 版本，会重新下 200MB+。
+- **版本配对锁死，别单独升**：Gradle 9.7.1 / AGP 9.4.1 / Kotlin 2.4.20 / KSP 2.3.12 /
+  Compose BOM 2026.09.00，**和设计库同一代**——它是 includeBuild 进来的，两边 AGP 不一致插件会被加载两次。
+  升级跟着设计库一起升（它的 CLAUDE.md 写着当前版本）。v0.2.0（2026-09-25）从 AGP 8.12 / Kotlin 2.2 整组升上来。
+  AGP 9 内置 Kotlin：Android 模块**不要再 apply `org.jetbrains.kotlin.android`**，
+  根工程 `apply false` 只是为了把 KGP 顶到上面那个版本；KSP 2.3 起版本号和 Kotlin 脱钩。
+- **设计库要和本仓库并排放在 `code/` 下**（`../coloros-ui-kit`）。`settings.gradle.kts` 从根目录往上找，
+  所以 `.claude/worktrees/<名字>/` 里的 worktree 也能构建；找不到会直接报错说放哪。
+- **compileSdk 37 / targetSdk 36 / minSdk 26**。compileSdk 跟设计库；targetSdk 没动，行为变更另议。
+- 连着的测试机是 **PJZ110（一加 Ace 3 Pro）**，2026-08 时是 ColorOS 16 / Android 16，现在是 ColorOS 17 / Android 17；
+  设计库的系统材质只有它上面看得到（模拟器上全是回退实色）。
   `adb` 在 `%LOCALAPPDATA%\Android\Sdk\platform-tools\adb.exe`，不在 PATH。
 - **Git Bash 会把 `adb` 的设备侧路径当本地路径转换掉**：
   `adb shell pm install /data/local/tmp/x.apk` 会变成 `C:/Program Files/...`，
@@ -350,8 +366,11 @@ OPPO 那边是 Android 16 原生 Live Updates，不需要这一套，见第五�
 
 ## 七、跑起来
 
+设计库要和本仓库并排放在 `code/` 下（`../coloros-ui-kit`）。
+
 ```bash
 export JAVA_HOME="/c/Program Files/Android/Android Studio/jbr"
+export JAVA_TOOL_OPTIONS='-Djdk.net.unixdomain.tmpdir=C:\Windows\Temp'   # Claude Code 沙箱里要，见第三节
 ./gradlew :core:domain:test          # 纯逻辑单测，最快，改核心逻辑必跑
 ./gradlew test                       # 全部单测
 ./gradlew :app:assembleDebug
@@ -362,20 +381,27 @@ export JAVA_HOME="/c/Program Files/Android/Android Studio/jbr"
 
 - 改了功能 / 命令 / 版本号 → **同一次改动**里更新 `README.md` 和 `更新记录.md`（倒序置顶，带日期+版本）。
 - 加了测试就把对应修复改回去跑一遍，确认它真的红——绿灯不等于有效。
-- 视觉相关的改动先看 `docs/设计规范.md`，别自己发明第二套配色。
+- 界面改动先看全局 `DESIGN.md` 和设计库的组件，再看 `docs/设计规范.md` 的项目覆盖，别自己发明第二套。
 - 动了和轻屿课表互通的格式，先回去读第六节；那些约束在编译期一条都拦不住。
-- **色值只在 `CadencePalette.kt`**（`internal`）。第二处是 `app/src/main/res/values*` 下的
-  三个颜色资源，那是 XML 读不到 Kotlin 常量的镜像（windowBackground、小组件预览底、
-  Glance 强调色），改一处必须改两处。业务代码只消费语义角色，不许临时调 Alpha 造状态色。
-- 改了色板跑 `:core:designsystem:test`：对比度门槛由它钉着，不是靠肉眼看。
-  三档文字（含三级）4.5、控件边界与焦点 3、`onSolid` 4.5、每个课程色上的字 4.5，
-  而且**每档文字要在全部"文字承载面"上逐一过**——只对 canvas 验一次的色板，
-  放到 `fill.control` 或某个 `subtle` 上正好会落在 4 出头那个"看着还行、实际不合格"的区间。
-- **半透明面按合成后的颜色验对比度**，不是按它自己的色值。悬浮条的材质 Alpha 因此
-  比全局默认厚（深 0.78 / 浅 0.72），`CadenceMaterialContrastTest` 连"全局默认值在这里
-  确实不成立"也一起钉住了。想调薄先换课程色板。
-- **Mobile 的设置组、属性组默认就该是 Card**（Inset Grouped：组标题在外、行在 Card 内）。
-  别再按旧版规范把它们摊平到 canvas 上。不用 Card 的是连续正文、长表格，
-  以及浮层内部——Sheet 已经是 `surfaceElevated`，`surface` 压上去浅色只有 1.005:1。
-- 主题对齐的规范版本记在 `CADENCE_DESIGN_SYSTEM_REVISION`。全局 `DESIGN.md` 顶上的
-  版本号变了就整套重过一遍，别只挑眼前一处改。
+- **十六进制只在 `CadencePalette.kt`（`internal`），而且只剩课程色板**。中性色、主题色、错误色一律取设计库，
+  `CourseColorContrastTest` 的「界面的中性色和主题色全部来自设计库」钉着。第二处是 `app/src/main/res/values*`
+  下的三个颜色资源（窗口底色、小组件预览底、小组件强调色），那是设计库 token 的 XML 镜像，改一处要改两处。
+  业务代码只消费语义角色，不许临时调 Alpha 造状态色。
+- 改了课程色板跑 `:core:designsystem:test`：每个课程色上的字、非本周空心块上的字都要 4.5，
+  **按合成后的颜色算**（库的文字色是黑 / 白叠透明度，空心块是 12% 的课程色）。
+  空心块上的字因此用正文色：次要色压在浅色的褐上只有 4.46。
+- **设置、详情是灰底白卡**（库的卡片分组），66% 的分组不写标题；**面板里放卡片要传 `grouped = true`**，
+  否则白卡放在白面板上看不出分组。卡片之间靠间距分开，不画线、不加阴影。
+  输入框自己带下划线，别放进卡片行（会和行间分割线叠成两道），放进 `CoCard`。
+- **功能多就分层**：一个来源的登录与同步、上课提醒、情侣课表、添加课程各是一个二级页（`SubPage`），
+  设置首页只显示当前值，别把它们摊回首页。二级页盖在主界面上，底下那层要 `clearAndSetSemantics`，
+  覆盖层吃掉没人要的手势（`SubPageLayer`）。
+- **库组件之外自己画的可点元素走 `Modifier.cadenceClickable`**，别裸用 `clickable`：
+  它给按压 12% 和焦点描边，而且按压反馈是第一次被按到才创建的 `Modifier.Node`——一页上百个课程块，
+  翻周时每块现做，不能每块先挂一个协程。
+- 面板里的「取消 / 完成」走 `LocalCoBottomSheetClose.current`，先播退场再回调；
+  对话框按钮点下去之后库会自己调 `onDismissRequest`，按钮里不用再把开关置 false。
+- 删除、导入覆盖、退出登录、断开这类动作先弹确认（标题是问句，按钮写具体动作，危险的标红），
+  后果写在对话框里，不写在列表项上。
+- 主题对齐的规范版本记在 `CADENCE_DESIGN_SYSTEM_REVISION`（当前 `2026.09.24-coloros17`）。
+  全局 `DESIGN.md` 顶上的版本号变了就整套重过一遍，别只挑眼前一处改。

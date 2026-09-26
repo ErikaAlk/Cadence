@@ -1,11 +1,7 @@
 package click.erikaalk.cadence.ui.timetable
 
-import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -14,20 +10,17 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -44,10 +37,8 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.layout.layout
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.style.TextAlign
@@ -59,20 +50,16 @@ import click.erikaalk.cadence.core.designsystem.R as DesignR
 import click.erikaalk.cadence.data.CadenceSettings
 import click.erikaalk.cadence.data.CoupleSettings
 import click.erikaalk.cadence.data.OffWeekMode
-import click.erikaalk.cadence.designsystem.CadenceBackdrop
+import click.erikaalk.cadence.designsystem.CadenceGap
 import click.erikaalk.cadence.designsystem.CadenceMotion
-import click.erikaalk.cadence.designsystem.CadenceRadius
-import click.erikaalk.cadence.designsystem.CadenceSpacing
+import click.erikaalk.cadence.designsystem.CadencePadding
+import click.erikaalk.cadence.designsystem.CadenceShape
 import click.erikaalk.cadence.designsystem.CadenceType
-import click.erikaalk.cadence.designsystem.FocusRingPlacement
+import click.erikaalk.cadence.designsystem.cadenceClickable
 import click.erikaalk.cadence.designsystem.cadenceColors
-import click.erikaalk.cadence.designsystem.cadenceFocusRing
-import click.erikaalk.cadence.designsystem.component.CadenceHeader
-import click.erikaalk.cadence.designsystem.component.CadenceIconButton
-import click.erikaalk.cadence.designsystem.component.CadencePageHeader
-import click.erikaalk.cadence.designsystem.component.EmptyState
-import click.erikaalk.cadence.designsystem.component.InlineBanner
-import click.erikaalk.cadence.designsystem.provideBackdrop
+import click.erikaalk.cadence.designsystem.component.CadenceIcon
+import click.erikaalk.cadence.designsystem.component.CadencePage
+import click.erikaalk.cadence.designsystem.component.CadenceText
 import click.erikaalk.cadence.domain.ActiveSessionResolver
 import click.erikaalk.cadence.domain.CourseAbbrev
 import click.erikaalk.cadence.domain.PartnerCover
@@ -84,21 +71,28 @@ import click.erikaalk.cadence.model.EffectiveSession
 import click.erikaalk.cadence.model.PartnerSchedule
 import click.erikaalk.cadence.model.Schedule
 import click.erikaalk.cadence.ui.detail.CourseDetailSheet
+import click.erikaalk.coloroskit.components.CoBarAction
+import click.erikaalk.coloroskit.components.CoButton
+import click.erikaalk.coloroskit.components.CoButtonSize
+import click.erikaalk.coloroskit.components.CoButtonType
+import click.erikaalk.coloroskit.components.CoEmptyState
+import click.erikaalk.coloroskit.tokens.CoTokens
 import java.time.DayOfWeek
 import java.time.LocalDate
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.filterNotNull
-import kotlinx.coroutines.launch
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import kotlin.math.abs
-
-/** Android 的触控下限。 */
-private val TOUCH_TARGET = 48.dp
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.launch
 
 private val CELL_HEIGHT = 56.dp
 private val PERIOD_COLUMN_WIDTH = 36.dp
 private val DAY_HEADER_HEIGHT = 44.dp
+private val TODAY_DOT = 4.dp
+
+/** 网格线：和库的卡片分割线同一根（0.33dp）。 */
+private val GRID_LINE = CoTokens.List.divider
 
 /** 还不知道作息有几节时，骨架先按这个数画格子。 */
 private const val SKELETON_PERIODS = 12
@@ -127,36 +121,28 @@ private val PERIOD_TIME = DateTimeFormatter.ofPattern("HH:mm")
 private fun gridScale(): Float = LocalDensity.current.fontScale.coerceIn(1f, 1.6f)
 
 /**
- * 课表页。整页优先给课程，不放统计、不放天气。
+ * 课表页。整页优先给课程，不放统计、不放天气。平铺内容，白底（全局 DESIGN.md 第 3 章）。
  *
- * 顶栏在这一页是**定态**：标题（第几周）常驻条里，材质一直不开。
- * 网格是在星期表头**下面**滚的，没有任何东西从条后面经过——那种情况下开一层材质
- * 只是白糊一道。所以 `materialAlpha` 恒 0、`titleFollow` 恒 1，这不是"没做"，
- * 是这一页本来就没有需要分隔的两层。
- *
- * 周次和日期不再单独占一块：条里写着第几周，星期表头每一列自己就带着日期，
- * 上面再挂一行「09-01 - 09-07」是同一件事说两遍。
+ * 顶栏是标准高度、不折叠：网格在星期表头**下面**滚，没有东西从顶栏后面经过，
+ * 大标题收起和背景模糊在这一页都无从谈起，所以 `scrolledPx` 恒为 0。
+ * 主题色在这一页只点一处：「今天」那一列。
  */
 @Composable
 fun TimetableScreen(
-    backdrop: CadenceBackdrop,
-    topInset: Dp,
-    bottomInset: Dp,
+    /** 底下给悬浮底栏让出的高度。 */
+    bottomExtra: Dp,
     onOpenSettings: () -> Unit,
-    /** 「去核对」开的那个弹窗住在根布局：它的 Scrim 要盖住悬浮导航。 */
+    /** 「去核对」开的那个弹窗住在根布局：设置页也要开它。 */
     onCheckCurrentWeek: () -> Unit,
 ) {
     val graph = LocalContext.current.graph
     val scope = rememberCoroutineScope()
-    val density = LocalDensity.current
+    val colors = cadenceColors
 
     val schedule by graph.repository.observeSchedule().collectAsStateWithLifecycle(initialValue = null)
     val settings by graph.settings.settings
         .collectAsStateWithLifecycle(initialValue = CadenceSettings())
     val partner by graph.couple.partner.collectAsStateWithLifecycle()
-
-    // 条高量出来，不拿常量算：系统字号放大时它会长高，照常量垫会让星期表头钻到条后面
-    var headerHeight by remember(topInset) { mutableStateOf(topInset + CadenceHeader.minHeight) }
 
     // 翻到第几周由分页器说了算，但顶栏要显示它，所以状态提到这一层。
     // 提上来的只有三个数，不提 lambda——把回调塞进 state 才是真的绕。
@@ -168,111 +154,94 @@ fun TimetableScreen(
     val couple = settings.couple
     val coupleOn = couple.showOnTimetable
     val shownPartner = partner?.takeIf { coupleOn }
+    val shown = week
+    val today = todayWeek
 
-    Box(Modifier.fillMaxSize()) {
-        // 采样源只包页面内容：顶栏和悬浮导航都在它外面，否则材质会采到自己
-        Box(Modifier.fillMaxSize().provideBackdrop(backdrop)) {
-            Column(Modifier.fillMaxSize().padding(top = headerHeight)) {
-                if (current != null && !settings.semesterConfirmed) {
-                    // 开学日期还没核对过。猜错的后果不是少一节课，是**整张表偏一周**——
-                    // 课程、教室、节次全对，只有周次错，自己很难发现。所以这条提示写足，
-                    // 并且点一下就能改掉。别为了"干净"把它去掉。
-                    InlineBanner(
-                        text = "开学日期没核对过，周次可能整体偏一周",
-                        actionLabel = "去核对",
-                        onClick = onCheckCurrentWeek,
-                        modifier = Modifier.padding(
-                            horizontal = CadenceSpacing.Padding.pageX,
-                            vertical = CadenceSpacing.Gap.control,
-                        ),
-                    )
-                }
-                when {
-                    // Loading：先把结构撑起来，数据到了不跳位、不闪
-                    current == null -> TimetableSkeleton(bottomInset)
+    val actions = buildList {
+        // 没连情侣课表就不长这个心，多一个永远关着的开关只会让人以为坏了。
+        // 实心 / 空心两个心配着颜色一起变，不让颜色单独承担开关状态；亮着时就用设置里 TA 那个颜色，和网格上的块对得上
+        if (partner != null) {
+            add(
+                CoBarAction(
+                    contentDescription = if (coupleOn) "收起 TA 的课" else "显示 TA 的课",
+                    onClick = { scope.launch { graph.settings.setCoupleShown(!coupleOn) } },
+                    icon = { tint ->
+                        CadenceIcon(
+                            if (coupleOn) DesignR.drawable.ic_cadence_heart else DesignR.drawable.ic_cadence_heart_outline,
+                            tint = if (coupleOn) colors.courseColor(couple.partnerColor) else tint,
+                        )
+                    },
+                ),
+            )
+        }
+        // 文字不用图标：「回到本周」没有约定俗成的字形，画个日历带勾谁也认不出来
+        if (shown != null && today != null && shown != today) {
+            add(CoBarAction(contentDescription = "回到本周", text = "回到本周", onClick = { jumpTo = today }))
+        }
+    }
 
-                    current.sessions.isEmpty() -> EmptyState(
-                        text = "还没有课程",
-                        actionLabel = "去设置添加",
-                        onAction = onOpenSettings,
-                        modifier = Modifier.padding(top = CadenceSpacing.Gap.section),
-                    )
+    CadencePage(
+        title = shown?.let { "第 $it 周" } ?: "课表",
+        scrolledPx = { 0f },
+        largeTitle = false,
+        grouped = false,
+        actions = actions,
+        bottomExtra = bottomExtra,
+    ) { padding ->
+        Column(Modifier.fillMaxSize().padding(top = padding.calculateTopPadding())) {
+            if (current != null && !settings.semesterConfirmed) {
+                // 开学日期还没核对过。猜错的后果不是少一节课，是**整张表偏一周**——
+                // 课程、教室、节次全对，只有周次错，自己很难发现。别为了"干净"把它去掉（不变量 10b）。
+                SemesterTip(onCheckCurrentWeek)
+            }
+            val bottomInset = padding.calculateBottomPadding()
+            when {
+                // Loading：先把结构撑起来，数据到了不跳位、不闪
+                current == null -> TimetableSkeleton(bottomInset)
 
-                    else -> TimetableContent(
-                        schedule = current,
-                        offWeekMode = settings.offWeekMode,
-                        partner = shownPartner,
-                        coupleColors = shownPartner?.let { CoupleColors(couple) },
-                        weekOffset = couple.weekOffset,
-                        bottomInset = bottomInset,
-                        jumpTo = jumpTo,
-                        onJumped = { jumpTo = null },
-                        onWeekChange = { shown, today -> week = shown; todayWeek = today },
-                    )
-                }
+                current.sessions.isEmpty() -> CoEmptyState(
+                    title = "暂无课程",
+                    subtitle = "登录教务系统同步课表，或者手动添加",
+                    actionText = "去设置",
+                    onAction = onOpenSettings,
+                    modifier = Modifier.fillMaxSize().padding(bottom = bottomInset),
+                )
+
+                else -> TimetableContent(
+                    schedule = current,
+                    offWeekMode = settings.offWeekMode,
+                    partner = shownPartner,
+                    coupleColors = shownPartner?.let { CoupleColors(couple) },
+                    weekOffset = couple.weekOffset,
+                    bottomInset = bottomInset,
+                    jumpTo = jumpTo,
+                    onJumped = { jumpTo = null },
+                    onWeekChange = { s, t -> week = s; todayWeek = t },
+                )
             }
         }
-
-        CadencePageHeader(
-            title = week?.let { "第 $it 周" } ?: "课表",
-            // 定态：这一页没有东西从条后面过，也没有会滚走的大标题
-            materialAlpha = { 0f },
-            titleFollow = { 1f },
-            backdrop = backdrop,
-            topInset = topInset,
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .onSizeChanged { headerHeight = with(density) { it.height.toDp() } },
-            // **永远传一个非空的 actions**，哪怕这一刻里面什么都不画：条靠"有没有按钮"
-            // 决定自己是 48 还是 56，而这两个按钮是跟着状态来去的（翻到别的周才有「回到本周」）。
-            // 传 null 会让条在 48 和 56 之间跳，整张网格跟着上下弹 8dp。
-            actions = {
-                // 没连情侣课表就不长这个心，多一个永远关着的开关只会让人以为坏了
-                if (partner != null) {
-                    CoupleToggle(
-                        on = coupleOn,
-                        colorIndex = couple.partnerColor,
-                        onClick = { scope.launch { graph.settings.setCoupleShown(!coupleOn) } },
-                    )
-                }
-                val shown = week
-                val today = todayWeek
-                if (shown != null && today != null && shown != today) {
-                    BackToTodayAction(onClick = { jumpTo = today })
-                }
-            },
-        )
     }
 }
 
-/**
- * 「回到本周」。
- *
- * 这一个是**文字**不是图标：条里另一个操作（情侣课表）有实心/空心一对现成的图形，
- * 「回到本周」没有任何约定俗成的字形，画个日历带勾谁也认不出来。
- * 命中区仍然按 48dp 起算，视觉上只是一行字。
- */
+/** 列表顶部的上下文提示条（全局 DESIGN.md 11.3）：一句话 + 一个动作。 */
 @Composable
-private fun BackToTodayAction(onClick: () -> Unit) {
-    val colors = cadenceColors
-    val interaction = remember { MutableInteractionSource() }
-    Text(
-        "回到本周",
-        style = CadenceType.button,
-        color = colors.accent.text,
-        modifier = Modifier
-            .cadenceFocusRing(interaction, CadenceRadius.smallShape)
-            .clip(CadenceRadius.smallShape)
-            .clickable(
-                interactionSource = interaction,
-                indication = LocalIndication.current,
-                role = Role.Button,
-                onClick = onClick,
-            )
-            .defaultMinSize(minWidth = TOUCH_TARGET, minHeight = TOUCH_TARGET)
-            .wrapContentSize(Alignment.Center)
-            .padding(horizontal = CadenceSpacing.Gap.inline),
-    )
+private fun SemesterTip(onCheck: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = CadencePadding.page, vertical = CadenceGap.inline),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(CadenceGap.group),
+    ) {
+        CadenceText(
+            "开学日期还没核对，周次可能整体偏一周",
+            style = CadenceType.secondary,
+            color = cadenceColors.textSecondary,
+            maxLines = 2,
+            modifier = Modifier.weight(1f),
+        )
+        CoButton("去核对", onClick = onCheck, type = CoButtonType.Secondary, size = CoButtonSize.Small)
+    }
 }
 
 @Composable
@@ -301,7 +270,7 @@ private fun TimetableContent(
     // 是两次 scroll，惯性一开始它就换成了 currentPage，惯性还在滑，下一周就开工了。
     // 顶栏的周次也跟它走：currentPage 在手指拖过半页时就变，换标题、长出「回到本周」都会挤进滑动中间那一帧。
     // 页码在 snapshotFlow 里读，**不在组合里读**，否则翻一页整个课表都要重组一遍。
-    // 起始是 null：切到课表页时头一帧只做眼前这一周，左右两周等底栏那段颜色过渡走完再做，
+    // 起始是 null：切到课表页时头一帧只做眼前这一周，左右两周等底栏那段过渡走完再做，
     // 别让三周挤在同一帧里、也别卡在动画中间。
     var restingPage by remember { mutableStateOf<Int?>(null) }
     LaunchedEffect(pager, todayWeek) {
@@ -309,7 +278,7 @@ private fun TimetableContent(
             pager.currentPage.takeIf { !pager.isScrollInProgress && pager.currentPageOffsetFraction == 0f }
         }.filterNotNull().collect {
             onWeekChange(it + 1, todayWeek)
-            if (restingPage == null) delay(CadenceMotion.IMMEDIATE.toLong())
+            if (restingPage == null) delay(CadenceMotion.SHORT.toLong())
             restingPage = it
         }
     }
@@ -367,40 +336,16 @@ private fun TimetableContent(
 @Composable
 private fun TimetableSkeleton(bottomInset: Dp) {
     val scale = gridScale()
+    val line = cadenceColors.divider
     DayHeaderRow(dates = emptyList(), today = LocalDate.now(), scale = scale, labels = emptyList())
-    Box(Modifier.fillMaxWidth().height(0.5.dp).background(cadenceColors.separator.subtle))
+    Box(Modifier.fillMaxWidth().height(GRID_LINE).background(line))
     Column(Modifier.fillMaxSize().padding(bottom = bottomInset)) {
         repeat(SKELETON_PERIODS) {
             Box(Modifier.fillMaxWidth().height(CELL_HEIGHT * scale)) {
-                Box(
-                    Modifier
-                        .align(Alignment.BottomStart)
-                        .fillMaxWidth()
-                        .height(0.5.dp)
-                        .background(cadenceColors.separator.subtle),
-                )
+                Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(GRID_LINE).background(line))
             }
         }
     }
-}
-
-/**
- * 「看不看 TA 的课」就摆在课表页顶栏上，一下点得到。
- *
- * 这个开关设置里也有一份，但真要用它的时刻是正看着课表、想把 TA 的课收掉的时候——
- * 那时还得翻两层设置就等于没有。实心/空心两个心配着颜色一起变，
- * 不让颜色单独承担开关状态。
- */
-@Composable
-private fun CoupleToggle(on: Boolean, colorIndex: Int, onClick: () -> Unit) {
-    val colors = cadenceColors
-    CadenceIconButton(
-        icon = if (on) DesignR.drawable.ic_cadence_heart else DesignR.drawable.ic_cadence_heart_outline,
-        contentDescription = if (on) "正在显示 TA 的课，点一下收起" else "显示 TA 的课",
-        onClick = onClick,
-        // 亮着时就用设置里 TA 那个颜色，和网格上的块对得上
-        tint = if (on) colors.courseColor(colorIndex) else colors.text.tertiary,
-    )
 }
 
 /** [labels] 与 [dates] 一一对应：校历改过的那天（放假、调休）用它替代日期。 */
@@ -427,18 +372,18 @@ private fun DayHeaderRow(dates: List<LocalDate>, today: LocalDate, scale: Float,
                 verticalArrangement = Arrangement.Center,
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    // 今天既有圆点也有颜色，不让颜色单独承担"哪天是今天"
+                    // 这一页唯一的主题色：今天。既有圆点也有颜色，不让颜色单独承担"哪天是今天"
                     if (isToday) {
-                        Box(Modifier.size(4.dp).clip(CircleShape).background(colors.accent.primary))
-                        Spacer(Modifier.width(3.dp))
+                        Box(Modifier.size(TODAY_DOT).clip(CircleShape).background(colors.accent))
+                        Spacer(Modifier.width(CadenceGap.related))
                     }
-                    Text(
+                    CadenceText(
                         name,
-                        style = CadenceType.gridDetail,
-                        color = if (isToday) colors.accent.text else colors.text.primary,
+                        style = CadenceType.gridTitle,
+                        color = if (isToday) colors.accentText else colors.textPrimary,
                     )
                 }
-                Text(label ?: dateText.orEmpty(), style = CadenceType.gridTime, color = colors.text.secondary)
+                CadenceText(label ?: dateText.orEmpty(), style = CadenceType.gridDetail, color = colors.textSecondary)
             }
         }
     }
@@ -477,7 +422,7 @@ private fun WeekPage(
             labels = dates.map { resolver.adjustmentOn(it)?.label },
         )
 
-        Box(Modifier.fillMaxWidth().height(0.5.dp).background(colors.separator.subtle))
+        Box(Modifier.fillMaxWidth().height(GRID_LINE).background(colors.divider))
 
         Box(Modifier.fillMaxSize()) {
             // 底部留出悬浮条的高度，最后一节课不会被压在底栏下面
@@ -497,20 +442,20 @@ private fun WeekPage(
                 }
             }
             // 这一周确实没课。网格照画，位置不跳，只在上面写一句。
-            // TA 有课就不算空——底下画着粉块却写"本周没有课程"，那是自相矛盾。
+            // TA 有课就不算空——底下画着粉块却写"本周无课程"，那是自相矛盾。
             if (visible.isEmpty() && partnerEntries.isEmpty()) {
-                Text(
-                    "本周没有课程",
+                CadenceText(
+                    "本周无课程",
                     style = CadenceType.secondary,
-                    color = colors.text.tertiary,
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .padding(top = CadenceSpacing.space10),
+                    color = colors.textSecondary,
+                    modifier = Modifier.align(Alignment.TopCenter).padding(top = EMPTY_WEEK_TOP),
                 )
             }
         }
     }
 }
+
+private val EMPTY_WEEK_TOP = 40.dp
 
 /**
  * 节次栏。**上下两个时间夹着节次号**，和兰大自己的课程表一个读法：
@@ -520,6 +465,7 @@ private fun WeekPage(
 @Composable
 private fun PeriodColumn(resolver: ActiveSessionResolver, maxPeriod: Int, scale: Float) {
     val periods = resolver.schedule.defaultPeriods
+    val colors = cadenceColors
     Column(Modifier.width(PERIOD_COLUMN_WIDTH * scale)) {
         (1..maxPeriod).forEach { n ->
             val start = periods.startOf(n)
@@ -540,7 +486,7 @@ private fun PeriodColumn(resolver: ActiveSessionResolver, maxPeriod: Int, scale:
                 verticalArrangement = Arrangement.Center,
             ) {
                 PeriodTime(start)
-                Text("$n", style = CadenceType.gridDetail, color = cadenceColors.text.secondary)
+                CadenceText("$n", style = CadenceType.gridNumber, color = colors.textPrimary)
                 PeriodTime(end)
             }
         }
@@ -549,10 +495,10 @@ private fun PeriodColumn(resolver: ActiveSessionResolver, maxPeriod: Int, scale:
 
 @Composable
 private fun PeriodTime(time: LocalTime?) {
-    Text(
+    CadenceText(
         time?.format(PERIOD_TIME).orEmpty(),
-        style = CadenceType.gridTime,
-        color = cadenceColors.text.tertiary,
+        style = CadenceType.gridDetail,
+        color = cadenceColors.textSecondary,
         textAlign = TextAlign.Center,
     )
 }
@@ -581,7 +527,7 @@ private fun DayColumn(
         assignLanes(cover.map { Span(it.entry.session.id, it.entry.startPeriod, it.entry.endPeriod) })
     }
     val cell = CELL_HEIGHT * scale
-    val separator = cadenceColors.separator.subtle
+    val line = cadenceColors.divider
 
     Box(
         modifier
@@ -590,8 +536,8 @@ private fun DayColumn(
             // 那样一页七列要多出七十多个布局节点，翻到新的一周就得多做七十多份
             .drawBehind {
                 val step = cell.toPx()
-                val line = Size(size.width, 0.5.dp.toPx())
-                for (n in 1 until maxPeriod) drawRect(separator, topLeft = Offset(0f, step * n), size = line)
+                val size = Size(size.width, GRID_LINE.toPx())
+                for (n in 1 until maxPeriod) drawRect(line, topLeft = Offset(0f, step * n), size = size)
             },
     ) {
         mine.forEach { entry ->
@@ -662,11 +608,7 @@ private fun BoxScope.PartnerBlock(
     val colors = cadenceColors
     val entry = cover.entry
     val session = entry.session
-    val background = colors.courseColor(colorIndex)
     val onBackground = colors.onCourseColor(colorIndex)
-    val interaction = remember { MutableInteractionSource() }
-    val focused by interaction.collectIsFocusedAsState()
-    val shape = CadenceRadius.smallShape
 
     val label = buildString {
         append("TA 的课，").append(session.name)
@@ -686,46 +628,30 @@ private fun BoxScope.PartnerBlock(
             .laneOffset(lane)
             .offset(y = cell * (entry.startPeriod - 1))
             .height(cell * (entry.endPeriod - entry.startPeriod + 1))
-            .padding(CadenceSpacing.gridGap / 2)
-            .cadenceFocusRing(
-                focused = focused && onClick != null,
-                shape = shape,
-                colors = colors,
-                placement = FocusRingPlacement.Inside,
-                onColoredSurface = true,
-            )
-            .clip(shape)
-            .background(background)
-            .then(
-                if (onClick != null) {
-                    Modifier.clickable(
-                        interactionSource = interaction,
-                        indication = null,
-                        role = Role.Button,
-                        onClick = onClick,
-                    )
-                } else {
-                    Modifier
-                },
-            )
-            .padding(horizontal = 3.dp, vertical = 2.dp)
+            .padding(CadenceGap.grid / 2)
+            .clip(CadenceShape.block)
+            .background(colors.courseColor(colorIndex))
+            .then(if (onClick != null) Modifier.cadenceClickable(onClick) else Modifier)
+            .padding(horizontal = BLOCK_PADDING_H, vertical = BLOCK_PADDING_V)
             .clearAndSetSemantics { contentDescription = label },
     ) {
         Column {
             // 课名占满格子里所有能用的行。**不设 maxLines**：格子有 2-4 节高时
             // 下面空着一大片、课名却截成「高等⋯」，那一格就白画了。
             // 谁的课由颜色说，不再在课名前挂「TA · 」——四个字换不来一行课名。
-            Text(
+            CadenceText(
                 CourseAbbrev.of(session.name),
                 style = CadenceType.gridTitle,
                 color = onBackground,
+                maxLines = Int.MAX_VALUE,
                 overflow = TextOverflow.Clip,
             )
             session.location?.takeIf { it.isNotBlank() }?.let {
-                Text(
+                CadenceText(
                     CourseAbbrev.place(it),
                     style = CadenceType.gridDetail,
                     color = onBackground,
+                    maxLines = Int.MAX_VALUE,
                     overflow = TextOverflow.Clip,
                 )
             }
@@ -744,17 +670,12 @@ private fun BoxScope.CourseBlock(
     onClick: () -> Unit,
 ) {
     val colors = cadenceColors
-    val shape = CadenceRadius.smallShape
-    val interaction = remember { MutableInteractionSource() }
-    val focused by interaction.collectIsFocusedAsState()
+    val shape = CadenceShape.block
 
     // 本周实心、非本周空心。只靠颜色深浅区分不够——真机上淡色实心块照样像"这周有课"。
-    val background = if (active) {
-        colors.courseColor(colorIndex)
-    } else {
-        colors.dimmedCourseFill(colorIndex)
-    }
-    val onBackground = if (active) colors.onCourseColor(colorIndex) else colors.text.secondary
+    // 空心块上的字用正文色：次要色压在浅色的褐上只有 4.46:1（CourseColorContrastTest 钉着）
+    val background = if (active) colors.courseColor(colorIndex) else colors.dimmedCourseFill(colorIndex)
+    val onBackground = if (active) colors.onCourseColor(colorIndex) else colors.textPrimary
 
     val label = buildString {
         if (!active) append("非本周，")
@@ -771,27 +692,13 @@ private fun BoxScope.CourseBlock(
             .laneOffset(lane)
             .offset(y = cell * (session.startPeriod - 1))
             .height(cell * session.periodCount)
-            .padding(CadenceSpacing.gridGap / 2)
-            // 焦点环画在块里面：往外扩会压住相邻两格的课。彩色填充上走双色环，
-            // 内圈那道浅色把课程色和外圈分开——单色环压在同色系的块上分不出边界。
-            .cadenceFocusRing(
-                focused = focused,
-                shape = shape,
-                colors = colors,
-                placement = FocusRingPlacement.Inside,
-                onColoredSurface = active,
-            )
+            .padding(CadenceGap.grid / 2)
             .clip(shape)
             .background(background)
-            .then(
-                if (!active) {
-                    Modifier.border(1.dp, colors.dimmedCourseStroke(colorIndex), shape)
-                } else {
-                    Modifier
-                },
-            )
-            .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick)
-            .padding(horizontal = 3.dp, vertical = 2.dp)
+            .then(if (!active) Modifier.border(DIM_STROKE, colors.dimmedCourseStroke(colorIndex), shape) else Modifier)
+            // 按压蒙层和焦点描边都画在块里面：往外扩会压住相邻两格的课
+            .cadenceClickable(onClick)
+            .padding(horizontal = BLOCK_PADDING_H, vertical = BLOCK_PADDING_V)
             // **整块只留一个语义节点**：label 已经把课名、节次、地点、教师念全了，块里那两行字
             // 再各算一个节点纯属重复。只要开着任何无障碍服务（ColorOS 自带的 scengine、GKD 这类
             // 跳广告工具都算），滑动时节点树每帧都要重算，一页一百多个节点能占掉一帧的一半。
@@ -800,23 +707,29 @@ private fun BoxScope.CourseBlock(
     ) {
         Column {
             // 网格里写简称，详情页和提醒仍是全名，见 [CourseAbbrev]
-            Text(
+            CadenceText(
                 CourseAbbrev.of(session.course.shownName),
                 style = CadenceType.gridTitle,
                 color = onBackground,
+                maxLines = Int.MAX_VALUE,
                 overflow = TextOverflow.Clip,
             )
             session.location?.takeIf { it.isNotBlank() }?.let {
-                Text(
+                CadenceText(
                     CourseAbbrev.place(it),
                     style = CadenceType.gridDetail,
                     color = onBackground,
+                    maxLines = Int.MAX_VALUE,
                     overflow = TextOverflow.Clip,
                 )
             }
         }
     }
 }
+
+private val BLOCK_PADDING_H = 3.dp
+private val BLOCK_PADDING_V = 2.dp
+private val DIM_STROKE = 1.dp
 
 /** 把并排的第 n 条推到自己的位置上。 */
 private fun Modifier.laneOffset(lane: LanePosition): Modifier = layout { measurable, constraints ->

@@ -1,0 +1,78 @@
+package click.erikaalk.cadence.ui
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
+import click.erikaalk.cadence.designsystem.CadenceMotion
+import click.erikaalk.cadence.designsystem.LocalReducedMotion
+import click.erikaalk.coloroskit.components.CoSnackBarState
+
+/** 二级页。只有一层：都是从设置页点进去的，里面不再往下跳。 */
+sealed interface SubPage {
+    /** 一个教务来源的登录与同步。 */
+    data class Source(val sourceId: String) : SubPage
+    data object Reminders : SubPage
+    data object Couple : SubPage
+    data object ManualCourse : SubPage
+}
+
+/**
+ * 整个 App 共用一条 Snackbar（设计库 `CoSnackBarHost`，在根布局最上层，浮在悬浮底栏之上）。
+ * 做成 CompositionLocal 而不是一路传参：每一页、每个面板都要报「已 X」「X 失败」，
+ * 而它们谁也不关心 Snackbar 放在哪。
+ */
+val LocalSnackBar = staticCompositionLocalOf<CoSnackBarState> { error("LocalSnackBar 没有在根布局提供") }
+
+/**
+ * 二级页的进出（COUI 的 Activity 转场，设计库 spec 07 §7）：新页从右侧整屏推入 350ms，
+ * 返回时向右整屏退出。开了「减少动态」只剩淡入淡出。
+ *
+ * 退场动画还在播的时候 [page] 已经是 null 了，所以留住最后一个非空值给它画完，
+ * 否则「返回」会先闪一下空白再滑走。
+ * ponytail: 旧页让位（左移 30%、压暗到半透明）没做，底下那页原地不动；要做就把底层接上同一个进度。
+ */
+@Composable
+fun SubPageLayer(page: SubPage?, content: @Composable (SubPage) -> Unit) {
+    val reduced = LocalReducedMotion.current
+    var last by remember { mutableStateOf(page) }
+    if (page != null) last = page
+    AnimatedVisibility(
+        visible = page != null,
+        enter = if (reduced) {
+            fadeIn(tween(CadenceMotion.PAGE))
+        } else {
+            slideInHorizontally(tween(CadenceMotion.PAGE, easing = CadenceMotion.PageEnter)) { it }
+        },
+        exit = if (reduced) {
+            fadeOut(tween(CadenceMotion.PAGE))
+        } else {
+            slideOutHorizontally(tween(CadenceMotion.PAGE, easing = CadenceMotion.PageExit)) { it }
+        },
+    ) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                // 手势先给里面的内容，剩下没人要的在这里吃掉，不然会穿透到底下那一页
+                .pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        while (true) awaitPointerEvent().changes.forEach { it.consume() }
+                    }
+                },
+        ) {
+            last?.let { content(it) }
+        }
+    }
+}

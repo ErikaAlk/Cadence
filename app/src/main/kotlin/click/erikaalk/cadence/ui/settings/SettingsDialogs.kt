@@ -1,128 +1,104 @@
 package click.erikaalk.cadence.ui.settings
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
-import click.erikaalk.cadence.CadenceGraph
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import click.erikaalk.cadence.designsystem.CadenceBackdrop
-import click.erikaalk.cadence.designsystem.CadenceRadius
-import click.erikaalk.cadence.designsystem.CadenceSpacing
+import click.erikaalk.cadence.CadenceGraph
+import click.erikaalk.cadence.designsystem.CadenceGap
+import click.erikaalk.cadence.designsystem.CadencePadding
 import click.erikaalk.cadence.designsystem.CadenceType
-import click.erikaalk.cadence.designsystem.component.CadenceDialog
-import click.erikaalk.cadence.designsystem.component.ChoiceRow
-import click.erikaalk.cadence.designsystem.component.PrimaryButton
 import click.erikaalk.cadence.designsystem.cadenceColors
+import click.erikaalk.cadence.designsystem.component.CadenceFooter
+import click.erikaalk.cadence.designsystem.component.CadenceText
 import click.erikaalk.cadence.domain.ActiveSessionResolver
 import click.erikaalk.cadence.domain.TeachingWeeks
 import click.erikaalk.cadence.graph
-import click.erikaalk.cadence.model.Semester
 import click.erikaalk.cadence.model.NormalizedSchedule
+import click.erikaalk.cadence.model.Semester
 import click.erikaalk.cadence.provider.ProviderDebug
 import click.erikaalk.cadence.provider.ProviderError
 import click.erikaalk.cadence.provider.ProviderLog
 import click.erikaalk.cadence.provider.ProviderResult
-import java.io.File
 import click.erikaalk.cadence.provider.lzu.LzuProvider
+import click.erikaalk.coloroskit.components.CoAlertDialog
+import click.erikaalk.coloroskit.components.CoBarAction
+import click.erikaalk.coloroskit.components.CoBottomSheet
+import click.erikaalk.coloroskit.components.CoCard
+import click.erikaalk.coloroskit.components.CoDialogButton
+import click.erikaalk.coloroskit.components.CoDialogButtonRole
+import click.erikaalk.coloroskit.components.CoNumberPicker
+import click.erikaalk.coloroskit.components.CoPanelTitleBar
+import click.erikaalk.coloroskit.components.CoSegmentedButton
+import click.erikaalk.coloroskit.components.CoTextField
+import click.erikaalk.coloroskit.components.LocalCoBottomSheetClose
+import click.erikaalk.coloroskit.tokens.CoTokens
+import java.io.File
+import java.time.LocalDate
+import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.time.LocalDate
-import java.util.UUID
 
 /**
- * 学期设置。教学周全靠它算，所以放在设置页显眼位置。
- *
- * 走双层材质的短决定弹窗（[CadenceDialog]）：三个字段一个保存，没有第二条路。
- * 取消由标题行那个 × 承担，不再单独排一个按钮——两个并排的文字按钮里
- * 「取消」和「保存」看着一样重，用户得读完才知道该点哪个。
+ * 学期设置。教学周全靠它算。三个字段一起提交：面板顶栏「取消 / 完成」（全局 DESIGN.md 11.2），
+ * 校验失败写在对应输入框下面。
  */
 @Composable
-fun SemesterDialog(visible: Boolean, backdrop: CadenceBackdrop, onDismiss: () -> Unit) {
+fun SemesterSheet(onDismiss: () -> Unit) {
     val graph = LocalContext.current.graph
-    val colors = cadenceColors
     val scope = rememberCoroutineScope()
 
+    var loaded by remember { mutableStateOf(false) }
     var startDate by remember { mutableStateOf("") }
     var totalWeeks by remember { mutableStateOf("") }
     var name by remember { mutableStateOf("") }
-    var error by remember { mutableStateOf<String?>(null) }
+    var dateError by remember { mutableStateOf<String?>(null) }
+    var weeksError by remember { mutableStateOf<String?>(null) }
 
     // 每次打开都重读一遍：上一次关掉之后用户可能同步过，界面上的值不该是旧的
-    LaunchedEffect(visible) {
-        if (!visible) return@LaunchedEffect
+    LaunchedEffect(Unit) {
         val current = graph.repository.activeSemester()
         startDate = current?.firstMonday?.toString() ?: LocalDate.now().toString()
         totalWeeks = current?.totalWeeks?.toString() ?: CadenceGraph.DEFAULT_TOTAL_WEEKS.toString()
         name = current?.name ?: "当前学期"
-        error = null
+        loaded = true
     }
 
-    CadenceDialog(visible = visible, onDismiss = onDismiss, title = "学期", backdrop = backdrop) {
-        OutlinedTextField(
-            value = name,
-            onValueChange = { name = it },
-            label = { Text("名称") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth().padding(top = CadenceSpacing.Gap.control),
-        )
-        OutlinedTextField(
-            value = startDate,
-            onValueChange = { startDate = it; error = null },
-            label = { Text("开学日期 2026-09-07") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth().padding(top = CadenceSpacing.space2),
-        )
-        OutlinedTextField(
-            value = totalWeeks,
-            onValueChange = { totalWeeks = it; error = null },
-            label = { Text("总周数") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth().padding(top = CadenceSpacing.space2),
-        )
-        error?.let {
-            Text(
-                it,
-                style = CadenceType.secondary,
-                color = colors.semantic.error.text,
-                modifier = Modifier.padding(top = CadenceSpacing.space2),
-            )
-        }
-        PrimaryButton(
-            text = "保存",
-            modifier = Modifier.padding(top = CadenceSpacing.Gap.group),
-            onClick = {
+    CoBottomSheet(onDismissRequest = onDismiss, grouped = true) {
+        val close = LocalCoBottomSheetClose.current
+        CoPanelTitleBar(
+            "学期",
+            dismiss = CoBarAction("取消", onClick = close, text = "取消"),
+            confirm = CoBarAction("完成", text = "完成", enabled = loaded, onClick = {
                 val date = runCatching { LocalDate.parse(startDate.trim()) }.getOrNull()
                 val weeks = totalWeeks.trim().toIntOrNull()
-                if (date == null) {
-                    error = "日期格式应为 2026-09-07"
-                    return@PrimaryButton
-                }
-                if (weeks == null || weeks !in 1..60) {
-                    error = "总周数应在 1 到 60 之间"
-                    return@PrimaryButton
-                }
+                dateError = "格式如 2026-09-07".takeIf { date == null }
+                weeksError = "请输入 1～60".takeIf { weeks == null || weeks !in 1..60 }
+                if (date == null || weeks == null || weeksError != null) return@CoBarAction
                 scope.launch {
                     val current = graph.repository.activeSemester()
                     graph.repository.setActiveSemester(
@@ -138,10 +114,31 @@ fun SemesterDialog(visible: Boolean, backdrop: CadenceBackdrop, onDismiss: () ->
                     )
                     graph.settings.setSemesterConfirmed(true)
                     graph.postCommit.onScheduleChanged()
-                    onDismiss()
+                    close()
                 }
-            },
+            }),
         )
+        Column(Modifier.imePadding().padding(bottom = CadencePadding.listBottom)) {
+            CoCard(contentPadding = PaddingValues(horizontal = CoTokens.List.paddingH)) {
+                CoTextField(name, { name = it }, label = "名称")
+                CoTextField(
+                    startDate,
+                    { startDate = it; dateError = null },
+                    label = "开学日期",
+                    error = dateError,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Next),
+                )
+                CoTextField(
+                    totalWeeks,
+                    { totalWeeks = it; weeksError = null },
+                    label = "总周数",
+                    error = weeksError,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+                )
+            }
+            // 开学日期填的是第 1 周的哪一天都行，程序会取那一周的周一
+            CadenceFooter("教学周从开学日期所在那一周的周一算起")
+        }
     }
 }
 
@@ -151,70 +148,55 @@ fun SemesterDialog(visible: Boolean, backdrop: CadenceBackdrop, onDismiss: () ->
  * 教务系统上当前周次是直接写着的，开学日期却要自己往回数一遍——
  * 让用户填前者，错得少得多。首次启动那个"本周一"猜出来的开学日期
  * 就是这么错的：课程、教室、节次全对，整张表偏一周，很难自己看出来。
+ *
+ * 学期外（还没开学、或者已经放假）根本没有"本周是第几周"这个答案。
+ * 硬让用户从列表里选一个，反算出来的开学日期只会更歪——真机上就差点这么把
+ * 已经调对的 08-31 设回 08-24。这种时候转去改开学日期（[onPickDate]）。
  */
 @Composable
-fun CurrentWeekDialog(visible: Boolean, backdrop: CadenceBackdrop, onDismiss: () -> Unit) {
+fun CurrentWeekDialog(onDismiss: () -> Unit, onPickDate: () -> Unit) {
     val graph = LocalContext.current.graph
     val scope = rememberCoroutineScope()
 
-    val schedule by graph.repository.observeSchedule()
-        .collectAsStateWithLifecycle(initialValue = null)
-    val current = schedule
-    val semester = current?.semester
+    val schedule by graph.repository.observeSchedule().collectAsStateWithLifecycle(initialValue = null)
+    val current = schedule ?: return
+    val semester = current.semester
     val today = LocalDate.now()
-    val shownWeek = remember(current) {
-        current?.let { ActiveSessionResolver(it).teachingWeekOf(today) }
-    }
-
-    // 学期外（还没开学、或者已经放假）根本没有"本周是第几周"这个答案。
-    // 硬让用户从列表里选一个，反算出来的开学日期只会更歪——真机上就差点这么把
-    // 已经调对的 08-31 设回 08-24。这种时候直接改日期。
+    val shownWeek = remember(current) { ActiveSessionResolver(current).teachingWeekOf(today) }
     if (semester == null || shownWeek == null) {
-        SemesterDialog(visible = visible, backdrop = backdrop, onDismiss = onDismiss)
+        LaunchedEffect(Unit) { onPickDate() }
         return
     }
 
-    CadenceDialog(
-        visible = visible,
-        onDismiss = onDismiss,
+    var week by remember(shownWeek) { mutableIntStateOf(shownWeek) }
+    CoAlertDialog(
+        onDismissRequest = onDismiss,
         title = "本周是第几周",
-        backdrop = backdrop,
+        buttons = listOf(
+            CoDialogButton("取消") {},
+            CoDialogButton("完成", CoDialogButtonRole.Recommended) {
+                scope.launch {
+                    graph.repository.setActiveSemester(semester.copy(startDate = TeachingWeeks.firstMondayFor(today, week)))
+                    graph.settings.setSemesterConfirmed(true)
+                    graph.postCommit.onScheduleChanged()
+                }
+            },
+        ),
     ) {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .heightIn(max = WEEK_LIST_MAX_HEIGHT)
-                .verticalScroll(rememberScrollState()),
-        ) {
-            (1..semester.totalWeeks).forEach { week ->
-                ChoiceRow(
-                    "第 $week 周",
-                    selected = week == shownWeek,
-                    onSelect = {
-                        scope.launch {
-                            graph.repository.setActiveSemester(
-                                semester.copy(
-                                    startDate = TeachingWeeks.firstMondayFor(today, week),
-                                ),
-                            )
-                            graph.settings.setSemesterConfirmed(true)
-                            graph.postCommit.onScheduleChanged()
-                            onDismiss()
-                        }
-                    },
-                )
-            }
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            CoNumberPicker(
+                value = week,
+                onValueChange = { week = it },
+                range = 1..semester.totalWeeks,
+                format = { "第 $it 周" },
+                modifier = Modifier.width(WEEK_PICKER_WIDTH),
+            )
         }
     }
 }
 
-/**
- * 周次列表最多这么高，超了自己滚。
- *
- * 面板是短决定弹窗，不该长成半页——19 周就是 19 行 48dp，不封顶会顶到屏幕两端。
- * 封顶之后弹窗仍然是"打断一下"的尺寸，滚动条也告诉用户下面还有。
- */
-private val WEEK_LIST_MAX_HEIGHT = 320.dp
+/** 「第 19 周」在 20dp 的选中字号下要这么宽，库的默认 64dp 放不下。 */
+private val WEEK_PICKER_WIDTH = 120.dp
 
 /**
  * 解析诊断（设计需求 §42）。
@@ -227,38 +209,35 @@ private val WEEK_LIST_MAX_HEIGHT = 320.dp
 fun DiagnosticsDialog(onDismiss: () -> Unit) {
     val context = LocalContext.current
     val graph = context.graph
-    val colors = cadenceColors
     var report by remember { mutableStateOf("正在读取课表页面…") }
 
     LaunchedEffect(Unit) {
         report = withContext(Dispatchers.IO) { buildReport(graph, context.filesDir) }
     }
 
-    AlertDialog(
+    CoAlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("解析诊断") },
-        text = {
-            Column(
-                Modifier
-                    .verticalScroll(rememberScrollState())
-                    .clip(CadenceRadius.smallShape)
-                    .background(colors.surfaceSunken)
-                    .border(0.5.dp, colors.separator.subtle, CadenceRadius.smallShape)
-                    .padding(CadenceSpacing.space3),
-            ) {
-                Text(report, style = CadenceType.mono, color = colors.text.primary)
-            }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("关闭", color = colors.accent.text) } },
-        containerColor = colors.surfaceElevated,
-        modifier = Modifier.padding(vertical = 24.dp),
-    )
+        title = "解析诊断",
+        buttons = listOf(CoDialogButton("关闭") {}),
+    ) {
+        Column(
+            Modifier
+                .heightIn(max = REPORT_MAX_HEIGHT)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = CoTokens.Dialog.paddingH),
+        ) {
+            CadenceText(report, style = CadenceType.mono, color = cadenceColors.textPrimary, maxLines = Int.MAX_VALUE)
+        }
+    }
 }
+
+/** 对话框是"打断一下"的尺寸，报告再长也自己滚，不顶满屏幕。 */
+private val REPORT_MAX_HEIGHT = 360.dp
 
 private suspend fun buildReport(graph: CadenceGraph, filesDir: File): String {
     val providerId = LzuProvider.PROVIDER_ID
     val provider = graph.registry[providerId] ?: return "没有找到 Provider"
-    val session = graph.authStore.load(providerId) ?: return "还没有登录"
+    val session = graph.authStore.load(providerId) ?: return "未登录"
 
     ProviderLog.clearRecent()
     val report = describe(provider.fetchSchedule(session))
@@ -324,14 +303,14 @@ private fun describe(result: ProviderResult<NormalizedSchedule>): String {
 }
 
 /**
- * 连接坚果云，和对方的轻屿课表对上。
+ * 连接坚果云，和对方的轻屿课表对上。多字段表单，面板顶栏「取消 / 连接」。
  *
  * 两台设备**必须选不同的槽位**：选同一个的后果不是报错，而是各自覆盖对方的文件、
  * 再把自己的课表当成"TA 的课表"读回来——看起来一切正常，只是两个人的课一模一样。
- * 所以这一项是显式选的，不给默认猜。
+ * 所以这一项是显式选的，不给默认猜；后果写在它下面。
  */
 @Composable
-fun CoupleConnectDialog(onDismiss: () -> Unit, onConnected: () -> Unit) {
+fun CoupleConnectSheet(onDismiss: () -> Unit, onConnected: () -> Unit) {
     val graph = LocalContext.current.graph
     val colors = cadenceColors
     val scope = rememberCoroutineScope()
@@ -339,9 +318,11 @@ fun CoupleConnectDialog(onDismiss: () -> Unit, onConnected: () -> Unit) {
     var user by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var myName by remember { mutableStateOf("") }
-    var slot by remember { mutableStateOf(1) }
+    var slot by remember { mutableIntStateOf(1) }
     var busy by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
+    var userError by remember { mutableStateOf<String?>(null) }
+    var passwordError by remember { mutableStateOf<String?>(null) }
+    var failure by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
         val current = graph.settings.current().couple
@@ -350,83 +331,75 @@ fun CoupleConnectDialog(onDismiss: () -> Unit, onConnected: () -> Unit) {
         slot = current.slot
     }
 
-    AlertDialog(
-        onDismissRequest = { if (!busy) onDismiss() },
-        title = { Text("连接坚果云") },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                Text(
-                    "密码用坚果云「账户信息 → 安全选项 → 添加应用密码」生成的那串，不是账号密码。",
-                    style = CadenceType.secondary,
-                    color = colors.text.secondary,
-                    modifier = Modifier.padding(bottom = CadenceSpacing.space3),
-                )
-                OutlinedTextField(
-                    value = user,
-                    onValueChange = { user = it; error = null },
-                    label = { Text("坚果云账号（邮箱）") },
-                    singleLine = true,
-                    enabled = !busy,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = password,
-                    onValueChange = { password = it; error = null },
-                    label = { Text("应用密码") },
-                    singleLine = true,
-                    enabled = !busy,
-                    visualTransformation = PasswordVisualTransformation(),
-                    modifier = Modifier.fillMaxWidth().padding(top = CadenceSpacing.space2),
-                )
-                OutlinedTextField(
-                    value = myName,
-                    onValueChange = { myName = it },
-                    label = { Text("我的名字（TA 那边看到的）") },
-                    singleLine = true,
-                    enabled = !busy,
-                    modifier = Modifier.fillMaxWidth().padding(top = CadenceSpacing.space2),
-                )
-                Text(
-                    "两个人必须选不同的槽位，选重了会互相覆盖课表。",
-                    style = CadenceType.secondary,
-                    color = colors.text.secondary,
-                    modifier = Modifier.padding(top = CadenceSpacing.space3),
-                )
-                ChoiceRow("我是 1 号", selected = slot == 1, enabled = !busy, onSelect = { slot = 1 })
-                ChoiceRow("我是 2 号", selected = slot == 2, enabled = !busy, onSelect = { slot = 2 })
-                error?.let {
-                    Text(
-                        it,
-                        style = CadenceType.secondary,
-                        color = colors.semantic.error.text,
-                        modifier = Modifier.padding(top = CadenceSpacing.space2),
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(
-                enabled = !busy,
-                onClick = {
-                    if (user.isBlank() || password.isBlank()) {
-                        error = "账号和应用密码都要填"
-                        return@TextButton
-                    }
-                    busy = true
-                    scope.launch {
-                        val failure = graph.couple.connect(user, password, slot, myName)
-                        busy = false
-                        if (failure != null) {
-                            error = failure
-                            return@launch
-                        }
+    CoBottomSheet(onDismissRequest = onDismiss, grouped = true) {
+        val close = LocalCoBottomSheetClose.current
+        CoPanelTitleBar(
+            "连接坚果云",
+            dismiss = CoBarAction("取消", onClick = close, text = "取消", enabled = !busy),
+            confirm = CoBarAction(if (busy) "正在连接" else "连接", text = if (busy) "正在连接…" else "连接", enabled = !busy, onClick = {
+                userError = "请输入坚果云账号".takeIf { user.isBlank() }
+                passwordError = "请输入应用密码".takeIf { password.isBlank() }
+                if (userError != null || passwordError != null) return@CoBarAction
+                busy = true
+                failure = null
+                scope.launch {
+                    val result = graph.couple.connect(user, password, slot, myName)
+                    busy = false
+                    if (result != null) {
+                        failure = result
+                    } else {
                         onConnected()
-                        onDismiss()
+                        close()
                     }
-                },
-            ) { Text(if (busy) "连接中…" else "连接", color = colors.accent.text) }
-        },
-        dismissButton = { TextButton(onClick = onDismiss, enabled = !busy) { Text("取消") } },
-        containerColor = colors.surfaceElevated,
-    )
+                }
+            }),
+        )
+        Column(Modifier.imePadding().verticalScroll(rememberScrollState()).padding(bottom = CadencePadding.listBottom)) {
+            CoCard(contentPadding = PaddingValues(horizontal = CoTokens.List.paddingH)) {
+                CoTextField(
+                    user,
+                    { user = it; userError = null },
+                    label = "坚果云账号（邮箱）",
+                    error = userError,
+                    enabled = !busy,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Next),
+                )
+                CoTextField(
+                    password,
+                    { password = it; passwordError = null },
+                    label = "应用密码",
+                    error = passwordError,
+                    enabled = !busy,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Next),
+                    visualTransformation = PasswordVisualTransformation(),
+                )
+                CoTextField(myName, { myName = it }, label = "我的名字（TA 那边看到的）", enabled = !busy)
+            }
+            // 不写这一句几乎必然填成登录密码，然后 401
+            CadenceFooter("应用密码在坚果云网页版“账户信息 - 安全选项”里生成，不是登录密码")
+            failure?.let {
+                CadenceText(
+                    it,
+                    style = CadenceType.caption,
+                    color = colors.error,
+                    maxLines = 3,
+                    modifier = Modifier.padding(start = CadencePadding.text, end = CadencePadding.text, top = CadenceGap.related),
+                )
+            }
+
+            CadenceText(
+                "我的槽位",
+                style = CadenceType.groupTitle,
+                color = colors.textSecondary,
+                modifier = Modifier.padding(start = CadencePadding.text, top = CoTokens.List.groupTop + CoTokens.List.categoryMarginV, bottom = CoTokens.List.categoryMarginV),
+            )
+            CoSegmentedButton(
+                items = listOf("1 号", "2 号"),
+                selectedIndex = slot - 1,
+                onSelect = { if (!busy) slot = it + 1 },
+                modifier = Modifier.fillMaxWidth().padding(horizontal = CadencePadding.page),
+            )
+            CadenceFooter("两台手机要选不同的槽位，选成同一个会互相覆盖课表")
+        }
+    }
 }
