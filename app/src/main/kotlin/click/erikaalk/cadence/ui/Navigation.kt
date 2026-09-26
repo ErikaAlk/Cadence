@@ -20,6 +20,7 @@ import click.erikaalk.cadence.designsystem.CadenceMotion
 import click.erikaalk.cadence.designsystem.LocalReducedMotion
 import click.erikaalk.coloroskit.components.CoSnackBarState
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 /** 二级页。只有一层：都是从设置页点进去的，里面不再往下跳。 */
@@ -41,8 +42,15 @@ sealed interface SubPage {
  * - 页面离开时它的作用域被取消，而库的 `show` 被取消时不收回提示，那条 Snackbar 就一直挂在屏幕上。
  */
 class SnackBar(private val state: CoSnackBarState, private val scope: CoroutineScope) {
+    private var current: Job? = null
+
+    /**
+     * 新的顶掉旧的，不排队：库的 `show` 是排队的，连点十次同一个失败入口就要播将近半分钟，切页之后还在播。
+     * 取消正在显示的那条不会把提示挂住——下一条马上重新设置并在结束时收回。
+     */
     fun show(text: String) {
-        scope.launch { state.show(text) }
+        current?.cancel()
+        current = scope.launch { state.show(text) }
     }
 }
 
