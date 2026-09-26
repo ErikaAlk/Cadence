@@ -1,23 +1,21 @@
 [versions]
-# 这一组是配对锁死的，别单独升某一个。理由见 CLAUDE.md「环境坑」。
-agp = "8.12.1"
-kotlin = "2.2.20"
-ksp = "2.2.20-2.0.4"
-composeBom = "2025.10.01"
+# 这一组配对锁死，别单独升某一个。理由见 CLAUDE.md「环境坑」。
+# 2026-09-25 跟设计库 coloros-ui-kit 升到同一代：它是 includeBuild 进来的，
+# 两边的 AGP 必须是同一个版本，否则插件会被加载两次。
+agp = "9.4.1"
+kotlin = "2.4.20"
+# KSP 2.3 起版本号和 Kotlin 脱钩，支持 AGP 9 的内置 Kotlin
+ksp = "2.3.12"
+composeBom = "2026.09.00"
 
 coreKtx = "1.17.0"
 activityCompose = "1.11.0"
 lifecycle = "2.9.4"
-navigationCompose = "2.9.5"
 room = "2.8.2"
 work = "2.10.5"
 datastore = "1.1.7"
 glance = "1.2.0"
 webkit = "1.14.0"
-
-# haze 1.7+ 是用 Kotlin 2.3.20 编的，配 Kotlin 2.2.20 会报 "compiled with a newer version"。
-# 1.6.10 是最后一版用 Kotlin 2.1.0 编的，跟这套锁死的工具链兼容。要升先升整组。
-haze = "1.6.10"
 
 okhttp = "4.12.0"
 jsoup = "1.23.2"
@@ -32,7 +30,6 @@ androidx-activity-compose = { module = "androidx.activity:activity-compose", ver
 androidx-lifecycle-runtime-compose = { module = "androidx.lifecycle:lifecycle-runtime-compose", version.ref = "lifecycle" }
 androidx-lifecycle-viewmodel-compose = { module = "androidx.lifecycle:lifecycle-viewmodel-compose", version.ref = "lifecycle" }
 androidx-lifecycle-process = { module = "androidx.lifecycle:lifecycle-process", version.ref = "lifecycle" }
-androidx-navigation-compose = { module = "androidx.navigation:navigation-compose", version.ref = "navigationCompose" }
 androidx-webkit = { module = "androidx.webkit:webkit", version.ref = "webkit" }
 
 compose-bom = { module = "androidx.compose:compose-bom", version.ref = "composeBom" }
@@ -40,10 +37,7 @@ compose-ui = { module = "androidx.compose.ui:ui" }
 compose-ui-graphics = { module = "androidx.compose.ui:ui-graphics" }
 compose-ui-tooling = { module = "androidx.compose.ui:ui-tooling" }
 compose-ui-tooling-preview = { module = "androidx.compose.ui:ui-tooling-preview" }
-compose-material3 = { module = "androidx.compose.material3:material3" }
 compose-foundation = { module = "androidx.compose.foundation:foundation" }
-
-haze = { module = "dev.chrisbanes.haze:haze", version.ref = "haze" }
 
 androidx-room-runtime = { module = "androidx.room:room-runtime", version.ref = "room" }
 androidx-room-ktx = { module = "androidx.room:room-ktx", version.ref = "room" }
@@ -67,6 +61,7 @@ kotlin-test-junit = { module = "org.jetbrains.kotlin:kotlin-test-junit", version
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
 android-library = { id = "com.android.library", version.ref = "agp" }
+# AGP 9 内置 Kotlin，只用来把 KGP 顶到 {kotlin}，Android 模块不要 apply。
 kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }
 kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
 kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }

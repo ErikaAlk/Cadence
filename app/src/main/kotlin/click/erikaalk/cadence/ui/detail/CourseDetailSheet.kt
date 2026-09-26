@@ -1,21 +1,13 @@
 package click.erikaalk.cadence.ui.detail
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -24,34 +16,46 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.unit.dp
-import click.erikaalk.cadence.designsystem.CadenceSpacing
+import click.erikaalk.cadence.designsystem.CadenceGap
+import click.erikaalk.cadence.designsystem.CadencePadding
 import click.erikaalk.cadence.designsystem.CadenceType
 import click.erikaalk.cadence.designsystem.cadenceColors
+import click.erikaalk.cadence.designsystem.component.CadenceText
+import click.erikaalk.cadence.designsystem.component.CardGroup
 import click.erikaalk.cadence.designsystem.component.ColorSwatches
-import click.erikaalk.cadence.designsystem.component.SettingRow
-import click.erikaalk.cadence.designsystem.component.SettingsSection
-import click.erikaalk.cadence.designsystem.component.SwitchRow
+import click.erikaalk.cadence.designsystem.component.CourseColorDot
+import click.erikaalk.cadence.designsystem.component.TextSheet
+import click.erikaalk.cadence.designsystem.component.dangerItem
 import click.erikaalk.cadence.domain.WeekSetText
 import click.erikaalk.cadence.graph
 import click.erikaalk.cadence.model.Course
 import click.erikaalk.cadence.model.EffectiveSession
 import click.erikaalk.cadence.model.Schedule
 import click.erikaalk.cadence.model.SessionOverride
-import kotlinx.coroutines.launch
+import click.erikaalk.coloroskit.components.CoAlertDialog
+import click.erikaalk.coloroskit.components.CoBarAction
+import click.erikaalk.coloroskit.components.CoBottomSheet
+import click.erikaalk.coloroskit.components.CoCardGroup
+import click.erikaalk.coloroskit.components.CoDialogButton
+import click.erikaalk.coloroskit.components.CoDialogButtonRole
+import click.erikaalk.coloroskit.components.CoListItem
+import click.erikaalk.coloroskit.components.CoPanelTitleBar
+import click.erikaalk.coloroskit.components.CoTrailing
+import click.erikaalk.coloroskit.components.LocalCoBottomSheetClose
+import click.erikaalk.coloroskit.tokens.CoTokens
 import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.launch
 
 private val TIME = DateTimeFormatter.ofPattern("HH:mm")
 private val DAY_NAMES = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
 
 /**
- * 课程详情。看信息 + 改用户自己那部分（显示名 / 颜色 / 备注 / 隐藏 / 本地覆盖）。
+ * 课程详情（面板，全局 DESIGN.md 第 8 章：面板顶栏左「关闭」）。看信息 + 改用户自己那部分
+ * （显示名 / 颜色 / 备注 / 隐藏 / 本地覆盖）。改动立即生效（11.2），所以是「关闭」不是「取消」。
  *
- * Sheet 本身就是这一屏唯一的 Surface，里面**不再套卡片**。
+ * 教务来的值（远端所有）只读；用户的值（显示名、颜色、备注、隐藏、覆盖）同步永远不碰（不变量 3）。
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CourseDetailSheet(
     session: EffectiveSession,
@@ -61,7 +65,6 @@ fun CourseDetailSheet(
     val graph = LocalContext.current.graph
     val scope = rememberCoroutineScope()
     val colors = cadenceColors
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     var editing by remember { mutableStateOf<EditTarget?>(null) }
     var confirmDelete by remember { mutableStateOf(false) }
@@ -71,220 +74,169 @@ fun CourseDetailSheet(
     val start = periods.startOf(session.startPeriod)
     val end = periods.endOf(session.endPeriod)
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = colors.surfaceElevated,
-    ) {
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = CadenceSpacing.space8)) {
-            Column(
-                Modifier.padding(
-                    horizontal = CadenceSpacing.Padding.pageX,
-                    vertical = CadenceSpacing.Gap.related,
-                ),
-            ) {
-                Text(course.shownName, style = CadenceType.title, color = colors.text.primary)
-                if (course.displayName != null && course.displayName != course.officialName) {
-                    Text(
-                        course.officialName,
-                        style = CadenceType.secondary,
-                        color = colors.text.secondary,
+    CoBottomSheet(onDismissRequest = onDismiss, grouped = true) {
+        val close = LocalCoBottomSheetClose.current
+        CoPanelTitleBar(course.shownName, dismiss = CoBarAction("关闭", onClick = close, text = "关闭"))
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = CadencePadding.listBottom)) {
+            // 改过显示名的话，教务上的原名还得看得到，不然对不上号
+            if (course.displayName != null && course.displayName != course.officialName) {
+                CadenceText(
+                    course.officialName,
+                    style = CadenceType.secondary,
+                    color = colors.textSecondary,
+                    maxLines = 2,
+                    modifier = Modifier.padding(horizontal = CadencePadding.text),
+                )
+            }
+
+            CardGroup(footer = "这节课有本地覆盖，教务同步不会把它改回去".takeIf { session.isOverridden }) {
+                fun value(title: String, text: String) = row { p ->
+                    CoListItem(title, p, trailing = CoTrailing.Status(text, arrow = false))
+                }
+                val day = DAY_NAMES[session.dayOfWeek.value - 1]
+                value("时间", if (start != null && end != null) "$day ${start.format(TIME)}-${end.format(TIME)}" else day)
+                value("节次", "第 ${session.startPeriod}-${session.endPeriod} 节")
+                value("周次", WeekSetText.describe(session.weeks))
+                value("教室", session.location.orEmpty().ifBlank { "未填" })
+                value("教师", session.teacher.orEmpty().ifBlank { "未填" })
+            }
+
+            CardGroup(title = "我的设置") {
+                row { p ->
+                    CoListItem(
+                        "显示名称",
+                        p,
+                        trailing = CoTrailing.Status(course.displayName.orEmpty().ifBlank { "跟随教务" }),
+                        onClick = { editing = EditTarget.DisplayName },
+                    )
+                }
+                row { p ->
+                    CoListItem(
+                        "颜色",
+                        p,
+                        // 色块旁边写出颜色名：只给一个圆点的话，读屏和色觉障碍都拿不到这个值
+                        trailing = CoTrailing.Custom(arrow = true) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(CadenceGap.inline)) {
+                                CadenceText(colors.courseName(course.colorIndex), style = CadenceType.secondary, color = colors.textSecondary)
+                                CourseColorDot(course.colorIndex)
+                            }
+                        },
+                        onClick = { editing = EditTarget.Color },
+                    )
+                }
+                row { p ->
+                    CoListItem(
+                        "备注",
+                        p,
+                        trailing = CoTrailing.Status(course.note.orEmpty()),
+                        onClick = { editing = EditTarget.Note },
+                    )
+                }
+                row { p ->
+                    CoListItem(
+                        "在课表中隐藏",
+                        p,
+                        // 效果写全：不只是网格，小组件和提醒也一起没了
+                        summary = "课表、小组件和提醒里都不再出现",
+                        trailing = CoTrailing.Switch(course.hidden) { hide -> scope.launch { graph.repository.setHidden(course.id, hide) } },
                     )
                 }
             }
 
-            SettingsSection(
-                card = false,
-                title = "上课",
-                footer = if (session.isOverridden) "这节课有本地覆盖，教务同步不会把它改回去。" else null,
-                rows = listOf(
-                    { SettingRow("星期", value = DAY_NAMES[session.dayOfWeek.value - 1]) },
-                    { SettingRow("节次", value = "第 ${session.startPeriod}-${session.endPeriod} 节") },
-                    {
-                        SettingRow(
-                            "时间",
-                            value = if (start != null && end != null) {
-                                start.format(TIME) + " - " + end.format(TIME)
-                            } else {
-                                "作息未配置"
-                            },
-                        )
-                    },
-                    { SettingRow("教室", value = session.location.orEmpty().ifBlank { "未填" }) },
-                    { SettingRow("教师", value = session.teacher.orEmpty().ifBlank { "未填" }) },
-                    { SettingRow("周次", value = WeekSetText.describe(session.weeks)) },
-                    {
-                        SettingRow(
-                            "来源",
-                            value = if (course.isManual) "手动添加" else course.sourceId,
-                        )
-                    },
-                ),
-            )
+            CardGroup(title = "本地覆盖", footer = "只改这台手机上显示和提醒用的值，教务的原始数据不变") {
+                row { p ->
+                    CoListItem(
+                        "教室",
+                        p,
+                        trailing = CoTrailing.Status(session.override?.location.orEmpty()),
+                        onClick = { editing = EditTarget.OverrideLocation },
+                    )
+                }
+                row { p ->
+                    CoListItem(
+                        "教师",
+                        p,
+                        trailing = CoTrailing.Status(session.override?.teacher.orEmpty()),
+                        onClick = { editing = EditTarget.OverrideTeacher },
+                    )
+                }
+            }
 
-            SettingsSection(
-                card = false,
-                title = "我的设置",
-                footer = "隐藏后这门课不会出现在课表、小组件和上课提醒里。",
-                rows = listOf(
-                    {
-                        SettingRow(
-                            "显示名称",
-                            value = course.displayName.orEmpty().ifBlank { "跟随教务" },
-                            onClick = { editing = EditTarget.DisplayName },
-                        )
-                    },
-                    {
-                        SettingRow(
-                            "颜色",
-                            // 色块旁边写出颜色名：只给一个圆点的话，读屏和色觉障碍都拿不到这个值
-                            value = colors.courseName(course.colorIndex),
-                            onClick = { editing = EditTarget.Color },
-                            trailing = {
-                                Box(
-                                    Modifier
-                                        .size(20.dp)
-                                        .clip(CircleShape)
-                                        .background(colors.courseColor(course.colorIndex)),
-                                )
-                            },
-                        )
-                    },
-                    {
-                        SettingRow(
-                            "备注",
-                            value = course.note.orEmpty().ifBlank { "无" },
-                            onClick = { editing = EditTarget.Note },
-                        )
-                    },
-                    {
-                        SwitchRow(
-                            "在课表中隐藏",
-                            checked = course.hidden,
-                            onCheckedChange = { hide ->
-                                scope.launch { graph.repository.setHidden(course.id, hide) }
-                            },
-                        )
-                    },
-                ),
-            )
-
-            SettingsSection(
-                card = false,
-                title = "本地覆盖",
-                footer = "覆盖只改这台设备上显示和提醒用的值，教务原始数据保持不变。",
-                rows = listOf(
-                    {
-                        SettingRow(
-                            "覆盖教室",
-                            value = session.override?.location.orEmpty().ifBlank { "无" },
-                            onClick = { editing = EditTarget.OverrideLocation },
-                        )
-                    },
-                    {
-                        SettingRow(
-                            "覆盖教师",
-                            value = session.override?.teacher.orEmpty().ifBlank { "无" },
-                            onClick = { editing = EditTarget.OverrideTeacher },
-                        )
-                    },
-                    {
-                        SettingRow(
-                            "清除本地覆盖",
-                            enabled = session.isOverridden,
-                            destructive = true,
-                            onClick = { scope.launch { graph.repository.clearOverride(session.id) } },
-                        )
-                    },
-                ),
-            )
-
-            if (course.isManual) {
-                SettingsSection(
-                    title = "手动课程",
-                    rows = listOf(
-                        {
-                            SettingRow(
-                                "删除这门课",
-                                destructive = true,
-                                onClick = { confirmDelete = true },
-                            )
-                        },
-                    ),
-                )
+            val removable = session.isOverridden || course.isManual
+            if (removable) {
+                Spacer(Modifier.height(CoTokens.List.groupTop))
+                CoCardGroup {
+                    if (session.isOverridden) dangerItem("清除本地覆盖") { scope.launch { graph.repository.clearOverride(session.id) } }
+                    if (course.isManual) dangerItem("删除这门课") { confirmDelete = true }
+                }
             }
         }
     }
 
-    editing?.let { target ->
-        when (target) {
-            EditTarget.Color -> ColorPickerDialog(
-                current = course.colorIndex,
-                onPick = { index ->
-                    scope.launch { graph.repository.setColor(course.id, index) }
-                    editing = null
-                },
-                onDismiss = { editing = null },
-            )
-
-            else -> TextEditDialog(
-                title = target.title,
-                initial = target.initial(course, session),
-                onConfirm = { value ->
-                    scope.launch {
-                        when (target) {
-                            EditTarget.DisplayName -> graph.repository.setDisplayName(course.id, value)
-                            EditTarget.Note -> graph.repository.setNote(course.id, value)
-                            EditTarget.OverrideLocation -> graph.repository.setOverride(
-                                (session.override ?: SessionOverride(session.id))
-                                    .copy(location = value.takeIf { it.isNotBlank() }),
-                            )
-
-                            EditTarget.OverrideTeacher -> graph.repository.setOverride(
-                                (session.override ?: SessionOverride(session.id))
-                                    .copy(teacher = value.takeIf { it.isNotBlank() }),
-                            )
-
-                            EditTarget.Color -> Unit
-                        }
-                    }
-                    editing = null
-                },
-                onDismiss = { editing = null },
+    when (val target = editing) {
+        null -> Unit
+        EditTarget.Color -> CoAlertDialog(
+            onDismissRequest = { editing = null },
+            title = "课程颜色",
+            buttons = listOf(CoDialogButton("完成", CoDialogButtonRole.Recommended) {}),
+        ) {
+            ColorSwatches(
+                selected = course.colorIndex,
+                onPick = { index -> scope.launch { graph.repository.setColor(course.id, index) } },
+                modifier = Modifier.padding(horizontal = CoTokens.Dialog.paddingH),
             )
         }
+
+        else -> TextSheet(
+            title = target.title,
+            initial = target.initial(course, session),
+            label = target.label,
+            onDismiss = { editing = null },
+            onSave = { value ->
+                scope.launch {
+                    when (target) {
+                        EditTarget.DisplayName -> graph.repository.setDisplayName(course.id, value)
+                        EditTarget.Note -> graph.repository.setNote(course.id, value)
+                        EditTarget.OverrideLocation -> graph.repository.setOverride(
+                            (session.override ?: SessionOverride(session.id)).copy(location = value.takeIf { it.isNotBlank() }),
+                        )
+                        EditTarget.OverrideTeacher -> graph.repository.setOverride(
+                            (session.override ?: SessionOverride(session.id)).copy(teacher = value.takeIf { it.isNotBlank() }),
+                        )
+                        EditTarget.Color -> Unit
+                    }
+                }
+            },
+        )
     }
 
     if (confirmDelete) {
-        AlertDialog(
+        // 不可逆：写清对象、范围和后果，按钮写具体动作（11.4）
+        CoAlertDialog(
             onDismissRequest = { confirmDelete = false },
-            title = { Text("删除「${course.shownName}」") },
-            // 不可逆的动作要说清对象、范围和后果，不写"确定吗"
-            text = { Text("连同它的全部上课时间一起删除，无法恢复，需要重新添加。") },
-            confirmButton = {
-                TextButton(onClick = {
-                    scope.launch {
+            title = "要删除“${course.shownName}”吗？",
+            message = "这门课的全部上课时间会一起删除，删除后无法恢复",
+            buttons = listOf(
+                CoDialogButton("取消") {},
+                CoDialogButton("删除", CoDialogButtonRole.Danger) {
+                    // 面板马上就关，它的作用域一取消，删到一半或者后处理没跑完。所以放在 App 级的作用域里
+                    graph.scope.launch {
                         graph.repository.deleteCourse(course.id)
                         graph.postCommit.onScheduleChanged()
                     }
-                    confirmDelete = false
                     onDismiss()
-                }) { Text("删除", color = colors.semantic.error.text) }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmDelete = false }) { Text("取消") }
-            },
-            containerColor = colors.surfaceElevated,
+                },
+            ),
         )
     }
 }
 
-private enum class EditTarget(val title: String) {
-    DisplayName("显示名称"),
-    Note("备注"),
-    Color("颜色"),
-    OverrideLocation("覆盖教室"),
-    OverrideTeacher("覆盖教师"),
+private enum class EditTarget(val title: String, val label: String) {
+    DisplayName("显示名称", "留空则跟随教务"),
+    Note("备注", "备注"),
+    Color("颜色", ""),
+    OverrideLocation("覆盖教室", "留空则用教务的教室"),
+    OverrideTeacher("覆盖教师", "留空则用教务的教师"),
     ;
 
     fun initial(course: Course, session: EffectiveSession): String = when (this) {
@@ -294,48 +246,4 @@ private enum class EditTarget(val title: String) {
         OverrideTeacher -> session.override?.teacher.orEmpty()
         Color -> ""
     }
-}
-
-@Composable
-private fun TextEditDialog(
-    title: String,
-    initial: String,
-    onConfirm: (String) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val colors = cadenceColors
-    var text by remember { mutableStateOf(initial) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(title) },
-        text = {
-            OutlinedTextField(
-                value = text,
-                onValueChange = { text = it },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-        },
-        confirmButton = {
-            TextButton(onClick = { onConfirm(text.trim()) }) { Text("保存", color = colors.accent.text) }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
-        containerColor = colors.surfaceElevated,
-    )
-}
-
-@Composable
-private fun ColorPickerDialog(
-    current: Int,
-    onPick: (Int) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val colors = cadenceColors
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("课程颜色") },
-        text = { ColorSwatches(selected = current, onPick = onPick) },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("完成", color = colors.accent.text) } },
-        containerColor = colors.surfaceElevated,
-    )
 }

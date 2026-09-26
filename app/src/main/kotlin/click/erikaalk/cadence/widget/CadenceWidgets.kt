@@ -25,8 +25,8 @@ import androidx.glance.text.TextStyle
 import androidx.glance.unit.ColorProvider
 import click.erikaalk.cadence.MainActivity
 import click.erikaalk.cadence.R
-import click.erikaalk.cadence.designsystem.CadenceRadius
 import click.erikaalk.cadence.designsystem.CadenceType
+import click.erikaalk.coloroskit.tokens.CoTokens
 import click.erikaalk.cadence.domain.ActiveSessionResolver
 import click.erikaalk.cadence.domain.ScheduledClass
 import click.erikaalk.cadence.graph
@@ -38,13 +38,12 @@ private val TIME = DateTimeFormatter.ofPattern("HH:mm")
 private val DAY_NAMES = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
 
 /**
- * 强调色。走 `accent.text` 这个角色——小组件底色跟随系统，深浅两套都得能读，
- * 而 `accent.primary` 是填充色，压在浅色底上只有 3.06:1。
+ * 强调色：主题色的文字那一档（设计库 `primaryText`）。
  *
  * Glance 1.2.0 的 `ColorProvider` 只有「单色」和「资源」两个工厂，没有 day/night 版，
- * 所以走颜色资源，深浅由 `values-night` 切。值是 CadencePalette 的镜像，改一处要改两处。
+ * 所以走颜色资源，深浅由 `values-night` 切。值是设计库 token 的镜像，改一处要改两处。
  */
-private val accentText = ColorProvider(R.color.cadence_widget_accent)
+private val accentText = ColorProvider(R.color.widget_accent)
 
 /**
  * 小组件**不许**自己算周次单双周，一律走 [ActiveSessionResolver]。
@@ -71,7 +70,7 @@ class NextClassWidget : GlanceAppWidget() {
                     GlanceModifier
                         .fillMaxSize()
                         .background(GlanceTheme.colors.widgetBackground)
-                        .cornerRadius(CadenceRadius.large)
+                        .cornerRadius(CoTokens.Radius.xl)
                         .padding(12.dp())
                         .clickable(actionStartActivity<MainActivity>()),
                 ) {
@@ -172,7 +171,7 @@ class TodayWidget : GlanceAppWidget() {
                     GlanceModifier
                         .fillMaxSize()
                         .background(GlanceTheme.colors.widgetBackground)
-                        .cornerRadius(CadenceRadius.large)
+                        .cornerRadius(CoTokens.Radius.xl)
                         .padding(12.dp())
                         .clickable(actionStartActivity<MainActivity>()),
                 ) {

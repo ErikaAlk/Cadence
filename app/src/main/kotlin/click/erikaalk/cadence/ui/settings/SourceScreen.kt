@@ -1,0 +1,172 @@
+package click.erikaalk.cadence.ui.settings
+
+import android.app.Activity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import click.erikaalk.cadence.data.CadenceSettings
+import click.erikaalk.cadence.data.SyncOutcome
+import click.erikaalk.cadence.designsystem.component.CadencePage
+import click.erikaalk.cadence.designsystem.component.CardGroup
+import click.erikaalk.cadence.designsystem.component.dangerItem
+import click.erikaalk.cadence.graph
+import click.erikaalk.cadence.model.AuthState
+import click.erikaalk.cadence.sync.ForegroundSync
+import click.erikaalk.cadence.ui.Format
+import click.erikaalk.cadence.ui.LocalSnackBar
+import click.erikaalk.cadence.ui.login.LoginActivity
+import click.erikaalk.coloroskit.components.CoAlertDialog
+import click.erikaalk.coloroskit.components.CoCardGroup
+import click.erikaalk.coloroskit.components.CoDialogButton
+import click.erikaalk.coloroskit.components.CoDialogButtonRole
+import click.erikaalk.coloroskit.components.CoListItem
+import click.erikaalk.coloroskit.components.CoTrailing
+import click.erikaalk.coloroskit.tokens.CoTokens
+import kotlinx.coroutines.launch
+
+/**
+ * 一个教务来源的登录与同步（二级页，标题是学校名）。
+ *
+ * 会话保活会把会话发到手机以外的机器上，这是信任边界：说明写在那张卡的页脚上，写足去处和能撑多久
+ * （全局 DESIGN.md 第 10 章：数据要离开设备必须写解释）。
+ */
+@Composable
+fun SourceScreen(sourceId: String, onBack: () -> Unit) {
+    val context = LocalContext.current
+    val graph = context.graph
+    val scope = rememberCoroutineScope()
+    val snackBar = LocalSnackBar.current
+
+    val sources by graph.repository.observeSources().collectAsStateWithLifecycle(initialValue = null)
+    val settings by graph.settings.settings.collectAsStateWithLifecycle(initialValue = CadenceSettings())
+    var syncing by remember { mutableStateOf(false) }
+    var confirmLogout by remember { mutableStateOf(false) }
+    var showDiagnostics by remember { mutableStateOf(false) }
+
+    val loginLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        snackBar.show(if (result.resultCode == Activity.RESULT_OK) "已登录" else "登录未完成，没有保存会话")
+    }
+
+    val source = sources?.firstOrNull { it.id == sourceId } ?: return
+    val connected = source.authState == AuthState.CONNECTED
+    val scroll = rememberScrollState()
+
+    CadencePage(
+        title = source.displayName,
+        scrolledPx = { scroll.value.toFloat() },
+        snap = scroll,
+        onBack = onBack,
+    ) { padding ->
+        Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(padding)) {
+            Spacer(Modifier.height(CoTokens.List.groupTop))
+            CoCardGroup {
+                item(
+                    "立即同步",
+                    // 平时是上次同步的时间；登录失效是异常状态，只在出现时写
+                    summary = when {
+                        source.authState == AuthState.AUTH_EXPIRED -> "登录已失效"
+                        else -> source.lastSyncTime?.let { Format.ago(it) + "同步" }
+                    },
+                    trailing = if (syncing) CoTrailing.Status("正在同步…", arrow = false) else CoTrailing.None,
+                    enabled = connected && !syncing,
+                    onClick = {
+                        syncing = true
+                        scope.launch {
+                            val outcome = graph.sync.sync(source.id)
+                            syncing = false
+                            snackBar.show(describe(outcome))
+                        }
+                    },
+                )
+            }
+
+            CardGroup(
+                footer = "开启“会话保活”后，登录会话会发给 cadence.erikaalk.click 定时访问教务，能保持到当天午夜。" +
+                    "教务每天零点清空会话，之后仍要重新登录。",
+            ) {
+                row { p ->
+                    CoListItem(
+                        "打开时同步",
+                        p,
+                        trailing = CoTrailing.Switch(source.syncEnabled) { on ->
+                            scope.launch { graph.repository.setSyncEnabled(source.id, on) }
+                        },
+                        enabled = connected,
+                    )
+                }
+                row { p ->
+                    CoListItem(
+                        "会话保活",
+                        p,
+                        trailing = CoTrailing.Switch(settings.keepAliveEnabled) { on ->
+                            scope.launch {
+                                graph.settings.setKeepAliveEnabled(on)
+                                if (on) ForegroundSync.trigger(context)
+                            }
+                        },
+                        enabled = connected,
+                    )
+                }
+            }
+
+            CardGroup {
+                row { p ->
+                    CoListItem("重新登录", p, trailing = CoTrailing.Arrow, onClick = {
+                        loginLauncher.launch(LoginActivity.intent(context, source.providerId, fresh = true))
+                    })
+                }
+                row { p ->
+                    CoListItem("解析诊断", p, trailing = CoTrailing.Arrow, enabled = connected, onClick = { showDiagnostics = true })
+                }
+            }
+
+            Spacer(Modifier.height(CoTokens.List.groupTop))
+            CoCardGroup { dangerItem("退出登录") { confirmLogout = true } }
+        }
+    }
+
+    if (confirmLogout) {
+        CoAlertDialog(
+            onDismissRequest = { confirmLogout = false },
+            title = "要退出登录吗？",
+            message = "本地课表会保留，之后同步需要重新登录",
+            buttons = listOf(
+                CoDialogButton("取消") {},
+                CoDialogButton("退出登录", CoDialogButtonRole.Danger) {
+                    scope.launch {
+                        graph.authStore.clear(source.id)
+                        graph.repository.setAuthState(source.id, AuthState.NOT_CONNECTED)
+                        snackBar.show("已退出登录")
+                        onBack()
+                    }
+                },
+            ),
+        )
+    }
+    if (showDiagnostics) {
+        DiagnosticsDialog(onDismiss = { showDiagnostics = false })
+    }
+}
+
+private fun describe(outcome: SyncOutcome): String = when (outcome) {
+    SyncOutcome.NoChanges -> "课表没有变化"
+    is SyncOutcome.Applied -> outcome.diff.summaryLines(limit = 2).joinToString("；").ifBlank { "已更新" }
+    SyncOutcome.AuthExpired -> "登录已失效，请重新登录"
+    SyncOutcome.NotConnected -> "未登录"
+    is SyncOutcome.Failed -> "同步失败，本地课表没有改动"
+}
