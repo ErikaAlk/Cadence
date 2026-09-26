@@ -219,7 +219,8 @@ fun CourseDetailSheet(
             buttons = listOf(
                 CoDialogButton("取消") {},
                 CoDialogButton("删除", CoDialogButtonRole.Danger) {
-                    scope.launch {
+                    // 面板马上就关，它的作用域一取消，删到一半或者后处理没跑完。所以放在 App 级的作用域里
+                    graph.scope.launch {
                         graph.repository.deleteCourse(course.id)
                         graph.postCommit.onScheduleChanged()
                     }

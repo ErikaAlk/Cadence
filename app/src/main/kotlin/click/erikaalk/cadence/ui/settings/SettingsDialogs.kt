@@ -156,7 +156,6 @@ fun SemesterSheet(onDismiss: () -> Unit) {
 @Composable
 fun CurrentWeekDialog(onDismiss: () -> Unit, onPickDate: () -> Unit) {
     val graph = LocalContext.current.graph
-    val scope = rememberCoroutineScope()
 
     val schedule by graph.repository.observeSchedule().collectAsStateWithLifecycle(initialValue = null)
     val current = schedule ?: return
@@ -175,7 +174,9 @@ fun CurrentWeekDialog(onDismiss: () -> Unit, onPickDate: () -> Unit) {
         buttons = listOf(
             CoDialogButton("取消") {},
             CoDialogButton("完成", CoDialogButtonRole.Recommended) {
-                scope.launch {
+                // 点完库会接着调 onDismissRequest，这个弹窗随即离开组合、自己的作用域被取消；
+                // 改开学日期和后处理链（不变量 10）不能跟着断，所以放在 App 级的作用域里
+                graph.scope.launch {
                     graph.repository.setActiveSemester(semester.copy(startDate = TeachingWeeks.firstMondayFor(today, week)))
                     graph.settings.setSemesterConfirmed(true)
                     graph.postCommit.onScheduleChanged()

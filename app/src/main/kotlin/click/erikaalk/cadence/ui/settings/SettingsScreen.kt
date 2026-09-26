@@ -34,6 +34,7 @@ import click.erikaalk.cadence.model.ScheduleSource
 import click.erikaalk.cadence.model.SourceType
 import click.erikaalk.cadence.ui.Format
 import click.erikaalk.cadence.ui.LocalSnackBar
+import click.erikaalk.cadence.ui.SnackBar
 import click.erikaalk.cadence.ui.SubPage
 import click.erikaalk.cadence.ui.login.LoginActivity
 import click.erikaalk.cadence.widget.NextClassWidgetReceiver
@@ -43,9 +44,7 @@ import click.erikaalk.coloroskit.components.CoDialogButton
 import click.erikaalk.coloroskit.components.CoDialogButtonRole
 import click.erikaalk.coloroskit.components.CoListItem
 import click.erikaalk.coloroskit.components.CoMenuItem
-import click.erikaalk.coloroskit.components.CoSnackBarState
 import click.erikaalk.coloroskit.components.CoTrailing
-import click.erikaalk.coloroskit.components.showCoSnackBar
 import java.time.LocalDate
 import kotlinx.coroutines.launch
 
@@ -80,7 +79,7 @@ fun SettingsScreen(
     // 登录页只有真的拿到会话才 setResult(RESULT_OK)。不看 resultCode 的话，
     // 用户中途返回、或者认证链断在半路，也会被告知"已连接"。
     val loginLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        scope.showCoSnackBar(snackBar, if (result.resultCode == Activity.RESULT_OK) "已登录" else "登录未完成，没有保存会话")
+        snackBar.show(if (result.resultCode == Activity.RESULT_OK) "已登录" else "登录未完成，没有保存会话")
     }
 
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
@@ -293,7 +292,7 @@ private fun sourceSummary(source: ScheduleSource): String {
  * 请求方拿到的仍然是 true，组件却没加上。所以失败与"加了没加上"都给同一句提示，
  * 让用户知道还有长按桌面这条路。
  */
-private suspend fun pinWidget(context: Context, snackBar: CoSnackBarState, request: suspend () -> Boolean) {
+private suspend fun pinWidget(context: Context, snackBar: SnackBar, request: suspend () -> Boolean) {
     val supported = runCatching {
         android.appwidget.AppWidgetManager.getInstance(context).isRequestPinAppWidgetSupported
     }.getOrDefault(false)

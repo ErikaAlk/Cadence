@@ -19,6 +19,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import click.erikaalk.cadence.designsystem.CadenceMotion
 import click.erikaalk.cadence.designsystem.LocalReducedMotion
 import click.erikaalk.coloroskit.components.CoSnackBarState
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 
 /** 二级页。只有一层：都是从设置页点进去的，里面不再往下跳。 */
 sealed interface SubPage {
@@ -33,8 +35,18 @@ sealed interface SubPage {
  * 整个 App 共用一条 Snackbar（设计库 `CoSnackBarHost`，在根布局最上层，浮在悬浮底栏之上）。
  * 做成 CompositionLocal 而不是一路传参：每一页、每个面板都要报「已 X」「X 失败」，
  * 而它们谁也不关心 Snackbar 放在哪。
+ *
+ * [show] **不挂起**，显示用的是根布局的作用域：
+ * - 调用方要是在自己的协程里等 `CoSnackBarState.show` 走完（2.8 秒），这段时间里页面关不掉、按钮还能再点一次；
+ * - 页面离开时它的作用域被取消，而库的 `show` 被取消时不收回提示，那条 Snackbar 就一直挂在屏幕上。
  */
-val LocalSnackBar = staticCompositionLocalOf<CoSnackBarState> { error("LocalSnackBar 没有在根布局提供") }
+class SnackBar(private val state: CoSnackBarState, private val scope: CoroutineScope) {
+    fun show(text: String) {
+        scope.launch { state.show(text) }
+    }
+}
+
+val LocalSnackBar = staticCompositionLocalOf<SnackBar> { error("LocalSnackBar 没有在根布局提供") }
 
 /**
  * 二级页的进出（COUI 的 Activity 转场，设计库 spec 07 §7）：新页从右侧整屏推入 350ms，

@@ -17,6 +17,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -29,6 +30,7 @@ import click.erikaalk.cadence.designsystem.cadenceColors
 import click.erikaalk.cadence.designsystem.component.CadenceIcon
 import click.erikaalk.cadence.sync.ForegroundSync
 import click.erikaalk.cadence.ui.LocalSnackBar
+import click.erikaalk.cadence.ui.SnackBar
 import click.erikaalk.cadence.ui.SubPage
 import click.erikaalk.cadence.ui.SubPageLayer
 import click.erikaalk.cadence.ui.manual.ManualCourseEditor
@@ -98,7 +100,9 @@ private fun CadenceRoot() {
     var tab by rememberSaveable { mutableStateOf(Tab.Timetable) }
     var page by remember { mutableStateOf<SubPage?>(null) }
     var rootDialog by remember { mutableStateOf<RootDialog?>(null) }
-    val snackBar = remember { CoSnackBarState() }
+    val snackState = remember { CoSnackBarState() }
+    val rootScope = rememberCoroutineScope()
+    val snackBar = remember { SnackBar(snackState, rootScope) }
     val bar = CoTokens.FloatingNavBar
     val barRoom = bar.height + bar.toNavBar
 
@@ -144,7 +148,7 @@ private fun CadenceRoot() {
                 }
             }
 
-            CoSnackBarHost(snackBar, Modifier.align(Alignment.BottomCenter))
+            CoSnackBarHost(snackState, Modifier.align(Alignment.BottomCenter))
         }
 
         when (rootDialog) {

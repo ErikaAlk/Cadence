@@ -23,6 +23,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
 import click.erikaalk.cadence.data.ManualSessionDraft
 import click.erikaalk.cadence.designsystem.CadenceGap
+import click.erikaalk.cadence.designsystem.CadencePadding
+import click.erikaalk.cadence.designsystem.CadenceType
+import click.erikaalk.cadence.designsystem.cadenceColors
 import click.erikaalk.cadence.designsystem.component.CadencePage
 import click.erikaalk.cadence.designsystem.component.CadenceText
 import click.erikaalk.cadence.designsystem.component.CardGroup
@@ -65,7 +68,8 @@ private class SessionDraftState {
     var fromWeek by mutableStateOf(1)
     var toWeek by mutableStateOf(16)
     var custom by mutableStateOf("")
-    var customError by mutableStateOf<String?>(null)
+    /** 周次选出来是空的。自定义时写在输入框下面，单双周时写在这次上课那张卡下面。 */
+    var weeksError by mutableStateOf<String?>(null)
     var location by mutableStateOf("")
     var teacher by mutableStateOf("")
 
@@ -89,7 +93,10 @@ private class SessionDraftState {
     fun toDraftOrNull(): ManualSessionDraft? {
         val w = weeks()
         if (w.isEmpty) {
-            customError = "格式如 1-3,5,7-9"
+            weeksError = when (mode) {
+                WeekMode.CUSTOM -> "格式如 1-3,5,7-9"
+                else -> "这个范围里没有${mode.label}"
+            }
             return null
         }
         return ManualSessionDraft(
@@ -121,6 +128,8 @@ fun ManualCourseEditor(onDone: () -> Unit) {
     var nameError by remember { mutableStateOf<String?>(null) }
     val sessions = remember { mutableStateListOf(SessionDraftState()) }
     var confirmDiscard by remember { mutableStateOf(false) }
+    // 写库到退出之间还能再点一次「保存」，每点一次都是一门新课（新 UUID）
+    var saving by remember { mutableStateOf(false) }
 
     fun cancel() {
         val dirty = name.isNotBlank() || displayName.isNotBlank() || sessions.size > 1 || sessions.any { it.touched }
@@ -131,7 +140,8 @@ fun ManualCourseEditor(onDone: () -> Unit) {
         nameError = "请输入课程名称".takeIf { name.isBlank() }
         // 每一次上课都要校验一遍，错误各自标在自己那里，不在第一个错处就停
         val drafts = sessions.map { it.toDraftOrNull() }
-        if (nameError != null || drafts.any { it == null }) return
+        if (nameError != null || drafts.any { it == null } || saving) return
+        saving = true
         scope.launch {
             graph.repository.addManualCourse(
                 officialName = name.trim(),
@@ -152,7 +162,7 @@ fun ManualCourseEditor(onDone: () -> Unit) {
         scrolledPx = { scroll.value.toFloat() },
         largeTitle = false,
         navigation = CoBarAction("取消", text = "取消", onClick = ::cancel),
-        actions = listOf(CoBarAction("保存", text = "保存", onClick = ::save)),
+        actions = listOf(CoBarAction("保存", text = "保存", enabled = !saving, onClick = ::save)),
     ) { padding ->
         Column(Modifier.fillMaxSize().imePadding().verticalScroll(scroll).padding(padding)) {
             Spacer(Modifier.height(CoTokens.List.groupTop))
@@ -215,7 +225,7 @@ private fun SessionGroup(title: String, draft: SessionDraftState, onRemove: (() 
                 CoSegmentedButton(
                     items = WeekMode.entries.map { it.label },
                     selectedIndex = draft.mode.ordinal,
-                    onSelect = { draft.mode = WeekMode.entries[it]; draft.customError = null },
+                    onSelect = { draft.mode = WeekMode.entries[it]; draft.weeksError = null },
                     modifier = Modifier.weight(1f),
                 )
             }
@@ -225,17 +235,26 @@ private fun SessionGroup(title: String, draft: SessionDraftState, onRemove: (() 
                 CoCardRow(p) {
                     CoTextField(
                         draft.custom,
-                        { draft.custom = it; draft.customError = null },
+                        { draft.custom = it; draft.weeksError = null },
                         label = "周次，如 1-3,5,7-9",
-                        error = draft.customError,
+                        error = draft.weeksError,
                         modifier = Modifier.weight(1f),
                     )
                 }
             }
         } else {
-            row { p -> StepperRow("从第几周", p, draft.fromWeek, 1..MAX_WEEK) { draft.fromWeek = it } }
-            row { p -> StepperRow("到第几周", p, draft.toWeek, 1..MAX_WEEK) { draft.toWeek = it } }
+            row { p -> StepperRow("从第几周", p, draft.fromWeek, 1..MAX_WEEK) { draft.fromWeek = it; draft.weeksError = null } }
+            row { p -> StepperRow("到第几周", p, draft.toWeek, 1..MAX_WEEK) { draft.toWeek = it; draft.weeksError = null } }
         }
+    }
+    // 单双周选出空集（比如只选了第 2 周又要单周）：步进器没有地方写错误，写在卡片下面，和输入框的错误同一个样子
+    draft.weeksError?.takeIf { draft.mode != WeekMode.CUSTOM }?.let {
+        CadenceText(
+            it,
+            style = CadenceType.caption,
+            color = cadenceColors.error,
+            modifier = Modifier.padding(start = CadencePadding.text, end = CadencePadding.text, top = CadenceGap.inline),
+        )
     }
     // 输入框自己带下划线，放进卡片行会和行间分割线叠成两道，所以单独一张卡（同顶上课程名称那张）
     Spacer(Modifier.height(CadenceGap.group))

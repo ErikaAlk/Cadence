@@ -36,7 +36,6 @@ import click.erikaalk.coloroskit.components.CoDialogButton
 import click.erikaalk.coloroskit.components.CoDialogButtonRole
 import click.erikaalk.coloroskit.components.CoListItem
 import click.erikaalk.coloroskit.components.CoTrailing
-import click.erikaalk.coloroskit.components.showCoSnackBar
 import click.erikaalk.coloroskit.tokens.CoTokens
 import kotlinx.coroutines.launch
 
@@ -60,7 +59,7 @@ fun SourceScreen(sourceId: String, onBack: () -> Unit) {
     var showDiagnostics by remember { mutableStateOf(false) }
 
     val loginLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        scope.showCoSnackBar(snackBar, if (result.resultCode == Activity.RESULT_OK) "已登录" else "登录未完成，没有保存会话")
+        snackBar.show(if (result.resultCode == Activity.RESULT_OK) "已登录" else "登录未完成，没有保存会话")
     }
 
     val source = sources?.firstOrNull { it.id == sourceId } ?: return
