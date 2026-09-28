@@ -204,6 +204,15 @@ class ActiveSessionResolver(val schedule: Schedule) {
     fun adjustmentOn(date: LocalDate): DayAdjustment? = adjustments[date]
 
     /**
+     * 按校历这天上不上班：平常周一到周五上班、周末休息；放假那天休息，调休补班那天上班（哪怕是周末）。
+     * 只看校历，和学期、有没有课都无关。
+     */
+    fun isWorkday(date: LocalDate): Boolean {
+        val adjustment = adjustments[date] ?: return date.dayOfWeek !in WEEKEND
+        return adjustment.classesOf != null
+    }
+
+    /**
      * 这一天真正要上的课，按开始时间排序。本周不上的、隐藏的、放假的都不在内；
      * 调休那天上的是被换过来那天的课，周次也按那天算。
      */
@@ -290,5 +299,6 @@ class ActiveSessionResolver(val schedule: Schedule) {
 
     companion object {
         const val DEFAULT_HORIZON_DAYS = 14
+        private val WEEKEND = setOf(DayOfWeek.SATURDAY, DayOfWeek.SUNDAY)
     }
 }
