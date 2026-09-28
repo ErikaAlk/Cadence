@@ -7,6 +7,8 @@ import android.database.MatrixCursor
 import android.net.Uri
 import click.erikaalk.cadence.CadenceApp
 import click.erikaalk.cadence.CadenceGraph
+import click.erikaalk.cadence.domain.ActiveSessionResolver
+import click.erikaalk.cadence.domain.calendarDaysBetween
 import click.erikaalk.cadence.domain.classesBetween
 import click.erikaalk.cadence.domain.eventSlot
 import kotlinx.coroutines.runBlocking
@@ -17,17 +19,19 @@ import java.time.ZoneId
 /**
  * 给别的应用读课表、往课表里加活动的接口。拾笺用它判断「现在在上哪节课」：上课时拍的照片带上课程信息，
  * 快递短信等这段课上完再提醒；「没课的同学参加」的讲座查过没课，就加进课表、由课表提醒。
+ * 拾笺还把校历上哪天上班传给宿舍 HA，定当晚几点断电。
  *
  * ```
- * content://click.erikaalk.cadence.schedule/classes?from=<毫秒>&to=<毫秒>   读（READ_SCHEDULE）
+ * content://click.erikaalk.cadence.schedule/classes?from=<毫秒>&to=<毫秒>   读课（READ_SCHEDULE）
+ * content://click.erikaalk.cadence.schedule/days?from=<毫秒>&to=<毫秒>      读校历上的日子（READ_SCHEDULE）
  * content://click.erikaalk.cadence.schedule/events                           加、改（WRITE_SCHEDULE）
  * content://click.erikaalk.cadence.schedule/events/<外部 ID>                 删（WRITE_SCHEDULE）
  * ```
  *
  * - 读要 [PERMISSION]，写要 [WRITE_PERMISSION]，都是 dangerous 级，用户在调用方那边点允许。
  * - 加进来的活动是手动课程，只能动调用方自己加的（外部 ID 前面拼上调用方包名），碰不到教务课程。
- * - 数据全部经 [classesBetween] 走 `ActiveSessionResolver`：周次、单双周、隐藏课程的判断
- *   和课表页、提醒是同一处（不变量 1、6）。
+ * - 数据全部经 [classesBetween]、[calendarDaysBetween] 走 `ActiveSessionResolver`：周次、单双周、
+ *   隐藏课程、放假调休的判断和课表页、提醒是同一处（不变量 1、6、11）。
  * - 时间按本机时区换成毫秒给出去，调用方不必知道作息表。
  */
 class ScheduleShareProvider : ContentProvider() {
@@ -41,23 +45,37 @@ class ScheduleShareProvider : ContentProvider() {
         selectionArgs: Array<out String>?,
         sortOrder: String?,
     ): Cursor {
-        require(uri.pathSegments == listOf(PATH_CLASSES)) { "只提供 $PATH_CLASSES" }
+        val path = uri.pathSegments.singleOrNull()
+        require(path == PATH_CLASSES || path == PATH_DAYS) { "只提供 $PATH_CLASSES 和 $PATH_DAYS" }
         val from = uri.getQueryParameter("from")?.toLongOrNull()
         val to = uri.getQueryParameter("to")?.toLongOrNull()
         require(from != null && to != null && to > from && to - from <= MAX_RANGE_MS) {
             "from/to 要是毫秒时间戳，跨度不超过 8 天"
         }
         val zone = ZoneId.systemDefault()
-        val graph = graph()
-        val resolver = runBlocking { graph.repository.currentResolver() }
-        val semester = resolver.schedule.semester?.name
+        val resolver = runBlocking { graph().repository.currentResolver() }
+        val start = LocalDateTime.ofInstant(Instant.ofEpochMilli(from), zone)
+        val end = LocalDateTime.ofInstant(Instant.ofEpochMilli(to), zone)
+        return if (path == PATH_DAYS) days(resolver, start, end) else classes(resolver, start, end, zone)
+    }
 
+    private fun days(resolver: ActiveSessionResolver, start: LocalDateTime, end: LocalDateTime): Cursor {
+        val cursor = MatrixCursor(DAY_COLUMNS)
+        for (d in resolver.calendarDaysBetween(start, end)) {
+            cursor.addRow(arrayOf<Any?>(d.date.toString(), if (d.workday) 1 else 0, d.label))
+        }
+        return cursor
+    }
+
+    private fun classes(
+        resolver: ActiveSessionResolver,
+        start: LocalDateTime,
+        end: LocalDateTime,
+        zone: ZoneId,
+    ): Cursor {
+        val semester = resolver.schedule.semester?.name
         val cursor = MatrixCursor(COLUMNS)
-        val classes = resolver.classesBetween(
-            LocalDateTime.ofInstant(Instant.ofEpochMilli(from), zone),
-            LocalDateTime.ofInstant(Instant.ofEpochMilli(to), zone),
-        )
-        for (c in classes) {
+        for (c in resolver.classesBetween(start, end)) {
             cursor.addRow(arrayOf<Any?>(
                 c.id,
                 c.course.shownName,
@@ -91,7 +109,9 @@ class ScheduleShareProvider : ContentProvider() {
         return app.graph
     }
 
-    override fun getType(uri: Uri): String = "vnd.android.cursor.dir/vnd.click.erikaalk.cadence.class"
+    override fun getType(uri: Uri): String =
+        if (uri.pathSegments == listOf(PATH_DAYS)) "vnd.android.cursor.dir/vnd.click.erikaalk.cadence.day"
+        else "vnd.android.cursor.dir/vnd.click.erikaalk.cadence.class"
 
     /**
      * 加一次活动，同一个 external_id 再加一遍就是改。放不进课表（学期外、放假、没有对得上的节次）
@@ -150,6 +170,7 @@ class ScheduleShareProvider : ContentProvider() {
         const val PERMISSION = "click.erikaalk.cadence.permission.READ_SCHEDULE"
         const val WRITE_PERMISSION = "click.erikaalk.cadence.permission.WRITE_SCHEDULE"
         const val PATH_CLASSES = "classes"
+        const val PATH_DAYS = "days"
         const val PATH_EVENTS = "events"
         private val EXTERNAL_ID = Regex("[A-Za-z0-9_.:-]{1,64}")
         private const val MAX_TEXT = 60
@@ -168,6 +189,13 @@ class ScheduleShareProvider : ContentProvider() {
             "start_period",
             "end_period",
             "semester",
+        )
+
+        /** [PATH_DAYS] 的列，约定同上。 */
+        val DAY_COLUMNS = arrayOf(
+            "date",           // yyyy-MM-dd，本机时区的日子
+            "workday",        // 按校历上不上班：1 或 0（调休补班的周末是 1，放假是 0）
+            "label",          // 放假、调休那天校历上的短名（「国庆」「调休」），平常日子为空
         )
     }
 }
