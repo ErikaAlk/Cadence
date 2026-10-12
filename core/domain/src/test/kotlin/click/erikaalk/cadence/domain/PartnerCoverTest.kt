@@ -37,6 +37,7 @@ class PartnerCoverTest {
             endTime = LocalTime.of(9, 40),
             weeks = WeekSet.range(1, 16),
         ),
+        day = DayOfWeek.TUESDAY,
         startPeriod = startPeriod,
         endPeriod = endPeriod,
     )

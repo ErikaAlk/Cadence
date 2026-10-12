@@ -1,5 +1,6 @@
 package click.erikaalk.cadence.domain
 
+import click.erikaalk.cadence.model.DayAdjustment
 import click.erikaalk.cadence.model.PartnerSchedule
 import click.erikaalk.cadence.model.PartnerSession
 import click.erikaalk.cadence.model.WeekSet
@@ -7,6 +8,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.DayOfWeek
+import java.time.DayOfWeek.SUNDAY
 import java.time.LocalTime
 
 /**
@@ -25,6 +27,7 @@ class PartnerGridTest {
         firstMonday: java.time.LocalDate? = partnerFirstMonday,
         start: LocalTime = LocalTime.of(10, 30),
         end: LocalTime = LocalTime.of(12, 10),
+        day: DayOfWeek = DayOfWeek.TUESDAY,
     ) = PartnerSchedule(
         name = "小鹿",
         firstMonday = firstMonday,
@@ -35,7 +38,7 @@ class PartnerGridTest {
                 name = "线性代数",
                 teacher = "李四",
                 location = "逸夫楼 201",
-                dayOfWeek = DayOfWeek.TUESDAY,
+                dayOfWeek = day,
                 startTime = start,
                 endTime = end,
                 weeks = weeks,
@@ -125,5 +128,46 @@ class PartnerGridTest {
         // 我的第 2 周 = TA 的第 3 周，还在；我的第 3 周 = TA 的第 4 周，超了
         assertEquals(1, resolver.partnerGrid(short, week = 2).size)
         assertTrue(resolver.partnerGrid(short, week = 3).isEmpty())
+    }
+
+    // ── 校历 ────────────────────────────────────────────────
+    // 对方那份文件里只有「第几周星期几」，放假调休它也推不出来，所以两边走同一张校历。
+
+    @Test
+    fun `放假那天 TA 的课不画`() {
+        val holiday = TestSchedule.dateOf(1, DayOfWeek.TUESDAY)
+        val resolver = TestSchedule.resolver(
+            adjustments = listOf(DayAdjustment(holiday, null, "国庆")),
+        )
+        assertTrue(resolver.partnerGrid(partner(WeekSet.of(2)), week = 1).isEmpty())
+    }
+
+    @Test
+    fun `调休那天画的是被换过来那天的课，落在调休那一列`() {
+        // 我的第 2 周周日（09-20）上第 3 周周二的课，兰大 2026 国庆就是这个样子
+        val sunday = TestSchedule.dateOf(2, SUNDAY)
+        val swapped = TestSchedule.dateOf(3, DayOfWeek.TUESDAY)
+        val resolver = TestSchedule.resolver(
+            adjustments = listOf(DayAdjustment(sunday, swapped, "调休")),
+        )
+        // TA 早一周开学，我的第 3 周是 TA 的第 4 周
+        val grid = resolver.partnerGrid(partner(WeekSet.of(4)), week = 2)
+        assertEquals(1, grid.size)
+        assertEquals(SUNDAY, grid.single().day)
+        assertEquals(3, grid.single().startPeriod)
+    }
+
+    @Test
+    fun `调休那天 TA 自己星期的课不上`() {
+        val sunday = TestSchedule.dateOf(2, SUNDAY)
+        val swapped = TestSchedule.dateOf(3, DayOfWeek.TUESDAY)
+        val resolver = TestSchedule.resolver(
+            adjustments = listOf(DayAdjustment(sunday, swapped, "调休")),
+        )
+        // 周日本来有课（TA 的第 3 周 = 我的第 2 周），但那天上的是被换过来的周二那节
+        val both = partner(WeekSet.of(3), day = SUNDAY).let { p ->
+            p.copy(sessions = p.sessions + partner(WeekSet.of(4)).sessions.map { it.copy(id = "p2") })
+        }
+        assertEquals(listOf("p2"), resolver.partnerGrid(both, week = 2).map { it.session.id })
     }
 }

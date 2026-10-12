@@ -433,7 +433,7 @@ private fun WeekPage(
                     DayColumn(
                         modifier = Modifier.weight(1f),
                         mine = visible.filter { it.day == day },
-                        theirs = partnerEntries.filter { it.session.dayOfWeek == day },
+                        theirs = partnerEntries.filter { it.day == day },
                         coupleColors = coupleColors,
                         maxPeriod = maxPeriod,
                         scale = scale,

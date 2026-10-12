@@ -32,9 +32,13 @@ data class ScheduledClass(
  *
  * [startPeriod]..[endPeriod] 是**我的**节次号：对方多半是另一所学校，
  * 他的「第 3 节」和我的不是同一段时间，所以按时间重新落格，不照抄节次号。
+ *
+ * [day] 是画在哪一列。调休那天画的是被换过来那天的课，不一定等于
+ * [PartnerSession.dayOfWeek]，和 [WeekGridEntry.day] 是同一个道理。
  */
 data class PartnerGridEntry(
     val session: PartnerSession,
+    val day: DayOfWeek,
     val startPeriod: Int,
     val endPeriod: Int,
 )
@@ -178,6 +182,10 @@ class ActiveSessionResolver(val schedule: Schedule) {
      * [weekOffset] 是**用户自己在设置里挪的**那几周，默认 0。它加在算出来的周次上，
      * 只为救"对方那份文件里的开学日期填错了"这种情况——程序仍然一周都不猜。
      *
+     * **校历对 TA 一样生效**：对方那份文件里只有「第几周星期几」，放假调休它也不知道
+     * （`scheduleDateRules` 是换作息用的，不是节假日），所以和我这边走同一张校历——
+     * 放假那天 TA 的课不画，调休那天画的是被换过来那天的课，周次同样按那天算。
+     *
      * 只返回对方**本周确实要上**的课：叠加层没有"淡化非本周"这一说，
      * 那是自己课表才有的信息，别人的非本周课只会让格子更挤。
      */
@@ -186,16 +194,30 @@ class ActiveSessionResolver(val schedule: Schedule) {
         week: Int,
         weekOffset: Int = 0,
     ): List<PartnerGridEntry> {
-        val myMonday = mondayOfWeek(week) ?: return emptyList()
         val theirMonday = partner.firstMonday ?: return emptyList()
-        val theirWeek = ChronoUnit.WEEKS.between(theirMonday, myMonday).toInt() + 1 + weekOffset
-        if (theirWeek !in 1..partner.totalWeeks) return emptyList()
         val periods = schedule.defaultPeriods
-        return partner.sessions.mapNotNull { s ->
-            if (theirWeek !in s.weeks) return@mapNotNull null
-            val range = periods.periodsCovering(s.startTime, s.endTime) ?: return@mapNotNull null
-            PartnerGridEntry(s, range.first, range.last)
+        return datesOfWeek(week).flatMap { date ->
+            val adjustment = adjustments[date]
+            val source = if (adjustment == null) date else adjustment.classesOf ?: return@flatMap emptyList()
+            val theirWeek = partnerWeekOn(theirMonday, source, weekOffset, partner.totalWeeks)
+                ?: return@flatMap emptyList()
+            partner.sessions.mapNotNull { s ->
+                if (s.dayOfWeek != source.dayOfWeek || theirWeek !in s.weeks) return@mapNotNull null
+                val range = periods.periodsCovering(s.startTime, s.endTime) ?: return@mapNotNull null
+                PartnerGridEntry(s, date.dayOfWeek, range.first, range.last)
+            }
         }
+    }
+
+    /** [date] 是 TA 的第几教学周；超出 TA 的学期就是 null。 */
+    private fun partnerWeekOn(
+        theirMonday: LocalDate,
+        date: LocalDate,
+        weekOffset: Int,
+        totalWeeks: Int,
+    ): Int? {
+        val week = ChronoUnit.WEEKS.between(theirMonday, TeachingWeeks.mondayOf(date)).toInt() + 1 + weekOffset
+        return week.takeIf { it in 1..totalWeeks }
     }
 
     // ── 某天 ────────────────────────────────────────────────
