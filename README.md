@@ -228,7 +228,7 @@ Gradle 9.7.1 / AGP 9.4.1 / Kotlin 2.4.20 / KSP 2.3.12 / Compose BOM 2026.09.00 /
 
 ## 测试
 
-224 个单元测试，全部在 JVM 上跑。数据层那组用 Robolectric 起真的 SQLite（Room 内存库），
+225 个单元测试，全部在 JVM 上跑。数据层那组用 Robolectric 起真的 SQLite（Room 内存库），
 第一次运行要从 Maven Central 下载 Android 运行库：
 
 ```bash

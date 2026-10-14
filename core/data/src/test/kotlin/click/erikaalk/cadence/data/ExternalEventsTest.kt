@@ -224,6 +224,18 @@ class ExternalEventsTest {
     }
 
     @Test
+    fun `导入的文件里旧课没写 sourceCourseId，照样按 ID 认出应用并起来`() = runTest {
+        val old = Course(id = week7, sourceId = Course.SOURCE_MANUAL, sourceCourseId = null, officialName = "晚自习")
+        db.courses().upsert(listOf(old.toEntity()))
+        db.sessions().upsert(listOf(CourseSession(week7, week7, null, DayOfWeek.THURSDAY, 9, 11, WeekSet.of(7)).toEntity()))
+
+        assertTrue(repo.mergeExternalEvents())
+
+        assertEquals(listOf(group), courses().map { it.id })
+        assertEquals(listOf(week7), sessionsOf(group).map { it.id })
+    }
+
+    @Test
     fun `拾笺赶在启动合并之前重写一次，结果和先合并一样`() = runTest {
         seedOldFormat()
 

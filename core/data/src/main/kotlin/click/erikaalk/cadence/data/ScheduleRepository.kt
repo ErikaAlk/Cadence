@@ -243,8 +243,8 @@ class ScheduleRepository(
         val perEvent = db.courses().getAll().map { it.toModel() }
             .filter { c -> c.isManual && c.id.startsWith(EXTERNAL_PREFIX) && sessions.any { it.id == c.id } }
         if (perEvent.isEmpty()) return false
-        // 旧课的 sourceCourseId 是「应用包名:外部 ID」，包名里没有冒号
-        perEvent.groupBy { it.sourceCourseId!!.substringBefore(':') to it.officialName }.forEach { (key, members) ->
+        // 旧课的 ID 是「ext:应用包名:外部 ID」，包名里没有冒号。不从 sourceCourseId 取：导入的文件里它可能是空的
+        perEvent.groupBy { it.id.removePrefix(EXTERNAL_PREFIX).substringBefore(':') to it.officialName }.forEach { (key, members) ->
             val (app, title) = key
             val courseId = externalCourseId(app, title)
             val ordered = members.sortedWith(compareBy({ it.createdAt }, { it.id }))
