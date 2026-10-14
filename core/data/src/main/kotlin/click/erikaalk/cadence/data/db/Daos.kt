@@ -42,8 +42,15 @@ interface SessionDao {
     @Query("SELECT * FROM session WHERE courseId = :courseId")
     suspend fun byCourse(courseId: String): List<SessionEntity>
 
+    @Query("SELECT * FROM session WHERE id = :id")
+    suspend fun byId(id: String): SessionEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(sessions: List<SessionEntity>)
+
+    /** 原地改一行。upsert 是 REPLACE（先删后插），会把这次上课安排的本地覆盖级联删掉。 */
+    @Update
+    suspend fun update(session: SessionEntity)
 
     @Query("DELETE FROM session WHERE id IN (:ids)")
     suspend fun deleteByIds(ids: List<String>)

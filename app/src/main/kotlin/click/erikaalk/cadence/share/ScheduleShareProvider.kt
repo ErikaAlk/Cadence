@@ -29,7 +29,8 @@ import java.time.ZoneId
  * ```
  *
  * - 读要 [PERMISSION]，写要 [WRITE_PERMISSION]，都是 dangerous 级，用户在调用方那边点允许。
- * - 加进来的活动是手动课程，只能动调用方自己加的（外部 ID 前面拼上调用方包名），碰不到教务课程。
+ * - 加进来的活动是手动课程，同一个调用方、同一个名字的并成一门课（晚自习一周一次，不该是几十门课）。
+ *   只能动调用方自己加的（ID 前面拼上调用方包名），碰不到教务课程。
  * - 数据全部经 [classesBetween]、[calendarDaysBetween] 走 `ActiveSessionResolver`：周次、单双周、
  *   隐藏课程、放假调休的判断和课表页、提醒是同一处（不变量 1、6、11）。
  * - 时间按本机时区换成毫秒给出去，调用方不必知道作息表。
@@ -128,7 +129,7 @@ class ScheduleShareProvider : ContentProvider() {
         val end = values.getAsLong("end_ms")
         require(start != null && end != null && end > start) { "start_ms/end_ms 要是毫秒时间戳，结束晚于开始" }
         val location = values.getAsString("location")?.trim()?.take(MAX_TEXT)?.takeIf { it.isNotEmpty() }
-        val key = key(externalId)
+        val app = caller()
 
         val zone = ZoneId.systemDefault()
         val graph = graph()
@@ -137,7 +138,7 @@ class ScheduleShareProvider : ContentProvider() {
                 LocalDateTime.ofInstant(Instant.ofEpochMilli(start), zone),
                 LocalDateTime.ofInstant(Instant.ofEpochMilli(end), zone),
             ) ?: return@runBlocking null
-            graph.repository.putExternalEvent(key, title, location, slot)
+            graph.repository.putExternalEvent(app, externalId, title, location, slot)
             graph.postCommit.onScheduleChanged()
             uri.buildUpon().appendPath(externalId).build()
         }
@@ -150,20 +151,17 @@ class ScheduleShareProvider : ContentProvider() {
     override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int {
         val externalId = uri.pathSegments.takeIf { it.size == 2 && it[0] == PATH_EVENTS }?.get(1)
         require(externalId != null && EXTERNAL_ID.matches(externalId)) { "只能删 $PATH_EVENTS/<external_id>" }
-        val key = key(externalId)
+        val app = caller()
         val graph = graph()
         return runBlocking {
-            if (!graph.repository.deleteExternalEvent(key)) return@runBlocking 0
+            if (!graph.repository.deleteExternalEvent(app, externalId)) return@runBlocking 0
             graph.postCommit.onScheduleChanged()
             1
         }
     }
 
-    /** 外部 ID 前面拼上调用方包名：一个应用只能改、删自己加的。 */
-    private fun key(externalId: String): String {
-        val caller = requireNotNull(callingPackage) { "认不出调用方" }
-        return "$caller:$externalId"
-    }
+    /** 活动的 ID 和它并进的那门课都带上调用方包名：一个应用只能改、删自己加的。 */
+    private fun caller(): String = requireNotNull(callingPackage) { "认不出调用方" }
 
     companion object {
         const val AUTHORITY = "click.erikaalk.cadence.schedule"

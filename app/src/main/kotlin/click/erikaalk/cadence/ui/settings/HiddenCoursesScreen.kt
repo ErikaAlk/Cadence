@@ -29,7 +29,7 @@ private val DAY_NAMES = listOf("周一", "周二", "周三", "周四", "周五",
  * 隐藏课程（二级页）：隐藏着的课一行一个开关，拨回去就恢复。
  *
  * 隐藏的课连网格都不画（`ActiveSessionResolver`），课程块点不到，详情面板里那个开关也就够不着了，
- * 恢复只能从这里进。只列隐藏着的：别的应用按周写进来的活动（拾笺的晚自习）一周一门，全列出来就是几十行同名的。
+ * 恢复只能从这里进，所以这一页只管恢复：只列隐藏着的课，隐藏在课程详情里做。
  */
 @Composable
 fun HiddenCoursesScreen(onBack: () -> Unit) {
@@ -84,7 +84,7 @@ private class Grouped(val course: Course, val slots: List<Slot>, val weeks: Week
  * 隐藏着的课一门一行，再加上 [keep] 里的（在这一页上刚恢复的）。
  *
  * 按一周里最早那次上课排（星期、节次），再按第一周、名字。周次是这门课全部上课安排的并集，
- * 同名同时段、只差周次的几门（别的应用一周写一门的活动）靠它分开。
+ * 写出这门课哪几周上，同名同时段的几门课也靠它分开。
  * 同一时段只写一次：教务按排课记录逐条列，同一格可能是只差周次的两段。
  */
 internal fun hiddenCourseRows(sessions: List<EffectiveSession>, keep: Set<String> = emptySet()): List<CourseRow> =

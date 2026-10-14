@@ -158,58 +158,111 @@ class ScheduleRepository(
     private suspend fun usedColors(): Set<Int> =
         db.courses().getAll().map { it.colorIndex }.toSet()
 
-    suspend fun replaceManualSessions(courseId: String, sessions: List<ManualSessionDraft>) {
-        val existing = db.sessions().byCourse(courseId).map { it.id }
-        db.sessions().deleteByIds(existing)
-        db.sessions().upsert(sessions.map { it.toSession(courseId).toEntity() })
-    }
-
-    // ── 别的应用加的活动（拾笺的讲座之类） ─────────────────────
+    // ── 别的应用加的活动（拾笺的讲座、晚自习） ─────────────────────
 
     /**
-     * 按 [key] 覆盖写一次活动：同一个 key 再写一遍就是改时间、改名字。存成手动课程
-     * （不变量 5：同步永不删它），用户在 Cadence 里改过的显示名、颜色、隐藏照旧保留。
+     * 按 [externalId] 覆盖写 [app] 的一次活动：同一个 ID 再写一遍就是改时间、改名字、改地点。
+     *
+     * 一次活动是一次上课安排，ID 固定是 [externalSessionId]（对外接口读回来的 class_id 就是它拼上日期）。
+     * 同一个应用、同一个名字的活动并成一门手动课程 [externalCourseId]：拾笺的晚自习一周写一次，
+     * 一次一门的话课表里是几十门同名的课，颜色各不相同，隐藏也只能一周一周地隐藏。
+     * 手动课程同步永不删（不变量 5）；用户给这门课改的显示名、颜色、备注、隐藏，再写也不会改回去。
      */
-    suspend fun putExternalEvent(key: String, title: String, location: String?, slot: EventSlot) {
-        val id = externalCourseId(key)
-        val now = Instant.now()
-        val draft = ManualSessionDraft(
-            id = id,
+    suspend fun putExternalEvent(app: String, externalId: String, title: String, location: String?, slot: EventSlot) {
+        val sessionId = externalSessionId(app, externalId)
+        val courseId = externalCourseId(app, title)
+        val session = ManualSessionDraft(
+            id = sessionId,
             dayOfWeek = slot.dayOfWeek,
             startPeriod = slot.startPeriod,
             endPeriod = slot.endPeriod,
             weeks = WeekSet.of(slot.week),
             location = location,
-        )
+        ).toSession(courseId)
         db.withTransaction {
-            val existing = db.courses().byId(id)?.toModel()
-            if (existing != null) {
-                // upsert 是 REPLACE：先删后插，会连着把上课安排和用户的本地调整级联删掉。已有的只改名字
-                db.courses().update(existing.copy(officialName = title, updatedAt = now).toEntity())
-            } else {
+            val existing = db.sessions().byId(sessionId)?.toModel()
+            // 改了名字的活动从原来那门课挪出来
+            val previous = existing?.courseId?.takeIf { it != courseId }?.let { db.courses().byId(it)?.toModel() }
+            if (db.courses().byId(courseId) == null) {
+                val now = Instant.now()
                 db.courses().upsert(listOf(Course(
-                    id = id,
+                    id = courseId,
                     sourceId = Course.SOURCE_MANUAL,
-                    sourceCourseId = key,
+                    sourceCourseId = "$app#$title",
                     officialName = title,
-                    colorIndex = CoursePalette.assign(Course.SOURCE_MANUAL + "#" + key, usedColors()),
+                    // 挪到一门新课时，用户给原来那门改的东西跟过来：改个名字不该让隐藏了的课冒出来
+                    displayName = previous?.displayName,
+                    colorIndex = previous?.colorIndex
+                        ?: CoursePalette.assign("${Course.SOURCE_MANUAL}#$app#$title", usedColors()),
+                    note = previous?.note,
+                    hidden = previous?.hidden ?: false,
                     createdAt = now,
                     updatedAt = now,
                 ).toEntity()))
             }
-            // 时段没变（只改了名字）就不动上课安排，用户对它的本地调整留着
-            if (db.sessions().byCourse(id).map { it.toModel() } != listOf(draft.toSession(id))) {
-                replaceManualSessions(id, listOf(draft))
+            when {
+                existing == null -> db.sessions().upsert(listOf(session.toEntity()))
+                // 时段和地点没变，只是换了课：原地改，用户对这次的本地调整留着
+                existing.copy(courseId = courseId) == session ->
+                    if (existing.courseId != courseId) db.sessions().update(session.toEntity())
+                // 时段或地点变了：对旧时段的本地调整一起作废
+                else -> {
+                    db.sessions().deleteByIds(listOf(sessionId))
+                    db.sessions().upsert(listOf(session.toEntity()))
+                }
             }
+            previous?.let { deleteIfEmpty(it.id) }
         }
     }
 
-    /** 拿掉 [key] 那次活动，本来就没有返回 false。 */
-    suspend fun deleteExternalEvent(key: String): Boolean {
-        val id = externalCourseId(key)
-        if (db.courses().byId(id) == null) return false
-        deleteCourse(id)
-        return true
+    /** 拿掉 [app] 的一次活动，本来就没有返回 false。那门课的最后一次也拿掉了，课一起删。 */
+    suspend fun deleteExternalEvent(app: String, externalId: String): Boolean = db.withTransaction {
+        val session = db.sessions().byId(externalSessionId(app, externalId)) ?: return@withTransaction false
+        db.sessions().deleteByIds(listOf(session.id))
+        deleteIfEmpty(session.courseId)
+        true
+    }
+
+    /**
+     * v0.2.3 之前一次活动存成一门课（课程 ID 和那次上课安排的 ID 相同）。按应用和名字并进 [putExternalEvent]
+     * 现在用的那门课，返回动没动过。每次启动都跑，没有旧数据就什么都不做。
+     *
+     * 几门旧课的用户设置合成一份：颜色、创建时间取最早加进来的那门，显示名、备注取最早写过的，
+     * 全部隐藏了才隐藏（只隐藏过其中一周的，合起来不该把整门课藏掉）。上课安排原地挪过去，本地覆盖留着。
+     */
+    suspend fun mergeExternalEvents(): Boolean = db.withTransaction {
+        val sessions = db.sessions().getAll().map { it.toModel() }
+        val perEvent = db.courses().getAll().map { it.toModel() }
+            .filter { c -> c.isManual && c.id.startsWith(EXTERNAL_PREFIX) && sessions.any { it.id == c.id } }
+        if (perEvent.isEmpty()) return@withTransaction false
+        // 旧课的 sourceCourseId 是「应用包名:外部 ID」，包名里没有冒号
+        perEvent.groupBy { it.sourceCourseId!!.substringBefore(':') to it.officialName }.forEach { (key, members) ->
+            val (app, title) = key
+            val courseId = externalCourseId(app, title)
+            val ordered = members.sortedWith(compareBy({ it.createdAt }, { it.id }))
+            if (db.courses().byId(courseId) == null) {
+                db.courses().upsert(listOf(Course(
+                    id = courseId,
+                    sourceId = Course.SOURCE_MANUAL,
+                    sourceCourseId = "$app#$title",
+                    officialName = title,
+                    displayName = ordered.firstNotNullOfOrNull { it.displayName },
+                    colorIndex = ordered.first().colorIndex,
+                    note = ordered.firstNotNullOfOrNull { it.note },
+                    hidden = ordered.all { it.hidden },
+                    createdAt = ordered.first().createdAt,
+                    updatedAt = ordered.maxOf { it.updatedAt },
+                ).toEntity()))
+            }
+            val ids = members.map { it.id }.toSet()
+            sessions.filter { it.courseId in ids }.forEach { db.sessions().update(it.copy(courseId = courseId).toEntity()) }
+            db.courses().deleteByIds(ids.toList())
+        }
+        true
+    }
+
+    private suspend fun deleteIfEmpty(courseId: String) {
+        if (db.sessions().byCourse(courseId).isEmpty()) db.courses().deleteByIds(listOf(courseId))
     }
 
     suspend fun renameCourse(courseId: String, officialName: String) =
@@ -226,8 +279,13 @@ class ScheduleRepository(
     companion object {
         const val MANUAL_SOURCE_NAME = "手动添加"
 
-        /** 别的应用加的活动用固定 ID：对外接口读出来的 class_id 就是「ext:应用包名:外部 ID@日期」。 */
-        fun externalCourseId(key: String) = "ext:$key"
+        private const val EXTERNAL_PREFIX = "ext:"
+
+        /** 别的应用加的一次活动用固定 ID：对外接口读出来的 class_id 就是「ext:应用包名:外部 ID@日期」，不能变。 */
+        fun externalSessionId(app: String, externalId: String) = "$EXTERNAL_PREFIX$app:$externalId"
+
+        /** 同一个应用、同一个名字的活动并成的那门课。包名里没有 #，和上面的 ID 撞不上。 */
+        fun externalCourseId(app: String, title: String) = "$EXTERNAL_PREFIX$app#$title"
 
         fun manualSource() = ScheduleSource(
             id = Course.SOURCE_MANUAL,

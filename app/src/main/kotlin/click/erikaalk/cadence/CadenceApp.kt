@@ -106,6 +106,9 @@ class CadenceGraph(private val app: Application) {
         }
         repository.ensureSource(ScheduleRepository.manualSource())
 
+        // v0.2.3 之前别的应用加的活动一次一门课，并成一门（同一个应用、同一个名字）
+        if (repository.mergeExternalEvents()) postCommit.onScheduleChanged()
+
         // 上次拉到的 TA 的课表先读回来，别等这次同步成功才有得看
         couple.restore()
 

@@ -76,16 +76,16 @@ class HiddenCourseRowsTest {
     }
 
     @Test
-    fun `别的应用一周写一门的同名活动靠周次分开，按周排`() {
-        val week9 = course("ext:app:task-2", "晚自习")
-        val week8 = course("ext:app:task-10", "晚自习")
+    fun `同名同时段的课靠周次分开，按第一周排`() {
+        val later = course("pe-a", "体育")
+        val earlier = course("pe-b", "体育")
         val rows = hiddenCourseRows(
             listOf(
-                session("e2", week9, DayOfWeek.TUESDAY, 9, 11, WeekSet.of(9)),
-                session("e10", week8, DayOfWeek.TUESDAY, 9, 11, WeekSet.of(8)),
+                session("s1", later, DayOfWeek.TUESDAY, 9, 10, WeekSet.range(9, 16)),
+                session("s2", earlier, DayOfWeek.TUESDAY, 9, 10, WeekSet.range(1, 8)),
             ),
         )
-        assertEquals(listOf("周二 第 9-11 节 ｜ 第 8 周", "周二 第 9-11 节 ｜ 第 9 周"), rows.map { it.times })
+        assertEquals(listOf("周二 第 9-10 节 ｜ 1-8 周", "周二 第 9-10 节 ｜ 9-16 周"), rows.map { it.times })
     }
 
     @Test
