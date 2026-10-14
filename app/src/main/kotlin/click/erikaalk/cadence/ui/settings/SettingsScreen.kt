@@ -107,14 +107,13 @@ fun SettingsScreen(
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
+            // 导入失败时本地课表一点没动（整份解析完才在一个事务里写库），提示只看这一步
             val ok = runCatching {
                 val json = context.contentResolver.openInputStream(uri)?.bufferedReader()?.readText()
                     ?: error("读不到文件")
                 graph.backup.import(json)
-                // v0.2.3 之前导出的文件里，别的应用加的活动还是一次一门课
-                graph.repository.mergeExternalEvents()
-                graph.postCommit.onScheduleChanged()
             }.isSuccess
+            if (ok) graph.postCommit.onScheduleChanged()
             snackBar.show(if (ok) "已导入" else "导入失败，本地课表没有改动")
         }
     }

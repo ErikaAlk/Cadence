@@ -60,7 +60,7 @@ class CadenceGraph(private val app: Application) {
         ScheduleRepository(database, defaultPeriods, periodsBySource, registry.all.flatMap { it.calendarAdjustments() })
     }
 
-    val backup: ScheduleBackup by lazy { ScheduleBackup(database) }
+    val backup: ScheduleBackup by lazy { ScheduleBackup(database, repository) }
     val settings: SettingsStore by lazy { SettingsStore(app) }
     val authStore: AuthStore by lazy { AuthStore(app) }
     val reminders: ReminderScheduler by lazy { ReminderScheduler(app, this) }
