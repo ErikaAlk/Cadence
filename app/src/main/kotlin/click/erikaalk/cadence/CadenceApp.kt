@@ -7,7 +7,9 @@ import android.content.Context
 import android.util.Log
 import click.erikaalk.cadence.data.AuthStore
 import click.erikaalk.cadence.data.CoupleRepository
+import click.erikaalk.cadence.data.ManualSessionDraft
 import click.erikaalk.cadence.data.ScheduleBackup
+import click.erikaalk.cadence.data.ScheduleEdits
 import click.erikaalk.cadence.data.ScheduleRepository
 import click.erikaalk.cadence.data.SettingsStore
 import click.erikaalk.cadence.data.SyncCoordinator
@@ -17,6 +19,7 @@ import click.erikaalk.cadence.model.PeriodDefinition
 import click.erikaalk.cadence.model.PeriodSchedule
 import click.erikaalk.cadence.model.ScheduleSource
 import click.erikaalk.cadence.model.Semester
+import click.erikaalk.cadence.model.SessionOverride
 import click.erikaalk.cadence.model.SourceType
 import click.erikaalk.cadence.provider.ProviderDebug
 import click.erikaalk.cadence.provider.ProviderLog
@@ -73,15 +76,51 @@ class CadenceGraph(private val app: Application) {
 
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
+    private val edits: ScheduleEdits by lazy { ScheduleEdits(scope, postCommit) }
+
+    // ── 用户在 App 里改课表 ─────────────────────────────────
+    // 一律从这里走：在 App 级作用域里按点击顺序写库，写完走后处理链（不变量 10），见 [ScheduleEdits]。
+    // 页面里别直接调 repository 的写方法。返回的 Job 只有要等写完再往下走的页面才用。
+
+    fun setCourseDisplayName(courseId: String, displayName: String) =
+        edits.commit { repository.setDisplayName(courseId, displayName) }
+
+    fun setCourseColor(courseId: String, colorIndex: Int) =
+        edits.commit { repository.setColor(courseId, colorIndex) }
+
+    fun setCourseNote(courseId: String, note: String) =
+        edits.commit { repository.setNote(courseId, note) }
+
+    /** 隐藏的课不进小组件和提醒（不变量 6）：恢复之后不重排，这门课接下来的提醒就漏了。 */
+    fun setCourseHidden(courseId: String, hidden: Boolean) =
+        edits.commit { repository.setHidden(courseId, hidden) }
+
+    fun setSessionOverride(override: SessionOverride) =
+        edits.commit { repository.setOverride(override) }
+
+    fun clearSessionOverride(sessionId: String) =
+        edits.commit { repository.clearOverride(sessionId) }
+
+    fun addManualCourse(officialName: String, displayName: String?, sessions: List<ManualSessionDraft>) =
+        edits.commit { repository.addManualCourse(officialName, displayName, sessions = sessions) }
+
+    fun deleteCourse(courseId: String) =
+        edits.commit { repository.deleteCourse(courseId) }
+
+    /** 用户改过开学日期或选过本周是第几周，开学日期才算确认（不变量 10b）。 */
+    fun confirmSemester(semester: Semester) = edits.commit {
+        repository.setActiveSemester(semester)
+        settings.setSemesterConfirmed(true)
+    }
+
     /**
-     * 隐藏或恢复一门课。隐藏的课不进小组件和提醒（不变量 6），所以改完要走后处理链（不变量 10）：
-     * 恢复之后不重排，这门课接下来的提醒就漏了。放在 App 级的作用域里，开关所在的页面关掉也会跑完。
+     * 用备份文件整个替换课表，返回导没导进去。文件不对时 [ScheduleBackup.import] 抛异常：
+     * 这是用户选错了文件，要由页面告诉用户，所以在这里接住。
      */
-    fun setCourseHidden(courseId: String, hidden: Boolean) {
-        scope.launch {
-            repository.setHidden(courseId, hidden)
-            postCommit.onScheduleChanged()
-        }
+    suspend fun importBackup(json: String): Boolean {
+        var imported = false
+        edits.commit { imported = runCatching { backup.import(json) }.isSuccess }.join()
+        return imported
     }
 
     /**

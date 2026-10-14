@@ -143,20 +143,11 @@ fun ManualCourseEditor(onDone: () -> Unit) {
         if (nameError != null || drafts.any { it == null } || saving) return
         saving = true
         scope.launch {
-            // 写库失败要接住：漏出去的异常会把这一页点死，「保存」也会一直是灰的
-            val added = runCatching {
-                graph.repository.addManualCourse(
-                    officialName = name.trim(),
-                    displayName = displayName.trim().takeIf { it.isNotBlank() },
-                    sessions = drafts.filterNotNull(),
-                )
-            }.isSuccess
-            if (!added) {
-                saving = false
-                snackBar.show("保存失败，请稍后重试")
-                return@launch
-            }
-            graph.postCommit.onScheduleChanged()
+            graph.addManualCourse(
+                officialName = name.trim(),
+                displayName = displayName.trim().takeIf { it.isNotBlank() },
+                sessions = drafts.filterNotNull(),
+            ).join()
             snackBar.show("已添加")
             onDone()
         }

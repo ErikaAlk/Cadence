@@ -101,7 +101,7 @@ fun SemesterSheet(onDismiss: () -> Unit) {
                 if (date == null || weeks == null || weeksError != null) return@CoBarAction
                 scope.launch {
                     val current = graph.repository.activeSemester()
-                    graph.repository.setActiveSemester(
+                    graph.confirmSemester(
                         Semester(
                             id = current?.id ?: UUID.randomUUID().toString(),
                             sourceId = current?.sourceId ?: "local",
@@ -112,8 +112,6 @@ fun SemesterSheet(onDismiss: () -> Unit) {
                             active = true,
                         ),
                     )
-                    graph.settings.setSemesterConfirmed(true)
-                    graph.postCommit.onScheduleChanged()
                     close()
                 }
             }),
@@ -174,13 +172,7 @@ fun CurrentWeekDialog(onDismiss: () -> Unit, onPickDate: () -> Unit) {
         buttons = listOf(
             CoDialogButton("取消") {},
             CoDialogButton("完成", CoDialogButtonRole.Recommended) {
-                // 点完库会接着调 onDismissRequest，这个弹窗随即离开组合、自己的作用域被取消；
-                // 改开学日期和后处理链（不变量 10）不能跟着断，所以放在 App 级的作用域里
-                graph.scope.launch {
-                    graph.repository.setActiveSemester(semester.copy(startDate = TeachingWeeks.firstMondayFor(today, week)))
-                    graph.settings.setSemesterConfirmed(true)
-                    graph.postCommit.onScheduleChanged()
-                }
+                graph.confirmSemester(semester.copy(startDate = TeachingWeeks.firstMondayFor(today, week)))
             },
         ),
     ) {

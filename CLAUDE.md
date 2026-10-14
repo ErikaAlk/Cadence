@@ -63,6 +63,11 @@ Cadence = 极简、无广告、local-first 的大学课表 App。教务系统只
 10. **同步落库后必须走同一条后处理链**（`SchedulePostCommit`）：
     刷新状态 → 更新 Widget → 取消旧提醒 → 重算 → 排新提醒。少一步就会出现
     "调课了但还按老时间提醒"。
+    **用户在 App 里改课表也一样**（显示名、颜色、备注、隐藏、本地覆盖、手动课程、学期、导入）：
+    一律调 `CadenceGraph` 上的那组函数，底下是 `core/data` 的 `ScheduleEdits`——在 App 级作用域里
+    按点击顺序排队写库，写完走这条链。页面里别直接调 `repository` 的写方法，也别在页面自己的作用域里写：
+    面板、对话框、二级页一关，底栏一切页，那个作用域就取消了。只写库不走链的话，
+    小组件、正在显示的提醒和流体云会停在旧课名、旧教室上。
 
 11. **放假与调休只在 `ActiveSessionResolver` 里判**（`classesOn`、`isWorkday`、`partnerGrid`）。
     教务课表按「第几周星期几」排，不跟着调休改；校历由 provider 的 `calendarAdjustments()` 给出
@@ -401,8 +406,8 @@ export JAVA_TOOL_OPTIONS='-Djdk.net.unixdomain.tmpdir=C:\Windows\Temp'   # Claud
 - **功能多就分层**：一个来源的登录与同步、隐藏课程、上课提醒、情侣课表、添加课程各是一个二级页（`SubPage`），
   设置首页只显示当前值，别把它们摊回首页。二级页盖在主界面上，底下那层要 `clearAndSetSemantics`，
   覆盖层吃掉没人要的手势（`SubPageLayer`）。
-- **隐藏的课只能从“设置 → 隐藏课程”恢复**：它不画在网格上，详情面板点不到。隐藏 / 恢复一律走
-  `CadenceGraph.setCourseHidden`（App 级作用域 + 后处理链），别在页面里直接调 `repository.setHidden`。
+- **隐藏的课只能从“设置 → 隐藏课程”恢复**：它不画在网格上，详情面板点不到。隐藏 / 恢复走
+  `CadenceGraph.setCourseHidden`（不变量 10）。
   课程详情面板只记 session id、每次从最新课表取内容，别改回存 `EffectiveSession` 对象——
   那样面板里改的东西不刷新，拨了隐藏开关仍显示关。
 - **库组件之外自己画的可点元素走 `Modifier.cadenceClickable`**，别裸用 `clickable`：

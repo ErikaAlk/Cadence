@@ -107,12 +107,8 @@ fun SettingsScreen(
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
-            val ok = runCatching {
-                val json = context.contentResolver.openInputStream(uri)?.bufferedReader()?.readText()
-                    ?: error("读不到文件")
-                graph.backup.import(json)
-                graph.postCommit.onScheduleChanged()
-            }.isSuccess
+            val json = runCatching { context.contentResolver.openInputStream(uri)?.bufferedReader()?.readText() }.getOrNull()
+            val ok = json != null && graph.importBackup(json)
             snackBar.show(if (ok) "已导入" else "导入失败，本地课表没有改动")
         }
     }

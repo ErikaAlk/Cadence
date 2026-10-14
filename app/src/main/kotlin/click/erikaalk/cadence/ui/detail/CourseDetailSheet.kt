@@ -12,7 +12,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -45,7 +44,6 @@ import click.erikaalk.coloroskit.components.CoTrailing
 import click.erikaalk.coloroskit.components.LocalCoBottomSheetClose
 import click.erikaalk.coloroskit.tokens.CoTokens
 import java.time.format.DateTimeFormatter
-import kotlinx.coroutines.launch
 
 private val TIME = DateTimeFormatter.ofPattern("HH:mm")
 private val DAY_NAMES = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
@@ -63,7 +61,6 @@ fun CourseDetailSheet(
     onDismiss: () -> Unit,
 ) {
     val graph = LocalContext.current.graph
-    val scope = rememberCoroutineScope()
     val colors = cadenceColors
 
     var editing by remember { mutableStateOf<EditTarget?>(null) }
@@ -166,7 +163,7 @@ fun CourseDetailSheet(
             if (removable) {
                 Spacer(Modifier.height(CoTokens.List.groupTop))
                 CoCardGroup {
-                    if (session.isOverridden) dangerItem("清除本地覆盖") { scope.launch { graph.repository.clearOverride(session.id) } }
+                    if (session.isOverridden) dangerItem("清除本地覆盖") { graph.clearSessionOverride(session.id) }
                     if (course.isManual) dangerItem("删除这门课") { confirmDelete = true }
                 }
             }
@@ -182,7 +179,7 @@ fun CourseDetailSheet(
         ) {
             ColorSwatches(
                 selected = course.colorIndex,
-                onPick = { index -> scope.launch { graph.repository.setColor(course.id, index) } },
+                onPick = { index -> graph.setCourseColor(course.id, index) },
                 modifier = Modifier.padding(horizontal = CoTokens.Dialog.paddingH),
             )
         }
@@ -193,18 +190,16 @@ fun CourseDetailSheet(
             label = target.label,
             onDismiss = { editing = null },
             onSave = { value ->
-                scope.launch {
-                    when (target) {
-                        EditTarget.DisplayName -> graph.repository.setDisplayName(course.id, value)
-                        EditTarget.Note -> graph.repository.setNote(course.id, value)
-                        EditTarget.OverrideLocation -> graph.repository.setOverride(
-                            (session.override ?: SessionOverride(session.id)).copy(location = value.takeIf { it.isNotBlank() }),
-                        )
-                        EditTarget.OverrideTeacher -> graph.repository.setOverride(
-                            (session.override ?: SessionOverride(session.id)).copy(teacher = value.takeIf { it.isNotBlank() }),
-                        )
-                        EditTarget.Color -> Unit
-                    }
+                when (target) {
+                    EditTarget.DisplayName -> graph.setCourseDisplayName(course.id, value)
+                    EditTarget.Note -> graph.setCourseNote(course.id, value)
+                    EditTarget.OverrideLocation -> graph.setSessionOverride(
+                        (session.override ?: SessionOverride(session.id)).copy(location = value.takeIf { it.isNotBlank() }),
+                    )
+                    EditTarget.OverrideTeacher -> graph.setSessionOverride(
+                        (session.override ?: SessionOverride(session.id)).copy(teacher = value.takeIf { it.isNotBlank() }),
+                    )
+                    EditTarget.Color -> Unit
                 }
             },
         )
@@ -219,11 +214,7 @@ fun CourseDetailSheet(
             buttons = listOf(
                 CoDialogButton("取消") {},
                 CoDialogButton("删除", CoDialogButtonRole.Danger) {
-                    // 面板马上就关，它的作用域一取消，删到一半或者后处理没跑完。所以放在 App 级的作用域里
-                    graph.scope.launch {
-                        graph.repository.deleteCourse(course.id)
-                        graph.postCommit.onScheduleChanged()
-                    }
+                    graph.deleteCourse(course.id)
                     onDismiss()
                 },
             ),
