@@ -62,6 +62,7 @@ import click.erikaalk.cadence.designsystem.component.CadencePage
 import click.erikaalk.cadence.designsystem.component.CadenceText
 import click.erikaalk.cadence.domain.ActiveSessionResolver
 import click.erikaalk.cadence.domain.CourseAbbrev
+import click.erikaalk.cadence.domain.OverrideConflicts
 import click.erikaalk.cadence.domain.PartnerCover
 import click.erikaalk.cadence.domain.PartnerGridEntry
 import click.erikaalk.cadence.domain.WeekGridEntry
@@ -71,6 +72,7 @@ import click.erikaalk.cadence.model.EffectiveSession
 import click.erikaalk.cadence.model.PartnerSchedule
 import click.erikaalk.cadence.model.Schedule
 import click.erikaalk.cadence.ui.detail.CourseDetailSheet
+import click.erikaalk.cadence.ui.detail.OverrideConflictSheet
 import click.erikaalk.coloroskit.components.CoBarAction
 import click.erikaalk.coloroskit.components.CoButton
 import click.erikaalk.coloroskit.components.CoButtonSize
@@ -149,8 +151,11 @@ fun TimetableScreen(
     var week by remember { mutableStateOf<Int?>(null) }
     var todayWeek by remember { mutableStateOf<Int?>(null) }
     var jumpTo by remember { mutableStateOf<Int?>(null) }
+    var showConflicts by remember { mutableStateOf(false) }
 
     val current = schedule
+    // 打开 App 时的同步在后台跑，用户正看着这一页：教务改了覆盖过的值，得在这里看得到
+    val conflicts = remember(current) { current?.let { OverrideConflicts.pending(it.sessions) }.orEmpty() }
     val couple = settings.couple
     val coupleOn = couple.showOnTimetable
     val shownPartner = partner?.takeIf { coupleOn }
@@ -192,7 +197,12 @@ fun TimetableScreen(
             if (current != null && !settings.semesterConfirmed) {
                 // 开学日期还没核对过。猜错的后果不是少一节课，是**整张表偏一周**——
                 // 课程、教室、节次全对，只有周次错，自己很难发现。别为了"干净"把它去掉（不变量 10b）。
-                SemesterTip(onCheckCurrentWeek)
+                ContextTip("开学日期还没核对，周次可能整体偏一周", "去核对", onCheckCurrentWeek)
+            }
+            if (conflicts.isNotEmpty()) {
+                // 课表这时仍按覆盖显示，而覆盖的值多半已经过时（教务调了教室、时间）。
+                // 不说清显示的是谁的，用户会照着旧教室去上课
+                ContextTip("教务改了 ${conflicts.size} 处你覆盖过的值，课表仍按你的显示", "查看") { showConflicts = true }
             }
             val bottomInset = padding.calculateBottomPadding()
             when {
@@ -221,11 +231,13 @@ fun TimetableScreen(
             }
         }
     }
+
+    if (showConflicts) OverrideConflictSheet(conflicts, onDismiss = { showConflicts = false })
 }
 
 /** 列表顶部的上下文提示条（全局 DESIGN.md 11.3）：一句话 + 一个动作。 */
 @Composable
-private fun SemesterTip(onCheck: () -> Unit) {
+private fun ContextTip(text: String, action: String, onAction: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -234,13 +246,13 @@ private fun SemesterTip(onCheck: () -> Unit) {
         horizontalArrangement = Arrangement.spacedBy(CadenceGap.group),
     ) {
         CadenceText(
-            "开学日期还没核对，周次可能整体偏一周",
+            text,
             style = CadenceType.secondary,
             color = cadenceColors.textSecondary,
             maxLines = 2,
             modifier = Modifier.weight(1f),
         )
-        CoButton("去核对", onClick = onCheck, type = CoButtonType.Secondary, size = CoButtonSize.Small)
+        CoButton(action, onClick = onAction, type = CoButtonType.Secondary, size = CoButtonSize.Small)
     }
 }
 

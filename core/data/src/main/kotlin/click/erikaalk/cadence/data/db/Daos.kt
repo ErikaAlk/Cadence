@@ -8,6 +8,8 @@ import androidx.room.Query
 import androidx.room.RoomDatabase
 import androidx.room.Transaction
 import androidx.room.Update
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -130,7 +132,7 @@ interface SourceDao {
         SemesterEntity::class,
         SourceEntity::class,
     ],
-    version = 1,
+    version = 2,
     exportSchema = false,
 )
 abstract class CadenceDatabase : RoomDatabase() {
@@ -143,8 +145,50 @@ abstract class CadenceDatabase : RoomDatabase() {
     companion object {
         const val NAME = "cadence.db"
 
-        /** 建库放在这里，:app 就不用把 Room 拉进自己的 classpath。 */
+        /**
+         * 建库放在这里，:app 就不用把 Room 拉进自己的 classpath。
+         * 每次升版本都要写迁移、加进这里。**不许用 fallbackToDestructiveMigration**：那会清掉整张课表和用户的设置。
+         */
         fun create(context: android.content.Context): CadenceDatabase =
-            androidx.room.Room.databaseBuilder(context, CadenceDatabase::class.java, NAME).build()
+            androidx.room.Room.databaseBuilder(context, CadenceDatabase::class.java, NAME)
+                .addMigrations(MIGRATION_1_2)
+                .build()
+
+        /**
+         * 第 2 版：本地覆盖记下用户拿主意时教务的值（`seen*`），覆盖冲突从它推出来。
+         *
+         * 已有的覆盖按教务现在的值补，只补覆盖着的项。第 1 版同步时，教务改了一节课的任何一项，
+         * 这一行就整行 REPLACE，覆盖跟着级联删掉了；所以还留着的覆盖，教务在它之后没改过那节课，
+         * 现在的值就是当时的值，迁移完没有冲突。
+         */
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                listOf(
+                    "`seenDayOfWeek` INTEGER",
+                    "`seenStartPeriod` INTEGER",
+                    "`seenEndPeriod` INTEGER",
+                    "`seenWeeksBits` INTEGER",
+                    "`seenTeacher` TEXT",
+                    "`seenLocation` TEXT",
+                ).forEach { db.execSQL("ALTER TABLE `session_override` ADD COLUMN $it") }
+                db.execSQL(
+                    """
+                    UPDATE `session_override` SET
+                        `seenDayOfWeek` = CASE WHEN `dayOfWeek` IS NULL THEN NULL
+                            ELSE (SELECT s.`dayOfWeek` FROM `session` s WHERE s.`id` = `session_override`.`sessionId`) END,
+                        `seenStartPeriod` = CASE WHEN `startPeriod` IS NULL AND `endPeriod` IS NULL THEN NULL
+                            ELSE (SELECT s.`startPeriod` FROM `session` s WHERE s.`id` = `session_override`.`sessionId`) END,
+                        `seenEndPeriod` = CASE WHEN `startPeriod` IS NULL AND `endPeriod` IS NULL THEN NULL
+                            ELSE (SELECT s.`endPeriod` FROM `session` s WHERE s.`id` = `session_override`.`sessionId`) END,
+                        `seenWeeksBits` = CASE WHEN `weeksBits` IS NULL THEN NULL
+                            ELSE (SELECT s.`weeksBits` FROM `session` s WHERE s.`id` = `session_override`.`sessionId`) END,
+                        `seenTeacher` = CASE WHEN `teacher` IS NULL THEN NULL
+                            ELSE (SELECT s.`teacher` FROM `session` s WHERE s.`id` = `session_override`.`sessionId`) END,
+                        `seenLocation` = CASE WHEN `location` IS NULL THEN NULL
+                            ELSE (SELECT s.`location` FROM `session` s WHERE s.`id` = `session_override`.`sessionId`) END
+                    """.trimIndent(),
+                )
+            }
+        }
     }
 }

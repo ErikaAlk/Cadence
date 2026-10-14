@@ -35,6 +35,7 @@ object ForegroundSync {
     /**
      * 静默同步。**不弹任何通知**——用户就在屏幕前，课表会自己刷新；
      * 会话失效由设置页那行状态说明，不必半路打断他。
+     * 教务改了用户覆盖过的值时，课表页顶上挂一条提示（冲突从课表推出来，见 OverrideConflicts），这里只记日志。
      */
     fun trigger(context: Context) {
         val app = context.applicationContext
@@ -55,8 +56,10 @@ object ForegroundSync {
                     .filter { it.shouldSyncOnOpen() }
                     .forEach { source ->
                         when (val outcome = graph.sync.sync(source.id)) {
-                            is SyncOutcome.Applied ->
-                                ProviderLog.d(TAG, "打开同步：" + outcome.diff.summaryLines().size + " 处变化")
+                            is SyncOutcome.Applied -> ProviderLog.d(
+                                TAG,
+                                "打开同步：" + outcome.diff.changeCount + " 处变化，" + outcome.conflicts.size + " 处和本地覆盖冲突",
+                            )
 
                             SyncOutcome.AuthExpired -> ProviderLog.d(TAG, "打开同步：会话已失效")
                             is SyncOutcome.Failed -> ProviderLog.d(TAG, "打开同步失败：" + outcome.error)

@@ -1,10 +1,13 @@
 package click.erikaalk.cadence.data
 
+import androidx.room.withTransaction
 import click.erikaalk.cadence.data.db.CadenceDatabase
 import click.erikaalk.cadence.data.db.toEntity
 import click.erikaalk.cadence.data.db.toModel
+import click.erikaalk.cadence.domain.OverrideConflicts
 import click.erikaalk.cadence.model.Course
 import click.erikaalk.cadence.model.CourseSession
+import click.erikaalk.cadence.model.OverrideSeen
 import click.erikaalk.cadence.model.SessionOverride
 import click.erikaalk.cadence.model.WeekSet
 import org.json.JSONArray
@@ -68,6 +71,18 @@ class ScheduleBackup(private val db: CadenceDatabase) {
                     put("weeks", o.weeks?.format() ?: JSONObject.NULL)
                     put("teacher", o.teacher ?: JSONObject.NULL)
                     put("location", o.location ?: JSONObject.NULL)
+                    // 用户拿主意时教务的值：没拿主意的冲突导到别的手机上还在
+                    put(
+                        "seen",
+                        JSONObject().apply {
+                            put("dayOfWeek", o.seen.dayOfWeek?.value ?: JSONObject.NULL)
+                            put("startPeriod", o.seen.startPeriod ?: JSONObject.NULL)
+                            put("endPeriod", o.seen.endPeriod ?: JSONObject.NULL)
+                            put("weeks", o.seen.weeks?.format() ?: JSONObject.NULL)
+                            put("teacher", o.seen.teacher ?: JSONObject.NULL)
+                            put("location", o.seen.location ?: JSONObject.NULL)
+                        },
+                    )
                 },
             )
         }
@@ -124,44 +139,66 @@ class ScheduleBackup(private val db: CadenceDatabase) {
             )
         }
 
-        // 解析全部成功之后再动数据库
-        val existing = db.courses().getAll().map { it.id }
-        db.courses().deleteByIds(existing)
-        db.courses().upsert(parsedCourses.map { it.toEntity() })
-        db.sessions().upsert(parsedSessions.map { it.toEntity() })
-
+        val sessionsById = parsedSessions.associateBy { it.id }
         val overrides = root.optJSONArray("overrides") ?: JSONArray()
-        for (i in 0 until overrides.length()) {
+        val parsedOverrides = (0 until overrides.length()).map { i ->
             val o = overrides.getJSONObject(i)
-            db.overrides().upsert(
-                SessionOverride(
-                    sessionId = o.getString("sessionId"),
-                    dayOfWeek = if (o.isNull("dayOfWeek")) null else DayOfWeek.of(o.getInt("dayOfWeek")),
-                    startPeriod = if (o.isNull("startPeriod")) null else o.getInt("startPeriod"),
-                    endPeriod = if (o.isNull("endPeriod")) null else o.getInt("endPeriod"),
-                    weeks = o.optStringOrNull("weeks")?.let { WeekSet.parse(it) },
-                    teacher = o.optStringOrNull("teacher"),
-                    location = o.optStringOrNull("location"),
-                ).toEntity(),
+            val override = SessionOverride(
+                sessionId = o.getString("sessionId"),
+                dayOfWeek = o.optDayOrNull("dayOfWeek"),
+                startPeriod = o.optIntOrNull("startPeriod"),
+                endPeriod = o.optIntOrNull("endPeriod"),
+                weeks = o.optStringOrNull("weeks")?.let { WeekSet.parse(it) },
+                teacher = o.optStringOrNull("teacher"),
+                location = o.optStringOrNull("location"),
             )
+            val seen = o.optJSONObject("seen")
+            if (seen != null) {
+                override.copy(
+                    seen = OverrideSeen(
+                        dayOfWeek = seen.optDayOrNull("dayOfWeek"),
+                        startPeriod = seen.optIntOrNull("startPeriod"),
+                        endPeriod = seen.optIntOrNull("endPeriod"),
+                        weeks = seen.optStringOrNull("weeks")?.let { WeekSet.parse(it) },
+                        teacher = seen.optStringOrNull("teacher"),
+                        location = seen.optStringOrNull("location"),
+                    ),
+                )
+            } else {
+                // v0.2.4 之前导出的文件没有这一段：按文件里教务的值记下，导进来不带冲突
+                OverrideConflicts.stamp(null, override, sessionsById.getValue(override.sessionId))
+            }
         }
 
-        root.optJSONObject("semester")?.let { sem ->
-            val current = db.semesters().activeNow()
-            db.semesters().setActive(
-                (
-                    current?.copy(
-                        name = sem.optString("name", current.name),
-                        startEpochDay = sem.optLong("startEpochDay", current.startEpochDay),
-                        totalWeeks = sem.optInt("totalWeeks", current.totalWeeks),
-                    ) ?: return@let
-                    ),
-            )
+        // 解析全部成功之后再动数据库，一个事务写完：中途出错不会只剩半张课表
+        db.withTransaction {
+            val existing = db.courses().getAll().map { it.id }
+            db.courses().deleteByIds(existing)
+            db.courses().upsert(parsedCourses.map { it.toEntity() })
+            db.sessions().upsert(parsedSessions.map { it.toEntity() })
+            parsedOverrides.forEach { db.overrides().upsert(it.toEntity()) }
+
+            root.optJSONObject("semester")?.let { sem ->
+                val current = db.semesters().activeNow()
+                db.semesters().setActive(
+                    (
+                        current?.copy(
+                            name = sem.optString("name", current.name),
+                            startEpochDay = sem.optLong("startEpochDay", current.startEpochDay),
+                            totalWeeks = sem.optInt("totalWeeks", current.totalWeeks),
+                        ) ?: return@let
+                        ),
+                )
+            }
         }
     }
 
     private fun JSONObject.optStringOrNull(key: String): String? =
         if (isNull(key)) null else optString(key).takeIf { it.isNotEmpty() }
+
+    private fun JSONObject.optIntOrNull(key: String): Int? = if (isNull(key)) null else getInt(key)
+
+    private fun JSONObject.optDayOrNull(key: String): DayOfWeek? = optIntOrNull(key)?.let { DayOfWeek.of(it) }
 
     private companion object {
         const val VERSION = 1
