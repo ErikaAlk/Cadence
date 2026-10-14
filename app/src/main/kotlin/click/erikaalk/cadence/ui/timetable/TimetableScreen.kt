@@ -264,7 +264,11 @@ private fun TimetableContent(
     val todayWeek = resolver.displayWeekFor(today)
 
     val pager = rememberPagerState(initialPage = (todayWeek - 1).coerceIn(0, totalWeeks - 1)) { totalWeeks }
-    var detailSession by remember { mutableStateOf<EffectiveSession?>(null) }
+    // 只记住点的是哪节课，内容每次从最新的课表里取：面板开着时改的显示名、颜色、隐藏都要立刻反映在面板上，
+    // 记住点下去那一刻的对象的话，刚隐藏的课开关还显示关着，再拨一次也恢复不回来。
+    // 隐藏的课照样在 schedule.sessions 里（只是 resolver 不让它出现在网格上），所以面板不会因为隐藏而关掉
+    var detailSessionId by remember { mutableStateOf<String?>(null) }
+    val detailSession = detailSessionId?.let { id -> schedule.sessions.firstOrNull { it.id == id } }
 
     // 停稳的那一页：没在滚、并且对齐了。分页器自带的 settledPage 不能用——拖动和松手后的惯性
     // 是两次 scroll，惯性一开始它就换成了 currentPage，惯性还在滑，下一周就开工了。
@@ -316,7 +320,7 @@ private fun TimetableContent(
                 coupleColors = coupleColors,
                 weekOffset = weekOffset,
                 bottomInset = bottomInset,
-                onSessionClick = { detailSession = it },
+                onSessionClick = { detailSessionId = it.id },
             )
         } else {
             Spacer(Modifier.fillMaxSize())
@@ -327,8 +331,12 @@ private fun TimetableContent(
         CourseDetailSheet(
             session = session,
             schedule = schedule,
-            onDismiss = { detailSession = null },
+            onDismiss = { detailSessionId = null },
         )
+    }
+    // 面板开着时这节课没了（同步删掉、删了这门课），记住的 ID 也清掉，免得以后同一个 ID 回来时面板自己弹出
+    if (detailSessionId != null && detailSession == null) {
+        LaunchedEffect(Unit) { detailSessionId = null }
     }
 }
 

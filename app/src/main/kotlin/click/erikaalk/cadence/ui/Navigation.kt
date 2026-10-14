@@ -30,6 +30,7 @@ sealed interface SubPage {
     data object Reminders : SubPage
     data object Couple : SubPage
     data object ManualCourse : SubPage
+    data object HiddenCourses : SubPage
 }
 
 /**

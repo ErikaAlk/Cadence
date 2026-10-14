@@ -36,6 +36,7 @@ import click.erikaalk.cadence.ui.SubPageLayer
 import click.erikaalk.cadence.ui.manual.ManualCourseEditor
 import click.erikaalk.cadence.ui.settings.CoupleScreen
 import click.erikaalk.cadence.ui.settings.CurrentWeekDialog
+import click.erikaalk.cadence.ui.settings.HiddenCoursesScreen
 import click.erikaalk.cadence.ui.settings.RemindersScreen
 import click.erikaalk.cadence.ui.settings.SemesterSheet
 import click.erikaalk.cadence.ui.settings.SettingsScreen
@@ -145,6 +146,7 @@ private fun CadenceRoot() {
                     SubPage.Reminders -> RemindersScreen(onBack = back)
                     SubPage.Couple -> CoupleScreen(onBack = back)
                     SubPage.ManualCourse -> ManualCourseEditor(onDone = back)
+                    SubPage.HiddenCourses -> HiddenCoursesScreen(onBack = back)
                 }
             }
 

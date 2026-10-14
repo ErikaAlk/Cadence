@@ -138,7 +138,7 @@ fun CourseDetailSheet(
                         p,
                         // 效果写全：不只是网格，小组件和提醒也一起没了
                         summary = "课表、小组件和提醒里都不再出现",
-                        trailing = CoTrailing.Switch(course.hidden) { hide -> scope.launch { graph.repository.setHidden(course.id, hide) } },
+                        trailing = CoTrailing.Switch(course.hidden) { hide -> graph.setCourseHidden(course.id, hide) },
                     )
                 }
             }
