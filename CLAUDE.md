@@ -27,6 +27,9 @@ Cadence = 极简、无广告、local-first 的大学课表 App。教务系统只
    user-owned（displayName / color / note / hidden / override）**任何同步路径都不许覆盖**。
    这条**只有一处实现**：`core/domain` 的 `RemoteMerge`，也只有那一处测试。
    任何"把远端值写进本地"的代码都必须过它，不要在 DAO 里另写 UPDATE 语句绕过去。
+   落库改已有的 course / session 一律用 DAO 的 `update`（原地改），`upsert` 只写新行：
+   它是 REPLACE，先删后插，本地覆盖会被 ON DELETE CASCADE 一起删掉（改 course 时连上课安排一起），
+   编译和 `RemoteMergeTest` 都拦不住，只有 `RemoteScheduleWriterTest` 这种真数据库的测试看得见。
 
 4. **同步不许 delete-all + insert-all**。走 `DiffEngine`，产出
    Added / Removed / Changed / Unchanged。解析失败先保留本地，绝不先清库。
