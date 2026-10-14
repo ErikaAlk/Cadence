@@ -46,7 +46,9 @@ import click.erikaalk.coloroskit.components.CoListItem
 import click.erikaalk.coloroskit.components.CoMenuItem
 import click.erikaalk.coloroskit.components.CoTrailing
 import java.time.LocalDate
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * 设置首页。灰底白卡、折叠大标题（全局 DESIGN.md 第 3、8、9 章）。
@@ -107,13 +109,18 @@ fun SettingsScreen(
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
-            // 导入失败时本地课表一点没动（整份解析完才在一个事务里写库），提示只看这一步
-            val ok = runCatching {
-                val json = context.contentResolver.openInputStream(uri)?.bufferedReader()?.readText()
-                    ?: error("读不到文件")
-                graph.backup.import(json)
-            }.isSuccess
-            if (ok) graph.postCommit.onScheduleChanged()
+            // 导入和后处理不许被取消（不变量 10）：导入完马上离开设置页，页面的协程会被取消，
+            // 课表换了，提醒和小组件却还是旧的，runCatching 接住取消异常还会提示导入失败
+            val ok = withContext(NonCancellable) {
+                // 导入失败时本地课表一点没动（整份解析完才在一个事务里写库），提示只看这一步
+                val imported = runCatching {
+                    val json = context.contentResolver.openInputStream(uri)?.bufferedReader()?.readText()
+                        ?: error("读不到文件")
+                    graph.backup.import(json)
+                }.isSuccess
+                if (imported) graph.postCommit.onScheduleChanged()
+                imported
+            }
             snackBar.show(if (ok) "已导入" else "导入失败，本地课表没有改动")
         }
     }
