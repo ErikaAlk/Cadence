@@ -14,8 +14,8 @@ android {
         applicationId = "click.erikaalk.cadence"
         minSdk = 26
         targetSdk = 36
-        versionCode = 29
-        versionName = "0.2.2"
+        versionCode = 30
+        versionName = "0.2.3"
     }
 
     buildTypes {

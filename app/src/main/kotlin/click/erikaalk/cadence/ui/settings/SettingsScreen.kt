@@ -189,7 +189,7 @@ fun SettingsScreen(
             }
 
             // ── 显示与提醒 ──
-            val hiddenCount = remember(schedule) { schedule?.let { s -> courseRows(s.sessions).count { it.course.hidden } } ?: 0 }
+            val hiddenCount = remember(schedule) { schedule?.let { hiddenCourseRows(it.sessions).size } ?: 0 }
             CardGroup {
                 row { p ->
                     MenuRow(
@@ -203,14 +203,17 @@ fun SettingsScreen(
                         },
                     )
                 }
-                row { p ->
-                    CoListItem(
-                        "隐藏课程",
-                        p,
-                        // 当前值只写数字（第 9 章）：隐藏了几门。一门都没隐藏就只留箭头
-                        trailing = if (hiddenCount > 0) CoTrailing.Status("$hiddenCount") else CoTrailing.Arrow,
-                        onClick = { onOpen(SubPage.HiddenCourses) },
-                    )
+                // 隐藏的课在课表上点不到了，恢复只能从这里进。一门都没隐藏时没有可管的，这一行不出现
+                if (hiddenCount > 0) {
+                    row { p ->
+                        CoListItem(
+                            "隐藏课程",
+                            p,
+                            // 当前值只写数字（第 9 章）：隐藏了几门
+                            trailing = CoTrailing.Status("$hiddenCount"),
+                            onClick = { onOpen(SubPage.HiddenCourses) },
+                        )
+                    }
                 }
                 row { p ->
                     CoListItem(
