@@ -30,6 +30,10 @@ Cadence = 极简、无广告、local-first 的大学课表 App。教务系统只
    落库改已有的 course / session 一律用 DAO 的 `update`（原地改），`upsert` 只写新行：
    它是 REPLACE，先删后插，本地覆盖会被 ON DELETE CASCADE 一起删掉（改 course 时连上课安排一起），
    编译和 `RemoteMergeTest` 都拦不住，只有 `RemoteScheduleWriterTest` 这种真数据库的测试看得见。
+   教务改了用户覆盖过的那一项时覆盖不动，冲突**不另存**，从覆盖里记下的教务值（`OverrideSeen`：用户就那一项拿主意时
+   教务是什么）推出来，只有 `core/domain` 的 `OverrideConflicts` 一处。所以写覆盖走 `ScheduleRepository.setOverride`
+   （改了的项顺手记下教务现在的值），别直接 `overrides().upsert` 一个没带 `seen` 的覆盖：覆盖了星期、节次、周次却没记，
+   推冲突时当场报错。界面在课表页提示条、“待确认的改动”面板（`OverrideConflictSheet`）、来源页和课程详情。
 
 4. **同步不许 delete-all + insert-all**。走 `DiffEngine`，产出
    Added / Removed / Changed / Unchanged。解析失败先保留本地，绝不先清库。
@@ -394,6 +398,10 @@ export JAVA_TOOL_OPTIONS='-Djdk.net.unixdomain.tmpdir=C:\Windows\Temp'   # Claud
 - 加了测试就把对应修复改回去跑一遍，确认它真的红——绿灯不等于有效。
 - 界面改动先看全局 `DESIGN.md` 和设计库的组件，再看 `docs/设计规范.md` 的项目覆盖，别自己发明第二套。
 - 动了和轻屿课表互通的格式，先回去读第六节；那些约束在编译期一条都拦不住。
+- **数据库升版本必须写迁移**（`CadenceDatabase.MIGRATION_*`，加进 `create`），**不许用 `fallbackToDestructiveMigration`**：
+  那会清掉整张课表和用户的设置。迁移在 `DatabaseMigrationTest` 里测：按旧版的建表语句建库、用 `CadenceDatabase.create` 打开，
+  Room 会拿新表结构核对一遍。`exportSchema = false`，旧版建表语句从当时生成的 `CadenceDatabase_Impl` 里抄。
+  升了版本之后旧版 App 打不开新库，回不去，写进更新记录。
 - **十六进制只在 `CadencePalette.kt`（`internal`），而且只剩课程色板**。中性色、主题色、错误色一律取设计库，
   `CourseColorContrastTest` 的「界面的中性色和主题色全部来自设计库」钉着。第二处是 `app/src/main/res/values*`
   下的三个颜色资源（窗口底色、小组件预览底、小组件强调色），那是设计库 token 的 XML 镜像，改一处要改两处。

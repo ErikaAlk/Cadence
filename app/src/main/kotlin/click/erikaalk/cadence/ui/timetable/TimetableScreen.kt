@@ -202,7 +202,7 @@ fun TimetableScreen(
             if (conflicts.isNotEmpty()) {
                 // 课表这时仍按覆盖显示，而覆盖的值多半已经过时（教务调了教室、时间）。
                 // 不说清显示的是谁的，用户会照着旧教室去上课
-                ContextTip("教务改了 ${conflicts.size} 处你覆盖过的值，课表仍按你的显示", "查看") { showConflicts = true }
+                ContextTip("教务改了 ${conflicts.size} 处覆盖过的值，课表仍显示你的", "查看") { showConflicts = true }
             }
             val bottomInset = padding.calculateBottomPadding()
             when {
