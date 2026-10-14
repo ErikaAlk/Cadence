@@ -21,6 +21,11 @@ android {
     }
 }
 
+// Robolectric 起 SDK 36 的应用环境时要反射 JDK 内部的 SharedSecrets，JDK 17 起默认不导出
+tasks.withType<Test>().configureEach {
+    jvmArgs("--add-exports", "java.base/jdk.internal.access=ALL-UNNAMED")
+}
+
 dependencies {
     api(project(":core:model"))
     api(project(":core:domain"))
@@ -40,4 +45,6 @@ dependencies {
     testImplementation(libs.junit)
     testImplementation(libs.kotlin.test.junit)
     testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.androidx.test.core)
 }

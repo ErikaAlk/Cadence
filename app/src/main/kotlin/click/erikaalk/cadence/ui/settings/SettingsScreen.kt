@@ -52,7 +52,7 @@ import kotlinx.coroutines.launch
  * 设置首页。灰底白卡、折叠大标题（全局 DESIGN.md 第 3、8、9 章）。
  *
  * 这一页只放「一眼能看完」的东西：来源、学期、显示、数据。
- * 一个来源的登录与同步、上课提醒、情侣课表各自是一个二级页（[SubPage]），这里只显示当前值。
+ * 一个来源的登录与同步、隐藏课程、上课提醒、情侣课表各自是一个二级页（[SubPage]），这里只显示当前值。
  * 行不配图标（第 13 章：普通设置条目不配图标），也不写复述标题的小字（第 10 章）。
  */
 @Composable
@@ -111,6 +111,8 @@ fun SettingsScreen(
                 val json = context.contentResolver.openInputStream(uri)?.bufferedReader()?.readText()
                     ?: error("读不到文件")
                 graph.backup.import(json)
+                // v0.2.3 之前导出的文件里，别的应用加的活动还是一次一门课
+                graph.repository.mergeExternalEvents()
                 graph.postCommit.onScheduleChanged()
             }.isSuccess
             snackBar.show(if (ok) "已导入" else "导入失败，本地课表没有改动")
@@ -189,6 +191,7 @@ fun SettingsScreen(
             }
 
             // ── 显示与提醒 ──
+            val hiddenCount = remember(schedule) { schedule?.let { hiddenCourseRows(it.sessions).size } ?: 0 }
             CardGroup {
                 row { p ->
                     MenuRow(
@@ -201,6 +204,18 @@ fun SettingsScreen(
                             }
                         },
                     )
+                }
+                // 隐藏的课在课表上点不到了，恢复只能从这里进。一门都没隐藏时没有可管的，这一行不出现
+                if (hiddenCount > 0) {
+                    row { p ->
+                        CoListItem(
+                            "隐藏课程",
+                            p,
+                            // 当前值只写数字（第 9 章）：隐藏了几门
+                            trailing = CoTrailing.Status("$hiddenCount"),
+                            onClick = { onOpen(SubPage.HiddenCourses) },
+                        )
+                    }
                 }
                 row { p ->
                     CoListItem(

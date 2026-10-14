@@ -74,6 +74,17 @@ class CadenceGraph(private val app: Application) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     /**
+     * 隐藏或恢复一门课。隐藏的课不进小组件和提醒（不变量 6），所以改完要走后处理链（不变量 10）：
+     * 恢复之后不重排，这门课接下来的提醒就漏了。放在 App 级的作用域里，开关所在的页面关掉也会跑完。
+     */
+    fun setCourseHidden(courseId: String, hidden: Boolean) {
+        scope.launch {
+            repository.setHidden(courseId, hidden)
+            postCommit.onScheduleChanged()
+        }
+    }
+
+    /**
      * 首次启动：建好来源，并给一个默认学期，让用户打开就能看到课表。
      * 开学日期默认取本周一——不对的话在设置里改，页头的日期范围一眼能看出来。
      */
@@ -94,6 +105,9 @@ class CadenceGraph(private val app: Application) {
             )
         }
         repository.ensureSource(ScheduleRepository.manualSource())
+
+        // v0.2.3 之前别的应用加的活动一次一门课，并成一门（同一个应用、同一个名字）
+        if (repository.mergeExternalEvents()) postCommit.onScheduleChanged()
 
         // 上次拉到的 TA 的课表先读回来，别等这次同步成功才有得看
         couple.restore()

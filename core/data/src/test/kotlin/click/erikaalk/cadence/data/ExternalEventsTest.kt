@@ -1,0 +1,262 @@
+package click.erikaalk.cadence.data
+
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import click.erikaalk.cadence.data.ScheduleRepository.Companion.externalCourseId
+import click.erikaalk.cadence.data.ScheduleRepository.Companion.externalSessionId
+import click.erikaalk.cadence.data.db.CadenceDatabase
+import click.erikaalk.cadence.data.db.toEntity
+import click.erikaalk.cadence.data.db.toModel
+import click.erikaalk.cadence.domain.EventSlot
+import click.erikaalk.cadence.model.Course
+import click.erikaalk.cadence.model.CourseSession
+import click.erikaalk.cadence.model.PeriodDefinition
+import click.erikaalk.cadence.model.PeriodSchedule
+import click.erikaalk.cadence.model.SessionOverride
+import click.erikaalk.cadence.model.WeekSet
+import java.time.DayOfWeek
+import java.time.Instant
+import java.time.LocalTime
+import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlinx.coroutines.test.runTest
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/** 别的应用加的活动怎么存：同名的并成一门课，每次活动是其中一次上课安排。真的 SQLite，级联删除照跑。 */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
+class ExternalEventsTest {
+
+    private lateinit var db: CadenceDatabase
+    private lateinit var repo: ScheduleRepository
+
+    private val app = "top.shijian.app"
+    private val thursday = EventSlot(7, DayOfWeek.THURSDAY, 9, 11)
+    private val group = externalCourseId(app, "晚自习")
+    private val week7 = externalSessionId(app, "task-1")
+    private val week8 = externalSessionId(app, "task-2")
+
+    @BeforeTest
+    fun setUp() {
+        db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), CadenceDatabase::class.java).build()
+        val periods = PeriodSchedule("p", "作息", (1..12).map { PeriodDefinition(it, LocalTime.of(7 + it, 0), LocalTime.of(7 + it, 45)) })
+        repo = ScheduleRepository(db, periods, emptyMap())
+    }
+
+    @AfterTest
+    fun tearDown() = db.close()
+
+    private suspend fun courses() = db.courses().getAll().map { it.toModel() }.sortedBy { it.id }
+    private suspend fun sessionsOf(courseId: String) = db.sessions().byCourse(courseId).map { it.toModel() }.sortedBy { it.id }
+    private suspend fun course(id: String) = db.courses().byId(id)!!.toModel()
+
+    @Test
+    fun `同一个应用同名的活动并成一门课，每次活动的 ID 不变`() = runTest {
+        repo.putExternalEvent(app, "task-1", "晚自习", "天山堂A503", thursday)
+        repo.putExternalEvent(app, "task-2", "晚自习", "天山堂A503", thursday.copy(week = 8))
+        repo.putExternalEvent(app, "task-3", "晚自习", null, EventSlot(8, DayOfWeek.TUESDAY, 9, 11))
+
+        assertEquals(listOf(group), courses().map { it.id })
+        assertTrue(course(group).isManual)
+        // 对外接口读回来的 class_id 是「session ID@日期」，拾笺靠它认出自己加的那几条
+        assertEquals(
+            listOf("task-1", "task-2", "task-3").map { externalSessionId(app, it) },
+            sessionsOf(group).map { it.id },
+        )
+        assertEquals("ext:top.shijian.app:task-1", externalSessionId(app, "task-1"))
+        assertEquals(WeekSet.of(8), sessionsOf(group).last().weeks)
+    }
+
+    @Test
+    fun `别的应用或者别的名字不并`() = runTest {
+        repo.putExternalEvent(app, "task-1", "晚自习", null, thursday)
+        repo.putExternalEvent("other.app", "task-1", "晚自习", null, thursday)
+        repo.putExternalEvent(app, "task-2", "讲座", null, thursday.copy(week = 8))
+        assertEquals(3, courses().size)
+    }
+
+    @Test
+    fun `隐藏和颜色对整门课生效，再写也不改回去`() = runTest {
+        repo.putExternalEvent(app, "task-1", "晚自习", null, thursday)
+        repo.setHidden(group, true)
+        repo.setColor(group, 5)
+
+        repo.putExternalEvent(app, "task-1", "晚自习", null, thursday)
+        repo.putExternalEvent(app, "task-2", "晚自习", null, thursday.copy(week = 8))
+
+        assertTrue(course(group).hidden)
+        assertEquals(5, course(group).colorIndex)
+        assertEquals(2, sessionsOf(group).size)
+    }
+
+    @Test
+    fun `改了名字挪到新名字那门课，新课沿用原来的设置，原来那门空了就删掉`() = runTest {
+        repo.putExternalEvent(app, "task-1", "晚自习", null, thursday)
+        val old = externalCourseId(app, "晚自习")
+        repo.setHidden(old, true)
+        repo.setDisplayName(old, "自习")
+        repo.setColor(old, 4)
+        repo.setNote(old, "带教材")
+
+        repo.putExternalEvent(app, "task-1", "晚自习（补）", null, thursday)
+
+        val renamed = externalCourseId(app, "晚自习（补）")
+        assertEquals(listOf(renamed), courses().map { it.id })
+        with(course(renamed)) {
+            assertTrue(hidden)
+            assertEquals("自习", displayName)
+            assertEquals(4, colorIndex)
+            assertEquals("带教材", note)
+            assertEquals("晚自习（补）", officialName)
+        }
+        assertEquals(listOf(externalSessionId(app, "task-1")), sessionsOf(renamed).map { it.id })
+    }
+
+    @Test
+    fun `改名并进已有的那门课时用那门课的设置，原来那门还有别的活动就留着`() = runTest {
+        repo.putExternalEvent(app, "task-1", "晚自习", null, thursday)
+        repo.putExternalEvent(app, "task-2", "晚自习", null, thursday.copy(week = 8))
+        repo.putExternalEvent(app, "task-3", "答疑", null, thursday.copy(week = 9))
+        val answering = externalCourseId(app, "答疑")
+        repo.setColor(answering, 2)
+
+        repo.putExternalEvent(app, "task-2", "答疑", null, thursday.copy(week = 8))
+
+        assertEquals(listOf(externalSessionId(app, "task-1")), sessionsOf(externalCourseId(app, "晚自习")).map { it.id })
+        assertEquals(
+            listOf("task-2", "task-3").map { externalSessionId(app, it) },
+            sessionsOf(answering).map { it.id },
+        )
+        assertEquals(2, course(answering).colorIndex)
+    }
+
+    @Test
+    fun `只是换了课，本地调整留着；时段或地点变了才作废`() = runTest {
+        repo.putExternalEvent(app, "task-1", "晚自习", null, thursday)
+        val session = externalSessionId(app, "task-1")
+        repo.setOverride(SessionOverride(session, location = "A101"))
+
+        repo.putExternalEvent(app, "task-1", "自习", null, thursday)
+        assertEquals("A101", db.overrides().bySession(session)?.location)
+
+        repo.putExternalEvent(app, "task-1", "自习", null, thursday.copy(startPeriod = 10))
+        assertNull(db.overrides().bySession(session))
+        assertEquals(10, db.sessions().byId(session)!!.startPeriod)
+
+        repo.setOverride(SessionOverride(session, location = "A101"))
+        repo.putExternalEvent(app, "task-1", "自习", "天山堂A503", thursday.copy(startPeriod = 10))
+        assertNull(db.overrides().bySession(session))
+        assertEquals("天山堂A503", db.sessions().byId(session)!!.location)
+    }
+
+    @Test
+    fun `删一次活动只删那一次，最后一次删掉连课一起删`() = runTest {
+        repo.putExternalEvent(app, "task-1", "晚自习", null, thursday)
+        repo.putExternalEvent(app, "task-2", "晚自习", null, thursday.copy(week = 8))
+
+        assertTrue(repo.deleteExternalEvent(app, "task-1"))
+        assertEquals(listOf(externalSessionId(app, "task-2")), sessionsOf(group).map { it.id })
+
+        assertTrue(repo.deleteExternalEvent(app, "task-2"))
+        assertEquals(emptyList(), courses())
+        assertFalse(repo.deleteExternalEvent(app, "task-2"))
+        // 别的应用删不到这个应用加的
+        repo.putExternalEvent(app, "task-3", "晚自习", null, thursday)
+        assertFalse(repo.deleteExternalEvent("other.app", "task-3"))
+    }
+
+    /**
+     * v0.2.3 之前的数据：课程 ID 和那次上课安排的 ID 都是「ext:包名:外部 ID」，一次活动一门课。
+     * 第 7 周那门最早加进来、写过备注；第 8 周那门隐藏了、改过显示名、有本地覆盖。另有一门用户自己加的同名手动课程。
+     */
+    private suspend fun seedOldFormat() {
+        fun old(externalId: String, color: Int, created: Long, hidden: Boolean = false, displayName: String? = null, note: String? = null) = Course(
+            id = externalSessionId(app, externalId),
+            sourceId = Course.SOURCE_MANUAL,
+            sourceCourseId = "$app:$externalId",
+            officialName = "晚自习",
+            displayName = displayName,
+            colorIndex = color,
+            note = note,
+            hidden = hidden,
+            createdAt = Instant.ofEpochMilli(created),
+            updatedAt = Instant.ofEpochMilli(created),
+        )
+        val second = old("task-2", color = 7, created = 2_000, hidden = true, displayName = "自习")
+        val first = old("task-1", color = 3, created = 1_000, note = "带教材")
+        val manual = Course(id = "m1", sourceId = Course.SOURCE_MANUAL, sourceCourseId = null, officialName = "晚自习")
+        db.courses().upsert(listOf(second, first, manual).map { it.toEntity() })
+        db.sessions().upsert(listOf(first, second, manual).mapIndexed { i, c ->
+            CourseSession(c.id, c.id, null, DayOfWeek.THURSDAY, 9, 11, WeekSet.of(7 + i)).toEntity()
+        })
+        db.overrides().upsert(SessionOverride(week8, location = "A101").toEntity())
+    }
+
+    /** 合并后那门课的设置：颜色取最早加进来的、显示名和备注取最早写过的、只隐藏过其中一周的不藏整门课。 */
+    private suspend fun assertMergedSettings() = with(course(group)) {
+        assertEquals(3, colorIndex)
+        assertEquals("自习", displayName)
+        assertEquals("带教材", note)
+        assertFalse(hidden)
+    }
+
+    @Test
+    fun `旧版一次一门课的数据启动时并起来`() = runTest {
+        seedOldFormat()
+
+        assertTrue(repo.mergeExternalEvents())
+
+        assertEquals(listOf(group, "m1"), courses().map { it.id })
+        assertMergedSettings()
+        assertEquals(listOf(week7, week8), sessionsOf(group).map { it.id })
+        assertEquals("A101", db.overrides().bySession(week8)?.location)
+        // 用户自己加的同名手动课程不动
+        assertEquals(listOf("m1"), sessionsOf("m1").map { it.id })
+
+        assertFalse(repo.mergeExternalEvents())
+    }
+
+    @Test
+    fun `导入的文件里旧课没写 sourceCourseId，照样按 ID 认出应用并起来`() = runTest {
+        val old = Course(id = week7, sourceId = Course.SOURCE_MANUAL, sourceCourseId = null, officialName = "晚自习")
+        db.courses().upsert(listOf(old.toEntity()))
+        db.sessions().upsert(listOf(CourseSession(week7, week7, null, DayOfWeek.THURSDAY, 9, 11, WeekSet.of(7)).toEntity()))
+
+        assertTrue(repo.mergeExternalEvents())
+
+        assertEquals(listOf(group), courses().map { it.id })
+        assertEquals(listOf(week7), sessionsOf(group).map { it.id })
+    }
+
+    @Test
+    fun `拾笺赶在启动合并之前重写一次，结果和先合并一样`() = runTest {
+        seedOldFormat()
+
+        repo.putExternalEvent(app, "task-2", "晚自习", null, thursday.copy(week = 8))
+
+        assertEquals(listOf(group, "m1"), courses().map { it.id })
+        assertMergedSettings()
+        assertEquals(listOf(week7, week8), sessionsOf(group).map { it.id })
+        assertEquals("A101", db.overrides().bySession(week8)?.location)
+        assertFalse(repo.mergeExternalEvents())
+    }
+
+    @Test
+    fun `拾笺赶在启动合并之前删掉最早那次，结果和先合并再删一样`() = runTest {
+        seedOldFormat()
+
+        assertTrue(repo.deleteExternalEvent(app, "task-1"))
+
+        assertEquals(listOf(group, "m1"), courses().map { it.id })
+        assertMergedSettings()
+        assertEquals(listOf(week8), sessionsOf(group).map { it.id })
+        assertFalse(repo.mergeExternalEvents())
+    }
+}

@@ -398,9 +398,17 @@ export JAVA_TOOL_OPTIONS='-Djdk.net.unixdomain.tmpdir=C:\Windows\Temp'   # Claud
 - **设置、详情是灰底白卡**（库的卡片分组），66% 的分组不写标题；**面板里放卡片要传 `grouped = true`**，
   否则白卡放在白面板上看不出分组。卡片之间靠间距分开，不画线、不加阴影。
   输入框自己带下划线，别放进卡片行（会和行间分割线叠成两道），放进 `CoCard`。
-- **功能多就分层**：一个来源的登录与同步、上课提醒、情侣课表、添加课程各是一个二级页（`SubPage`），
+- **功能多就分层**：一个来源的登录与同步、隐藏课程、上课提醒、情侣课表、添加课程各是一个二级页（`SubPage`），
   设置首页只显示当前值，别把它们摊回首页。二级页盖在主界面上，底下那层要 `clearAndSetSemantics`，
   覆盖层吃掉没人要的手势（`SubPageLayer`）。
+- **隐藏的课只能从“设置 → 隐藏课程”恢复**：它不画在网格上，详情面板点不到。隐藏 / 恢复一律走
+  `CadenceGraph.setCourseHidden`（App 级作用域 + 后处理链），别在页面里直接调 `repository.setHidden`。
+  课程详情面板只记 session id、每次从最新课表取内容，别改回存 `EffectiveSession` 对象——
+  那样面板里改的东西不刷新，拨了隐藏开关仍显示关。
+- **别的应用加的活动按应用和名字并成一门课**（`ScheduleRepository.putExternalEvent`，测试在 `ExternalEventsTest`）：
+  一次活动的 session ID 固定是 `ext:<包名>:<外部 ID>`，对外接口的 `class_id` 由它拼成，别改；
+  课程 ID 是 `ext:<包名>#<名字>`。把 session 挪到别的课用 `SessionDao.update`——`upsert` 是 REPLACE，
+  先删后插，会把这次的本地覆盖级联删掉。
 - **库组件之外自己画的可点元素走 `Modifier.cadenceClickable`**，别裸用 `clickable`：
   它给按压 12% 和焦点描边，而且按压反馈是第一次被按到才创建的 `Modifier.Node`——一页上百个课程块，
   翻周时每块现做，不能每块先挂一个协程。
