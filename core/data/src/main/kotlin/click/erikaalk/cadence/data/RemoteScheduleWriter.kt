@@ -7,33 +7,37 @@ import click.erikaalk.cadence.domain.CourseDiff
 import click.erikaalk.cadence.domain.CoursePalette
 import click.erikaalk.cadence.domain.DiffEngine
 import click.erikaalk.cadence.domain.RemoteMerge
-import click.erikaalk.cadence.domain.ScheduleDiff
 import click.erikaalk.cadence.model.Course
 import click.erikaalk.cadence.model.CourseSession
 import click.erikaalk.cadence.model.NormalizedCourse
+import click.erikaalk.cadence.model.NormalizedSchedule
 import click.erikaalk.cadence.model.NormalizedSession
 import java.time.Instant
 import java.util.UUID
 
 /**
- * 同步的落库那一步：把 [DiffEngine] 的结果写进库。拉课表、认证、后处理在 [SyncCoordinator]，
- * 这里只碰数据库，所以能直接在真的 SQLite 上测。
+ * 同步的落库那一步：拿库里现有的课表和这次拉到的比一遍（[DiffEngine]），把差别写进库。
+ * 拉课表、认证、后处理在 [SyncCoordinator]，这里只碰数据库，所以能直接在真的 SQLite 上测。
  */
-class RemoteScheduleWriter(private val db: CadenceDatabase) {
+class RemoteScheduleWriter(private val db: CadenceDatabase, private val repo: ScheduleRepository) {
 
-    /** 整个过程在一个事务里，中途失败不会留下半张课表。 */
-    suspend fun apply(diff: ScheduleDiff): List<OverrideConflict> {
-        val conflicts = mutableListOf<OverrideConflict>()
-        db.withTransaction {
-            diff.addedCourses.forEach { insertCourse(diff.sourceId, it) }
+    /**
+     * 读本地、比对、落库在同一个事务里。中途失败不会留下半张课表；两次同步赶在一起时排队执行，
+     * 后一次比的是前一次落库之后的课表，不会拿着过期的结果去改已经删掉的课，也不会把同一门新课插两遍。
+     *
+     * 返回 [SyncOutcome.NoChanges] 或 [SyncOutcome.Applied]。
+     */
+    suspend fun commit(remote: NormalizedSchedule): SyncOutcome = db.withTransaction {
+        val diff = DiffEngine.diff(repo.coursesWithSessions(), remote)
+        if (!diff.hasChanges) return@withTransaction SyncOutcome.NoChanges
 
-            // 只删这个来源的课；手动课程 sourceId 不同，天然不会被 diff 带上
-            val removable = diff.removedCourses.filter { it.sourceId == diff.sourceId && !it.isManual }
-            if (removable.isNotEmpty()) db.courses().deleteByIds(removable.map { it.id })
+        diff.addedCourses.forEach { insertCourse(diff.sourceId, it) }
 
-            diff.changedCourses.forEach { conflicts += applyCourseChange(it) }
-        }
-        return conflicts
+        // 只删这个来源的课；手动课程 sourceId 不同，天然不会被 diff 带上
+        val removable = diff.removedCourses.filter { it.sourceId == diff.sourceId && !it.isManual }
+        if (removable.isNotEmpty()) db.courses().deleteByIds(removable.map { it.id })
+
+        SyncOutcome.Applied(diff, diff.changedCourses.flatMap { applyCourseChange(it) })
     }
 
     private suspend fun insertCourse(sourceId: String, remote: NormalizedCourse) {

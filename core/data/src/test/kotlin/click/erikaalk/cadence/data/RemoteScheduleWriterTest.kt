@@ -4,7 +4,6 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import click.erikaalk.cadence.data.db.CadenceDatabase
 import click.erikaalk.cadence.data.db.toModel
-import click.erikaalk.cadence.domain.DiffEngine
 import click.erikaalk.cadence.model.NormalizedCourse
 import click.erikaalk.cadence.model.NormalizedSchedule
 import click.erikaalk.cadence.model.NormalizedSession
@@ -50,17 +49,19 @@ class RemoteScheduleWriterTest {
         db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), CadenceDatabase::class.java).build()
         val periods = PeriodSchedule("p", "作息", (1..12).map { PeriodDefinition(it, LocalTime.of(7 + it, 0), LocalTime.of(7 + it, 45)) })
         repo = ScheduleRepository(db, periods, emptyMap())
-        writer = RemoteScheduleWriter(db)
+        writer = RemoteScheduleWriter(db, repo)
     }
 
     @AfterTest
     fun tearDown() = db.close()
 
-    /** 和 [SyncCoordinator.sync] 一样：库里现有的课表和这次拉到的比一遍，再落库。 */
-    private suspend fun sync(session: NormalizedSession, name: String = "数据结构"): List<OverrideConflict> {
-        val remote = NormalizedSchedule("school", null, listOf(NormalizedCourse("c1", name, listOf(session))))
-        return writer.apply(DiffEngine.diff(repo.coursesWithSessions(), remote))
-    }
+    /** 教务上只有一门课、一节课。 */
+    private fun remote(session: NormalizedSession, name: String = "数据结构") =
+        NormalizedSchedule("school", null, listOf(NormalizedCourse("c1", name, listOf(session))))
+
+    /** [SyncCoordinator.sync] 拉到课表之后走的就是这一步。这里每次都有变化，返回报出来的冲突。 */
+    private suspend fun sync(session: NormalizedSession, name: String = "数据结构"): List<OverrideConflict> =
+        (writer.commit(remote(session, name)) as SyncOutcome.Applied).conflicts
 
     /** 第一次同步导入这门课，用户把唯一那节课的教室改成 A101。返回这节课的 ID。 */
     private suspend fun importWithOverride(): String {
@@ -96,6 +97,15 @@ class RemoteScheduleWriterTest {
             assertEquals(6, endPeriod)
         }
         assertEquals(emptyList(), conflicts)
+    }
+
+    @Test
+    fun `教务什么都没改：不动课表，本地覆盖原样`() = runTest {
+        val id = importWithOverride()
+
+        assertEquals(SyncOutcome.NoChanges, writer.commit(remote(monday)))
+        assertEquals(SessionOverride(id, location = "A101"), override(id))
+        assertEquals("天山堂A503", db.sessions().byId(id)?.location)
     }
 
     @Test

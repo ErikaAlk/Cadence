@@ -33,6 +33,8 @@ Cadence = 极简、无广告、local-first 的大学课表 App。教务系统只
 
 4. **同步不许 delete-all + insert-all**。走 `DiffEngine`，产出
    Added / Removed / Changed / Unchanged。解析失败先保留本地，绝不先清库。
+   读本地、比对、落库在同一个事务里（`RemoteScheduleWriter.commit`），别把比对挪到事务外：
+   两次同步赶在一起时，后一次会拿着过期的结果落库。
 
 5. **手动课程（`sourceId = "manual"`）永不被远端同步删除。**
 

@@ -53,7 +53,7 @@ class SyncCoordinator(
     private val postCommit: SchedulePostCommit,
 ) {
 
-    private val writer = RemoteScheduleWriter(db)
+    private val writer = RemoteScheduleWriter(db, repo)
 
     suspend fun sync(sourceId: String): SyncOutcome {
         val source = repo.source(sourceId) ?: return SyncOutcome.NotConnected
@@ -78,23 +78,15 @@ class SyncCoordinator(
         }
 
         val remote = (fetched as ProviderResult.Success).value
-        val local = repo.coursesWithSessions()
-        val diff = DiffEngine.diff(local, remote)
+        val outcome = writer.commit(remote)
 
         db.sources().updateAuthState(sourceId, AuthState.CONNECTED.name)
         db.sources().updateLastSync(sourceId, System.currentTimeMillis())
 
-        // 周次判断吃 totalWeeks，所以这一步要在"没有变化"之前做：
-        // 课表本身没变、但总周数不够时，照样得把周数顶上去。
+        // 周次判断吃 totalWeeks：课表本身没变、但总周数不够时，照样得把周数顶上去，后处理也照样要走。
         val weeksGrown = growTotalWeeks(remote)
-        if (!diff.hasChanges) {
-            if (weeksGrown) postCommit.onScheduleChanged()
-            return SyncOutcome.NoChanges
-        }
-
-        val conflicts = writer.apply(diff)
-        postCommit.onScheduleChanged()
-        return SyncOutcome.Applied(diff, conflicts)
+        if (outcome is SyncOutcome.Applied || weeksGrown) postCommit.onScheduleChanged()
+        return outcome
     }
 
     /**
