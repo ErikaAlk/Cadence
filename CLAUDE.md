@@ -27,9 +27,14 @@ Cadence = 极简、无广告、local-first 的大学课表 App。教务系统只
    user-owned（displayName / color / note / hidden / override）**任何同步路径都不许覆盖**。
    这条**只有一处实现**：`core/domain` 的 `RemoteMerge`，也只有那一处测试。
    任何"把远端值写进本地"的代码都必须过它，不要在 DAO 里另写 UPDATE 语句绕过去。
+   落库改已有的 course / session 一律用 DAO 的 `update`（原地改），`upsert` 只写新行：
+   它是 REPLACE，先删后插，本地覆盖会被 ON DELETE CASCADE 一起删掉（改 course 时连上课安排一起），
+   编译和 `RemoteMergeTest` 都拦不住，只有 `RemoteScheduleWriterTest` 这种真数据库的测试看得见。
 
 4. **同步不许 delete-all + insert-all**。走 `DiffEngine`，产出
    Added / Removed / Changed / Unchanged。解析失败先保留本地，绝不先清库。
+   读本地、比对、落库在同一个事务里（`RemoteScheduleWriter.commit`），别把比对挪到事务外：
+   两次同步赶在一起时，后一次会拿着过期的结果落库。
 
 5. **手动课程（`sourceId = "manual"`）永不被远端同步删除。**
 
@@ -62,7 +67,8 @@ Cadence = 极简、无广告、local-first 的大学课表 App。教务系统只
 
 10. **同步落库后必须走同一条后处理链**（`SchedulePostCommit`）：
     刷新状态 → 更新 Widget → 取消旧提醒 → 重算 → 排新提醒。少一步就会出现
-    "调课了但还按老时间提醒"。
+    "调课了但还按老时间提醒"。`SyncCoordinator` 里拉到课表之后的写库和后处理包在
+    `withContext(NonCancellable)` 里：设置页的协程离开页面就取消，拆开的话课表写进去了、后处理却没走。
 
 11. **放假与调休只在 `ActiveSessionResolver` 里判**（`classesOn`、`isWorkday`、`partnerGrid`）。
     教务课表按「第几周星期几」排，不跟着调休改；校历由 provider 的 `calendarAdjustments()` 给出

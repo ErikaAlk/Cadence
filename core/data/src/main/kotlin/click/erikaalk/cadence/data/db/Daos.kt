@@ -23,6 +23,7 @@ interface CourseDao {
     @Query("SELECT * FROM course WHERE id = :id")
     suspend fun byId(id: String): CourseEntity?
 
+    /** 只用来写新行。改已有的行用 [update]：REPLACE 先删后插，这门课的上课安排连同本地覆盖会被级联删掉。 */
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(courses: List<CourseEntity>)
 
@@ -47,6 +48,7 @@ interface SessionDao {
     @Query("SELECT * FROM session WHERE id = :id")
     suspend fun byId(id: String): SessionEntity?
 
+    /** 只用来写新行。改已有的行用 [update]。 */
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(sessions: List<SessionEntity>)
 
@@ -157,9 +159,9 @@ abstract class CadenceDatabase : RoomDatabase() {
         /**
          * 第 2 版：本地覆盖记下用户拿主意时教务的值（`seen*`），覆盖冲突从它推出来。
          *
-         * 已有的覆盖按教务现在的值补，只补覆盖着的项。第 1 版同步时，教务改了一节课的任何一项，
-         * 这一行就整行 REPLACE，覆盖跟着级联删掉了；所以还留着的覆盖，教务在它之后没改过那节课，
-         * 现在的值就是当时的值，迁移完没有冲突。
+         * 已有的覆盖按教务现在的值补，只补覆盖着的项：第 1 版的库没记用户拿主意时教务是什么，能拿到的只有现在的值。
+         * v0.2.3 及以前，教务一改那节课，同步就整行 REPLACE、把覆盖级联删掉，留下来的覆盖教务之后都没改过，
+         * 补上的就是当时的值；只有装过 v0.2.4、这期间教务又改了覆盖过的那一项的，那一次冲突升级后看不出来。
          */
         val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {

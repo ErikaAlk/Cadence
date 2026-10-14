@@ -12,6 +12,8 @@ import click.erikaalk.cadence.provider.ProviderError
 import click.erikaalk.cadence.provider.ProviderLog
 import click.erikaalk.cadence.provider.ProviderRegistry
 import click.erikaalk.cadence.provider.ProviderResult
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 
 /**
  * 同步之后必须统一走的后处理。少一步就会出现"调课了但还按老时间提醒"。
@@ -49,7 +51,8 @@ class SyncCoordinator(
     private val authStore: AuthStore,
     private val postCommit: SchedulePostCommit,
 ) {
-    private val writer = RemoteScheduleWriter(db)
+
+    private val writer = RemoteScheduleWriter(db, repo)
 
     suspend fun sync(sourceId: String): SyncOutcome {
         val source = repo.source(sourceId) ?: return SyncOutcome.NotConnected
@@ -74,23 +77,18 @@ class SyncCoordinator(
         }
 
         val remote = (fetched as ProviderResult.Success).value
-        val local = repo.coursesWithSessions()
-        val diff = DiffEngine.diff(local, remote)
+        // 拉到课表之后的这一段不许被取消（不变量 10）：在设置里点了同步就离开，页面的协程会被取消，
+        // 课表或总周数写进去了，提醒和小组件却还是旧的，下次同步没有变化也补不回来。
+        return withContext(NonCancellable) {
+            db.sources().updateAuthState(sourceId, AuthState.CONNECTED.name)
+            db.sources().updateLastSync(sourceId, System.currentTimeMillis())
 
-        db.sources().updateAuthState(sourceId, AuthState.CONNECTED.name)
-        db.sources().updateLastSync(sourceId, System.currentTimeMillis())
-
-        // 周次判断吃 totalWeeks，所以这一步要在"没有变化"之前做：
-        // 课表本身没变、但总周数不够时，照样得把周数顶上去。
-        val weeksGrown = growTotalWeeks(remote)
-        if (!diff.hasChanges) {
-            if (weeksGrown) postCommit.onScheduleChanged()
-            return SyncOutcome.NoChanges
+            // 周次判断吃 totalWeeks：课表本身没变、但总周数不够时，照样得把周数顶上去，后处理也照样要走。
+            val weeksGrown = growTotalWeeks(remote)
+            val outcome = writer.commit(remote)
+            if (outcome is SyncOutcome.Applied || weeksGrown) postCommit.onScheduleChanged()
+            outcome
         }
-
-        val conflicts = writer.apply(diff)
-        postCommit.onScheduleChanged()
-        return SyncOutcome.Applied(diff, conflicts)
     }
 
     /**

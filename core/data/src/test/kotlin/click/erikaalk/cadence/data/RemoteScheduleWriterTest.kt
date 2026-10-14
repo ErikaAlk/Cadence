@@ -3,17 +3,14 @@ package click.erikaalk.cadence.data
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import click.erikaalk.cadence.data.db.CadenceDatabase
-import click.erikaalk.cadence.data.db.toEntity
 import click.erikaalk.cadence.data.db.toModel
-import click.erikaalk.cadence.domain.DiffEngine
 import click.erikaalk.cadence.domain.OverrideConflict
 import click.erikaalk.cadence.domain.OverrideConflicts
 import click.erikaalk.cadence.domain.OverrideField
-import click.erikaalk.cadence.model.Course
-import click.erikaalk.cadence.model.CourseSession
 import click.erikaalk.cadence.model.NormalizedCourse
 import click.erikaalk.cadence.model.NormalizedSchedule
 import click.erikaalk.cadence.model.NormalizedSession
+import click.erikaalk.cadence.model.OverrideSeen
 import click.erikaalk.cadence.model.PeriodDefinition
 import click.erikaalk.cadence.model.PeriodSchedule
 import click.erikaalk.cadence.model.SessionOverride
@@ -31,8 +28,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * 同步落库和覆盖冲突：教务改了用户覆盖过的项，覆盖留着、冲突一直挂着，直到用户拿主意。
- * 真的 SQLite（Room 内存库），外键级联照跑；教务那边的课表直接给 [NormalizedSchedule]，走真的 [DiffEngine]。
+ * 同步落库之后，用户给教务课设的本地覆盖还在；教务改了覆盖过的项，冲突一直挂着，直到用户拿主意。
+ * 真的 SQLite：override 跟着 session、session 跟着 course 级联删除，改已有的行要是先删后插，覆盖就跟着没了。
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
@@ -42,122 +39,167 @@ class RemoteScheduleWriterTest {
     private lateinit var repo: ScheduleRepository
     private lateinit var writer: RemoteScheduleWriter
 
-    private val session = "s1"
+    private val monday = NormalizedSession(
+        sourceSessionId = "s1",
+        dayOfWeek = DayOfWeek.MONDAY,
+        startPeriod = 3,
+        endPeriod = 4,
+        weeks = WeekSet.range(1, 16),
+        teacher = "张老师",
+        location = "天山堂A503",
+    )
 
     @BeforeTest
-    fun setUp() = runTest {
+    fun setUp() {
         db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), CadenceDatabase::class.java).build()
         val periods = PeriodSchedule("p", "作息", (1..12).map { PeriodDefinition(it, LocalTime.of(7 + it, 0), LocalTime.of(7 + it, 45)) })
         repo = ScheduleRepository(db, periods, emptyMap())
-        writer = RemoteScheduleWriter(db)
-
-        // 上一次同步拉下来的：高等数学周一 3-4 节，天山堂 A110，张三
-        db.courses().upsert(listOf(Course("math", "lzu", "math", "高等数学").toEntity()))
-        db.sessions().upsert(listOf(CourseSession(session, "math", "math-1", DayOfWeek.MONDAY, 3, 4, WeekSet.range(1, 16), "张三", "天山堂 A110").toEntity()))
-        // 用户提前知道换了教室，自己覆盖成 A101
-        repo.setOverride(SessionOverride(session, location = "天山堂 A101"))
+        writer = RemoteScheduleWriter(db, repo)
     }
 
     @AfterTest
     fun tearDown() = db.close()
 
-    /** 教务这一次给的课表：同一节课，教室、教师按参数给；[sessions] 为 false 时这门课一节都没有了。 */
-    private suspend fun sync(location: String = "天山堂 A110", teacher: String = "张三", sessions: Boolean = true): List<OverrideConflict> {
-        val remote = NormalizedSchedule(
-            sourceId = "lzu",
-            semester = null,
-            courses = listOf(
-                NormalizedCourse(
-                    "math",
-                    "高等数学",
-                    if (sessions) listOf(NormalizedSession("math-1", DayOfWeek.MONDAY, 3, 4, WeekSet.range(1, 16), teacher, location)) else emptyList(),
-                ),
-            ),
-        )
-        return writer.apply(DiffEngine.diff(repo.coursesWithSessions(), remote))
+    /** 教务上只有一门课；[sessions] 是空的时这门课一节都不剩了。 */
+    private fun remote(vararg sessions: NormalizedSession, name: String = "数据结构") =
+        NormalizedSchedule("school", null, listOf(NormalizedCourse("c1", name, sessions.toList())))
+
+    /** [SyncCoordinator.sync] 拉到课表之后走的就是这一步。这里每次都有变化，返回报出来的冲突。 */
+    private suspend fun sync(vararg sessions: NormalizedSession, name: String = "数据结构"): List<OverrideConflict> =
+        (writer.commit(remote(*sessions, name = name)) as SyncOutcome.Applied).conflicts
+
+    /** 第一次同步导入这门课，用户把唯一那节课的教室改成 A101。返回这节课的 ID。 */
+    private suspend fun importWithOverride(): String {
+        sync(monday)
+        val id = db.sessions().getAll().single().id
+        repo.setOverride(SessionOverride(id, location = "A101"))
+        return id
     }
 
+    /** 覆盖成 A101 时教务是 A503，这一项记下的就是它。 */
+    private fun overriddenAt503(id: String) = SessionOverride(id, location = "A101", seen = OverrideSeen(location = "天山堂A503"))
+
+    private suspend fun override(id: String) = db.overrides().bySession(id)?.toModel()
+
+    /** 课表上挂着的冲突，和界面上看到的是同一份：从库里推出来。 */
     private suspend fun pending() = OverrideConflicts.pending(repo.currentSchedule().sessions)
 
-    private suspend fun override() = db.overrides().bySession(session)?.toModel()
-
-    private suspend fun shownLocation() = repo.currentSchedule().sessions.single { it.id == session }.location
+    private suspend fun shownLocation() = repo.currentSchedule().sessions.single().location
 
     @Test
-    fun `教务改了覆盖过的教室：覆盖留着，教务的值照常更新，冲突挂在课表上`() = runTest {
-        val reported = sync(location = "天山堂 B202")
+    fun `教务改了教室，本地覆盖留着，远端教室原地更新，冲突报出来并一直挂着`() = runTest {
+        val id = importWithOverride()
 
-        val expected = OverrideConflict(session, OverrideField.LOCATION, "高等数学", "周一 第 3-4 节", mine = "天山堂 A101", remote = "天山堂 B202")
-        assertEquals(listOf(expected), reported)
-        assertEquals("天山堂 A101", override()?.location)
-        assertEquals("天山堂 B202", db.sessions().byId(session)!!.location)
-        // 课表照旧按覆盖显示，冲突从库里推得出来：关掉 App 再开也还在
-        assertEquals("天山堂 A101", shownLocation())
+        val conflicts = sync(monday.copy(location = "天山堂B201"))
+
+        val expected = OverrideConflict(id, OverrideField.LOCATION, "数据结构", "周一 第 3-4 节", mine = "A101", remote = "天山堂B201")
+        assertEquals(overriddenAt503(id), override(id))
+        assertEquals("天山堂B201", db.sessions().byId(id)?.location)
+        assertEquals("A101", shownLocation())
+        assertEquals(listOf(expected), conflicts)
+        // 关掉 App 再开、下一次同步课表没变，冲突照样从库里推得出来
         assertEquals(listOf(expected), pending())
-        // 下一次同步课表没变，冲突照样挂着
-        assertEquals(emptyList(), sync(location = "天山堂 B202"))
+        assertEquals(SyncOutcome.NoChanges, writer.commit(remote(monday.copy(location = "天山堂B201"))))
         assertEquals(listOf(expected), pending())
     }
 
     @Test
-    fun `教务改了这节课没覆盖的项，覆盖照样留着，也不算冲突`() = runTest {
-        // 曾经整行 REPLACE：教务一改这节课的任何一项，覆盖就跟着级联删掉
-        assertEquals(emptyList(), sync(teacher = "李四"))
+    fun `教务改了节次，用户只改过教室：覆盖留着，不报冲突`() = runTest {
+        val id = importWithOverride()
 
-        assertEquals("天山堂 A101", override()?.location)
-        assertEquals("李四", db.sessions().byId(session)!!.teacher)
+        val conflicts = sync(monday.copy(startPeriod = 5, endPeriod = 6))
+
+        assertEquals(overriddenAt503(id), override(id))
+        with(db.sessions().byId(id)!!) {
+            assertEquals(5, startPeriod)
+            assertEquals(6, endPeriod)
+        }
+        assertEquals(emptyList(), conflicts)
         assertEquals(emptyList(), pending())
     }
 
     @Test
+    fun `教务什么都没改：不动课表，本地覆盖原样`() = runTest {
+        val id = importWithOverride()
+
+        assertEquals(SyncOutcome.NoChanges, writer.commit(remote(monday)))
+        assertEquals(overriddenAt503(id), override(id))
+        assertEquals("天山堂A503", db.sessions().byId(id)?.location)
+    }
+
+    @Test
+    fun `教务改了课名，这门课的上课安排和本地覆盖都留着`() = runTest {
+        val id = importWithOverride()
+        val courseId = db.sessions().byId(id)!!.courseId
+
+        sync(monday, name = "数据结构（双语）")
+
+        assertEquals("数据结构（双语）", db.courses().byId(courseId)?.officialName)
+        assertEquals(listOf(id), db.sessions().byCourse(courseId).map { it.id })
+        assertEquals(overriddenAt503(id), override(id))
+    }
+
+    @Test
+    fun `改名和改教室同一次来，冲突里写新课名`() = runTest {
+        importWithOverride()
+
+        val conflict = sync(monday.copy(location = "天山堂B201"), name = "数据结构（双语）").single()
+
+        assertEquals("数据结构（双语）", conflict.courseName)
+    }
+
+    @Test
     fun `用教务的：清掉那一项，一项不剩就整条删掉，课表改按教务的显示`() = runTest {
-        sync(location = "天山堂 B202")
+        val id = importWithOverride()
+        sync(monday.copy(location = "天山堂B201"))
         assertEquals(1, pending().size)
 
-        repo.useRemote(session, OverrideField.LOCATION)
+        repo.useRemote(id, OverrideField.LOCATION)
 
-        assertNull(override())
-        assertEquals("天山堂 B202", shownLocation())
+        assertNull(override(id))
+        assertEquals("天山堂B201", shownLocation())
         assertEquals(emptyList(), pending())
     }
 
     @Test
     fun `保留我的：覆盖不动，冲突没了；教务再改又要问`() = runTest {
-        sync(location = "天山堂 B202")
+        val id = importWithOverride()
+        sync(monday.copy(location = "天山堂B201"))
 
-        repo.keepOverride(session, OverrideField.LOCATION)
-        assertEquals("天山堂 A101", shownLocation())
+        repo.keepOverride(id, OverrideField.LOCATION)
+        assertEquals("A101", shownLocation())
         assertEquals(emptyList(), pending())
-        assertEquals(emptyList(), sync(location = "天山堂 B202"))
 
-        assertEquals("天山堂 C303", sync(location = "天山堂 C303").single().remote)
-        assertEquals("天山堂 C303", pending().single().remote)
+        assertEquals("天山堂C303", sync(monday.copy(location = "天山堂C303")).single().remote)
+        assertEquals("天山堂C303", pending().single().remote)
     }
 
     @Test
     fun `在详情里改了覆盖的教室，算拿过主意；只改教师的话教室的冲突还在`() = runTest {
-        sync(location = "天山堂 B202")
+        val id = importWithOverride()
+        sync(monday.copy(location = "天山堂B201"))
 
-        repo.setOverride(override()!!.copy(teacher = "王五"))
+        repo.setOverride(override(id)!!.copy(teacher = "王老师"))
         assertEquals(OverrideField.LOCATION, pending().single().field)
 
-        repo.setOverride(override()!!.copy(location = "天山堂 D404"))
+        repo.setOverride(override(id)!!.copy(location = "D404"))
         assertEquals(emptyList(), pending())
-        assertEquals("王五", override()?.teacher)
+        assertEquals("王老师", override(id)?.teacher)
     }
 
     @Test
     fun `同步删掉了那节课，冲突跟着没有；之后再点拿主意什么都不做`() = runTest {
-        sync(location = "天山堂 B202")
+        val id = importWithOverride()
+        sync(monday.copy(location = "天山堂B201"))
         val stale = pending().single()
 
-        sync(sessions = false)
+        sync()
 
-        assertNull(db.sessions().byId(session))
+        assertNull(db.sessions().byId(id))
         assertEquals(emptyList(), pending())
         repo.keepOverride(stale.sessionId, stale.field)
         repo.useRemote(stale.sessionId, stale.field)
-        repo.setOverride(SessionOverride(session, location = "天山堂 A101"))
-        assertNull(override())
+        repo.setOverride(SessionOverride(id, location = "A101"))
+        assertNull(override(id))
     }
 }

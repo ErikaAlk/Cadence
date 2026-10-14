@@ -41,7 +41,7 @@ class DatabaseMigrationTest {
         context.deleteDatabase(CadenceDatabase.NAME)
     }
 
-    /** 第 1 版的库：v0.2.3 及以前装的都是这个样子（取自当时 Room 生成的 CadenceDatabase_Impl）。 */
+    /** 第 1 版的库：v0.2.4 及以前装的都是这个样子（取自当时 Room 生成的 CadenceDatabase_Impl）。 */
     private fun createVersion1(seed: SQLiteDatabase.() -> Unit) {
         val file = context.getDatabasePath(CadenceDatabase.NAME).apply { parentFile!!.mkdirs() }
         SQLiteDatabase.openOrCreateDatabase(file, null).use { db ->
