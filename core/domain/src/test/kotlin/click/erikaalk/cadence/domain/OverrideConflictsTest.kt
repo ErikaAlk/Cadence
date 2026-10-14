@@ -161,4 +161,16 @@ class OverrideConflictsTest {
         val broken = session("s1", math, DayOfWeek.MONDAY, 1, 2, override = SessionOverride("s1", dayOfWeek = DayOfWeek.TUESDAY))
         assertFailsWith<IllegalStateException> { OverrideConflicts.pending(listOf(broken)) }
     }
+
+    @Test
+    fun `读进来的覆盖缺了星期、节次、周次记下的值就拦下，教室教师没记下是教务当时没填`() {
+        assertFailsWith<IllegalStateException> {
+            OverrideConflicts.requireSeen(SessionOverride("s1", startPeriod = 5, seen = OverrideSeen(startPeriod = 3)))
+        }
+        assertFailsWith<IllegalStateException> {
+            OverrideConflicts.requireSeen(SessionOverride("s1", weeks = WeekSet.range(1, 8)))
+        }
+        val ok = SessionOverride("s1", location = "A101", dayOfWeek = DayOfWeek.FRIDAY, seen = OverrideSeen(dayOfWeek = DayOfWeek.MONDAY))
+        assertEquals(ok, OverrideConflicts.requireSeen(ok))
+    }
 }

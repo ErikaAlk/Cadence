@@ -72,6 +72,20 @@ object OverrideConflicts {
     fun keepMine(override: SessionOverride, field: OverrideField, remote: CourseSession): SessionOverride =
         if (field.isSet(override)) override.withSeen(field, remote.asSeen()) else override
 
+    /**
+     * 从别处读进来、自带 [SessionOverride.seen] 的覆盖（导入的文件）先过这一道：覆盖着星期、节次、周次却没记下当时教务的值，
+     * 当场报错。不拦的话坏文件导进去之后，课表页一推冲突就报错，整张课表打不开。
+     */
+    fun requireSeen(override: SessionOverride): SessionOverride {
+        if (OverrideField.DAY.isSet(override)) override.seen.dayOfWeek.required(OverrideField.DAY)
+        if (OverrideField.PERIODS.isSet(override)) {
+            override.seen.startPeriod.required(OverrideField.PERIODS)
+            override.seen.endPeriod.required(OverrideField.PERIODS)
+        }
+        if (OverrideField.WEEKS.isSet(override)) override.seen.weeks.required(OverrideField.WEEKS)
+        return override
+    }
+
     /** 冲突里选“用教务的”：清掉这一项覆盖。清完可能一项都不剩（[SessionOverride.isEmpty]），由调用方删掉。 */
     fun useRemote(override: SessionOverride, field: OverrideField): SessionOverride {
         val cleared = override.withSeen(field, OverrideSeen())

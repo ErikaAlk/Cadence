@@ -62,7 +62,7 @@ fun SourceScreen(sourceId: String, onBack: () -> Unit) {
     var showDiagnostics by remember { mutableStateOf(false) }
     var showConflicts by remember { mutableStateOf(false) }
     // 这个来源的课上、教务改了覆盖过的值的那几处。同步结果的 Snackbar 一闪就没，这一行一直挂到拿完主意
-    val conflicts = remember(schedule) {
+    val conflicts = remember(schedule, sourceId) {
         schedule?.let { s -> OverrideConflicts.pending(s.sessions.filter { it.course.sourceId == sourceId }) }.orEmpty()
     }
 

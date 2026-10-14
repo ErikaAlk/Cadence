@@ -148,20 +148,22 @@ class ScheduleBackup(private val db: CadenceDatabase) {
                 dayOfWeek = o.optDayOrNull("dayOfWeek"),
                 startPeriod = o.optIntOrNull("startPeriod"),
                 endPeriod = o.optIntOrNull("endPeriod"),
-                weeks = o.optStringOrNull("weeks")?.let { WeekSet.parse(it) },
+                weeks = o.optWeeksOrNull("weeks"),
                 teacher = o.optStringOrNull("teacher"),
                 location = o.optStringOrNull("location"),
             )
             val seen = o.optJSONObject("seen")
             if (seen != null) {
-                override.copy(
-                    seen = OverrideSeen(
-                        dayOfWeek = seen.optDayOrNull("dayOfWeek"),
-                        startPeriod = seen.optIntOrNull("startPeriod"),
-                        endPeriod = seen.optIntOrNull("endPeriod"),
-                        weeks = seen.optStringOrNull("weeks")?.let { WeekSet.parse(it) },
-                        teacher = seen.optStringOrNull("teacher"),
-                        location = seen.optStringOrNull("location"),
+                OverrideConflicts.requireSeen(
+                    override.copy(
+                        seen = OverrideSeen(
+                            dayOfWeek = seen.optDayOrNull("dayOfWeek"),
+                            startPeriod = seen.optIntOrNull("startPeriod"),
+                            endPeriod = seen.optIntOrNull("endPeriod"),
+                            weeks = seen.optWeeksOrNull("weeks"),
+                            teacher = seen.optStringOrNull("teacher"),
+                            location = seen.optStringOrNull("location"),
+                        ),
                     ),
                 )
             } else {
@@ -197,6 +199,9 @@ class ScheduleBackup(private val db: CadenceDatabase) {
         if (isNull(key)) null else optString(key).takeIf { it.isNotEmpty() }
 
     private fun JSONObject.optIntOrNull(key: String): Int? = if (isNull(key)) null else getInt(key)
+
+    /** 周次。空集合导出成空串，读回来仍是空集合：只有没这个键、或者是 null 才算没有。 */
+    private fun JSONObject.optWeeksOrNull(key: String): WeekSet? = if (isNull(key)) null else WeekSet.parse(getString(key))
 
     private fun JSONObject.optDayOrNull(key: String): DayOfWeek? = optIntOrNull(key)?.let { DayOfWeek.of(it) }
 
