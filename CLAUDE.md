@@ -67,7 +67,8 @@ Cadence = 极简、无广告、local-first 的大学课表 App。教务系统只
 
 10. **同步落库后必须走同一条后处理链**（`SchedulePostCommit`）：
     刷新状态 → 更新 Widget → 取消旧提醒 → 重算 → 排新提醒。少一步就会出现
-    "调课了但还按老时间提醒"。
+    "调课了但还按老时间提醒"。`SyncCoordinator` 里拉到课表之后的写库和后处理包在
+    `withContext(NonCancellable)` 里：设置页的协程离开页面就取消，拆开的话课表写进去了、后处理却没走。
 
 11. **放假与调休只在 `ActiveSessionResolver` 里判**（`classesOn`、`isWorkday`、`partnerGrid`）。
     教务课表按「第几周星期几」排，不跟着调休改；校历由 provider 的 `calendarAdjustments()` 给出
