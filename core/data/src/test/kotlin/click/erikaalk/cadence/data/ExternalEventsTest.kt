@@ -39,6 +39,9 @@ class ExternalEventsTest {
 
     private val app = "top.shijian.app"
     private val thursday = EventSlot(7, DayOfWeek.THURSDAY, 9, 11)
+    private val group = externalCourseId(app, "晚自习")
+    private val week7 = externalSessionId(app, "task-1")
+    private val week8 = externalSessionId(app, "task-2")
 
     @BeforeTest
     fun setUp() {
@@ -60,7 +63,6 @@ class ExternalEventsTest {
         repo.putExternalEvent(app, "task-2", "晚自习", "天山堂A503", thursday.copy(week = 8))
         repo.putExternalEvent(app, "task-3", "晚自习", null, EventSlot(8, DayOfWeek.TUESDAY, 9, 11))
 
-        val group = externalCourseId(app, "晚自习")
         assertEquals(listOf(group), courses().map { it.id })
         assertTrue(course(group).isManual)
         // 对外接口读回来的 class_id 是「session ID@日期」，拾笺靠它认出自己加的那几条
@@ -83,7 +85,6 @@ class ExternalEventsTest {
     @Test
     fun `隐藏和颜色对整门课生效，再写也不改回去`() = runTest {
         repo.putExternalEvent(app, "task-1", "晚自习", null, thursday)
-        val group = externalCourseId(app, "晚自习")
         repo.setHidden(group, true)
         repo.setColor(group, 5)
 
@@ -102,6 +103,7 @@ class ExternalEventsTest {
         repo.setHidden(old, true)
         repo.setDisplayName(old, "自习")
         repo.setColor(old, 4)
+        repo.setNote(old, "带教材")
 
         repo.putExternalEvent(app, "task-1", "晚自习（补）", null, thursday)
 
@@ -111,6 +113,7 @@ class ExternalEventsTest {
             assertTrue(hidden)
             assertEquals("自习", displayName)
             assertEquals(4, colorIndex)
+            assertEquals("带教材", note)
             assertEquals("晚自习（补）", officialName)
         }
         assertEquals(listOf(externalSessionId(app, "task-1")), sessionsOf(renamed).map { it.id })
@@ -135,7 +138,7 @@ class ExternalEventsTest {
     }
 
     @Test
-    fun `只是换了课，本地调整留着；时段变了才作废`() = runTest {
+    fun `只是换了课，本地调整留着；时段或地点变了才作废`() = runTest {
         repo.putExternalEvent(app, "task-1", "晚自习", null, thursday)
         val session = externalSessionId(app, "task-1")
         repo.setOverride(SessionOverride(session, location = "A101"))
@@ -146,13 +149,17 @@ class ExternalEventsTest {
         repo.putExternalEvent(app, "task-1", "自习", null, thursday.copy(startPeriod = 10))
         assertNull(db.overrides().bySession(session))
         assertEquals(10, db.sessions().byId(session)!!.startPeriod)
+
+        repo.setOverride(SessionOverride(session, location = "A101"))
+        repo.putExternalEvent(app, "task-1", "自习", "天山堂A503", thursday.copy(startPeriod = 10))
+        assertNull(db.overrides().bySession(session))
+        assertEquals("天山堂A503", db.sessions().byId(session)!!.location)
     }
 
     @Test
     fun `删一次活动只删那一次，最后一次删掉连课一起删`() = runTest {
         repo.putExternalEvent(app, "task-1", "晚自习", null, thursday)
         repo.putExternalEvent(app, "task-2", "晚自习", null, thursday.copy(week = 8))
-        val group = externalCourseId(app, "晚自习")
 
         assertTrue(repo.deleteExternalEvent(app, "task-1"))
         assertEquals(listOf(externalSessionId(app, "task-2")), sessionsOf(group).map { it.id })
@@ -165,43 +172,79 @@ class ExternalEventsTest {
         assertFalse(repo.deleteExternalEvent("other.app", "task-3"))
     }
 
-    @Test
-    fun `旧版一次一门课的数据启动时并起来`() = runTest {
-        // v0.2.3 之前：课程 ID 和那次上课安排的 ID 都是「ext:包名:外部 ID」
-        fun old(externalId: String, color: Int, created: Long, hidden: Boolean = false, displayName: String? = null) = Course(
+    /**
+     * v0.2.3 之前的数据：课程 ID 和那次上课安排的 ID 都是「ext:包名:外部 ID」，一次活动一门课。
+     * 第 7 周那门最早加进来、写过备注；第 8 周那门隐藏了、改过显示名、有本地覆盖。另有一门用户自己加的同名手动课程。
+     */
+    private suspend fun seedOldFormat() {
+        fun old(externalId: String, color: Int, created: Long, hidden: Boolean = false, displayName: String? = null, note: String? = null) = Course(
             id = externalSessionId(app, externalId),
             sourceId = Course.SOURCE_MANUAL,
             sourceCourseId = "$app:$externalId",
             officialName = "晚自习",
             displayName = displayName,
             colorIndex = color,
+            note = note,
             hidden = hidden,
             createdAt = Instant.ofEpochMilli(created),
             updatedAt = Instant.ofEpochMilli(created),
         )
-        val week8 = old("task-2", color = 7, created = 2_000, hidden = true, displayName = "自习")
-        val week7 = old("task-1", color = 3, created = 1_000)
+        val second = old("task-2", color = 7, created = 2_000, hidden = true, displayName = "自习")
+        val first = old("task-1", color = 3, created = 1_000, note = "带教材")
         val manual = Course(id = "m1", sourceId = Course.SOURCE_MANUAL, sourceCourseId = null, officialName = "晚自习")
-        db.courses().upsert(listOf(week8, week7, manual).map { it.toEntity() })
-        db.sessions().upsert(listOf(week7, week8, manual).mapIndexed { i, c ->
+        db.courses().upsert(listOf(second, first, manual).map { it.toEntity() })
+        db.sessions().upsert(listOf(first, second, manual).mapIndexed { i, c ->
             CourseSession(c.id, c.id, null, DayOfWeek.THURSDAY, 9, 11, WeekSet.of(7 + i)).toEntity()
         })
-        db.overrides().upsert(SessionOverride(week8.id, location = "A101").toEntity())
+        db.overrides().upsert(SessionOverride(week8, location = "A101").toEntity())
+    }
+
+    /** 合并后那门课的设置：颜色取最早加进来的、显示名和备注取最早写过的、只隐藏过其中一周的不藏整门课。 */
+    private suspend fun assertMergedSettings() = with(course(group)) {
+        assertEquals(3, colorIndex)
+        assertEquals("自习", displayName)
+        assertEquals("带教材", note)
+        assertFalse(hidden)
+    }
+
+    @Test
+    fun `旧版一次一门课的数据启动时并起来`() = runTest {
+        seedOldFormat()
 
         assertTrue(repo.mergeExternalEvents())
 
-        val group = externalCourseId(app, "晚自习")
         assertEquals(listOf(group, "m1"), courses().map { it.id })
-        with(course(group)) {
-            assertEquals(3, colorIndex)        // 最早加进来的那门
-            assertEquals("自习", displayName)   // 最早写过的
-            assertFalse(hidden)                // 只隐藏过其中一周，合起来不藏整门课
-        }
-        assertEquals(listOf(week7.id, week8.id), sessionsOf(group).map { it.id })
-        assertEquals("A101", db.overrides().bySession(week8.id)?.location)
+        assertMergedSettings()
+        assertEquals(listOf(week7, week8), sessionsOf(group).map { it.id })
+        assertEquals("A101", db.overrides().bySession(week8)?.location)
         // 用户自己加的同名手动课程不动
         assertEquals(listOf("m1"), sessionsOf("m1").map { it.id })
 
+        assertFalse(repo.mergeExternalEvents())
+    }
+
+    @Test
+    fun `拾笺赶在启动合并之前重写一次，结果和先合并一样`() = runTest {
+        seedOldFormat()
+
+        repo.putExternalEvent(app, "task-2", "晚自习", null, thursday.copy(week = 8))
+
+        assertEquals(listOf(group, "m1"), courses().map { it.id })
+        assertMergedSettings()
+        assertEquals(listOf(week7, week8), sessionsOf(group).map { it.id })
+        assertEquals("A101", db.overrides().bySession(week8)?.location)
+        assertFalse(repo.mergeExternalEvents())
+    }
+
+    @Test
+    fun `拾笺赶在启动合并之前删掉最早那次，结果和先合并再删一样`() = runTest {
+        seedOldFormat()
+
+        assertTrue(repo.deleteExternalEvent(app, "task-1"))
+
+        assertEquals(listOf(group, "m1"), courses().map { it.id })
+        assertMergedSettings()
+        assertEquals(listOf(week8), sessionsOf(group).map { it.id })
         assertFalse(repo.mergeExternalEvents())
     }
 }

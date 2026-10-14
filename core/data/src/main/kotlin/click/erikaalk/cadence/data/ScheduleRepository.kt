@@ -180,6 +180,8 @@ class ScheduleRepository(
             location = location,
         ).toSession(courseId)
         db.withTransaction {
+            // 旧版的数据先并好再写：先写的那一周要是带着自己的设置建出新课，合并时其余几周的设置就用不上了
+            mergePerEventCourses()
             val existing = db.sessions().byId(sessionId)?.toModel()
             // 改了名字的活动从原来那门课挪出来
             val previous = existing?.courseId?.takeIf { it != courseId }?.let { db.courses().byId(it)?.toModel() }
@@ -217,6 +219,8 @@ class ScheduleRepository(
 
     /** 拿掉 [app] 的一次活动，本来就没有返回 false。那门课的最后一次也拿掉了，课一起删。 */
     suspend fun deleteExternalEvent(app: String, externalId: String): Boolean = db.withTransaction {
+        // 同上：删掉的那一周要是最早加进来的，合并后的颜色、显示名照样从它取
+        mergePerEventCourses()
         val session = db.sessions().byId(externalSessionId(app, externalId)) ?: return@withTransaction false
         db.sessions().deleteByIds(listOf(session.id))
         deleteIfEmpty(session.courseId)
@@ -225,16 +229,20 @@ class ScheduleRepository(
 
     /**
      * v0.2.3 之前一次活动存成一门课（课程 ID 和那次上课安排的 ID 相同）。按应用和名字并进 [putExternalEvent]
-     * 现在用的那门课，返回动没动过。每次启动都跑，没有旧数据就什么都不做。
+     * 现在用的那门课，返回动没动过。启动、导入文件时跑，[putExternalEvent]、[deleteExternalEvent] 动手之前也先跑一遍，
+     * 所以拾笺赶在启动合并之前写进来，结果也一样。没有旧数据就什么都不做。
      *
      * 几门旧课的用户设置合成一份：颜色、创建时间取最早加进来的那门，显示名、备注取最早写过的，
      * 全部隐藏了才隐藏（只隐藏过其中一周的，合起来不该把整门课藏掉）。上课安排原地挪过去，本地覆盖留着。
      */
-    suspend fun mergeExternalEvents(): Boolean = db.withTransaction {
+    suspend fun mergeExternalEvents(): Boolean = db.withTransaction { mergePerEventCourses() }
+
+    /** [mergeExternalEvents] 的本体，在调用方的事务里跑。 */
+    private suspend fun mergePerEventCourses(): Boolean {
         val sessions = db.sessions().getAll().map { it.toModel() }
         val perEvent = db.courses().getAll().map { it.toModel() }
             .filter { c -> c.isManual && c.id.startsWith(EXTERNAL_PREFIX) && sessions.any { it.id == c.id } }
-        if (perEvent.isEmpty()) return@withTransaction false
+        if (perEvent.isEmpty()) return false
         // 旧课的 sourceCourseId 是「应用包名:外部 ID」，包名里没有冒号
         perEvent.groupBy { it.sourceCourseId!!.substringBefore(':') to it.officialName }.forEach { (key, members) ->
             val (app, title) = key
@@ -258,7 +266,7 @@ class ScheduleRepository(
             sessions.filter { it.courseId in ids }.forEach { db.sessions().update(it.copy(courseId = courseId).toEntity()) }
             db.courses().deleteByIds(ids.toList())
         }
-        true
+        return true
     }
 
     private suspend fun deleteIfEmpty(courseId: String) {
