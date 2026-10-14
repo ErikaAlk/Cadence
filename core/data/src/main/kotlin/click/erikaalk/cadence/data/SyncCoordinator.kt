@@ -2,6 +2,8 @@ package click.erikaalk.cadence.data
 
 import click.erikaalk.cadence.data.db.CadenceDatabase
 import click.erikaalk.cadence.domain.DiffEngine
+import click.erikaalk.cadence.domain.OverrideConflict
+import click.erikaalk.cadence.domain.OverrideConflicts
 import click.erikaalk.cadence.domain.ScheduleDiff
 import click.erikaalk.cadence.domain.SemesterFit
 import click.erikaalk.cadence.model.AuthState
@@ -23,6 +25,11 @@ interface SchedulePostCommit {
 
 sealed interface SyncOutcome {
     data object NoChanges : SyncOutcome
+
+    /**
+     * [conflicts] 是这次改到的上课安排上、教务改了用户覆盖过的那一项：覆盖不动，等用户自己定。
+     * 只拿来报数；冲突一直挂在课表上，随时从课表推出来（[OverrideConflicts]），不靠这一份。
+     */
     data class Applied(val diff: ScheduleDiff, val conflicts: List<OverrideConflict>) : SyncOutcome
 
     /** 会话失效。**不要重试**，等用户重新登录。 */
@@ -32,19 +39,9 @@ sealed interface SyncOutcome {
 }
 
 /**
- * 远端改了某个字段，而用户在本地恰好覆盖过同一个字段。
- * 不静默制造错误，也不粗暴丢弃用户的覆盖——报给用户自己定。
- */
-data class OverrideConflict(
-    val courseName: String,
-    val field: String,
-    val remoteValue: String,
-)
-
-/**
  * 教务同步。三条铁律：
  * 1. 绝不 delete all + insert all，走 [DiffEngine]。
- * 2. 只写 remote-owned 字段，user-owned（显示名/颜色/备注/隐藏/覆盖）一个都不碰。
+ * 2. 只写 remote-owned 字段，user-owned（显示名/颜色/备注/隐藏/覆盖）一个都不碰（[RemoteScheduleWriter]）。
  * 3. 解析失败先保住本地课表，绝不清库。
  */
 class SyncCoordinator(

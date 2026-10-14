@@ -24,11 +24,13 @@ import click.erikaalk.cadence.data.SyncOutcome
 import click.erikaalk.cadence.designsystem.component.CadencePage
 import click.erikaalk.cadence.designsystem.component.CardGroup
 import click.erikaalk.cadence.designsystem.component.dangerItem
+import click.erikaalk.cadence.domain.OverrideConflicts
 import click.erikaalk.cadence.graph
 import click.erikaalk.cadence.model.AuthState
 import click.erikaalk.cadence.sync.ForegroundSync
 import click.erikaalk.cadence.ui.Format
 import click.erikaalk.cadence.ui.LocalSnackBar
+import click.erikaalk.cadence.ui.detail.OverrideConflictSheet
 import click.erikaalk.cadence.ui.login.LoginActivity
 import click.erikaalk.coloroskit.components.CoAlertDialog
 import click.erikaalk.coloroskit.components.CoCardGroup
@@ -54,9 +56,15 @@ fun SourceScreen(sourceId: String, onBack: () -> Unit) {
 
     val sources by graph.repository.observeSources().collectAsStateWithLifecycle(initialValue = null)
     val settings by graph.settings.settings.collectAsStateWithLifecycle(initialValue = CadenceSettings())
+    val schedule by graph.repository.observeSchedule().collectAsStateWithLifecycle(initialValue = null)
     var syncing by remember { mutableStateOf(false) }
     var confirmLogout by remember { mutableStateOf(false) }
     var showDiagnostics by remember { mutableStateOf(false) }
+    var showConflicts by remember { mutableStateOf(false) }
+    // 这个来源的课上、教务改了覆盖过的值的那几处。同步结果的 Snackbar 一闪就没，这一行一直挂到拿完主意
+    val conflicts = remember(schedule, sourceId) {
+        schedule?.let { s -> OverrideConflicts.pending(s.sessions.filter { it.course.sourceId == sourceId }) }.orEmpty()
+    }
 
     val loginLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         snackBar.show(if (result.resultCode == Activity.RESULT_OK) "已登录" else "登录未完成，没有保存会话")
@@ -93,6 +101,10 @@ fun SourceScreen(sourceId: String, onBack: () -> Unit) {
                         }
                     },
                 )
+                if (conflicts.isNotEmpty()) {
+                    // 当前值只写数字（全局 DESIGN.md 第 9 章）
+                    item("待确认的改动", trailing = CoTrailing.Status("${conflicts.size}"), onClick = { showConflicts = true })
+                }
             }
 
             CardGroup(
@@ -161,11 +173,18 @@ fun SourceScreen(sourceId: String, onBack: () -> Unit) {
     if (showDiagnostics) {
         DiagnosticsDialog(onDismiss = { showDiagnostics = false })
     }
+    if (showConflicts) {
+        OverrideConflictSheet(conflicts, onDismiss = { showConflicts = false })
+    }
 }
 
 private fun describe(outcome: SyncOutcome): String = when (outcome) {
     SyncOutcome.NoChanges -> "课表没有变化"
-    is SyncOutcome.Applied -> outcome.diff.summaryLines(limit = 2).joinToString("；").ifBlank { "已更新" }
+    is SyncOutcome.Applied -> {
+        val lines = outcome.diff.summaryLines(limit = 2) +
+            listOfNotNull(outcome.conflicts.size.takeIf { it > 0 }?.let { "$it 处改动待确认" })
+        lines.joinToString("；").ifBlank { "已更新" }
+    }
     SyncOutcome.AuthExpired -> "登录已失效，请重新登录"
     SyncOutcome.NotConnected -> "未登录"
     is SyncOutcome.Failed -> "同步失败，本地课表没有改动"

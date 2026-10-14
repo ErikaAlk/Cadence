@@ -4,8 +4,10 @@ import androidx.room.withTransaction
 import click.erikaalk.cadence.data.db.CadenceDatabase
 import click.erikaalk.cadence.data.db.toEntity
 import click.erikaalk.cadence.data.db.toModel
+import click.erikaalk.cadence.domain.OverrideConflicts
 import click.erikaalk.cadence.model.Course
 import click.erikaalk.cadence.model.CourseSession
+import click.erikaalk.cadence.model.OverrideSeen
 import click.erikaalk.cadence.model.SessionOverride
 import click.erikaalk.cadence.model.WeekSet
 import org.json.JSONArray
@@ -70,6 +72,18 @@ class ScheduleBackup(private val db: CadenceDatabase, private val repo: Schedule
                     put("weeks", o.weeks?.format() ?: JSONObject.NULL)
                     put("teacher", o.teacher ?: JSONObject.NULL)
                     put("location", o.location ?: JSONObject.NULL)
+                    // 用户拿主意时教务的值：没拿主意的冲突导到别的手机上还在
+                    put(
+                        "seen",
+                        JSONObject().apply {
+                            put("dayOfWeek", o.seen.dayOfWeek?.value ?: JSONObject.NULL)
+                            put("startPeriod", o.seen.startPeriod ?: JSONObject.NULL)
+                            put("endPeriod", o.seen.endPeriod ?: JSONObject.NULL)
+                            put("weeks", o.seen.weeks?.format() ?: JSONObject.NULL)
+                            put("teacher", o.seen.teacher ?: JSONObject.NULL)
+                            put("location", o.seen.location ?: JSONObject.NULL)
+                        },
+                    )
                 },
             )
         }
@@ -130,17 +144,36 @@ class ScheduleBackup(private val db: CadenceDatabase, private val repo: Schedule
                 location = o.optStringOrNull("location"),
             )
         }
-        val parsedOverrides =(0 until overrides.length()).map { i ->
+        val sessionsById = parsedSessions.associateBy { it.id }
+        val parsedOverrides = (0 until overrides.length()).map { i ->
             val o = overrides.getJSONObject(i)
-            SessionOverride(
+            val override = SessionOverride(
                 sessionId = o.getString("sessionId"),
-                dayOfWeek = if (o.isNull("dayOfWeek")) null else DayOfWeek.of(o.getInt("dayOfWeek")),
-                startPeriod = if (o.isNull("startPeriod")) null else o.getInt("startPeriod"),
-                endPeriod = if (o.isNull("endPeriod")) null else o.getInt("endPeriod"),
-                weeks = o.optStringOrNull("weeks")?.let { WeekSet.parse(it) },
+                dayOfWeek = o.optDayOrNull("dayOfWeek"),
+                startPeriod = o.optIntOrNull("startPeriod"),
+                endPeriod = o.optIntOrNull("endPeriod"),
+                weeks = o.optWeeksOrNull("weeks"),
                 teacher = o.optStringOrNull("teacher"),
                 location = o.optStringOrNull("location"),
             )
+            val seen = o.optJSONObject("seen")
+            if (seen != null) {
+                OverrideConflicts.requireSeen(
+                    override.copy(
+                        seen = OverrideSeen(
+                            dayOfWeek = seen.optDayOrNull("dayOfWeek"),
+                            startPeriod = seen.optIntOrNull("startPeriod"),
+                            endPeriod = seen.optIntOrNull("endPeriod"),
+                            weeks = seen.optWeeksOrNull("weeks"),
+                            teacher = seen.optStringOrNull("teacher"),
+                            location = seen.optStringOrNull("location"),
+                        ),
+                    ),
+                )
+            } else {
+                // v0.2.4 之前导出的文件没有这一段：按文件里教务的值记下，导进来不带冲突
+                OverrideConflicts.stamp(null, override, sessionsById.getValue(override.sessionId))
+            }
         }
         // 导出时没有学期就不写这一项，导入时也就不动本地的
         val parsedSemester = root.optJSONObject("semester")?.let { sem ->
@@ -172,6 +205,13 @@ class ScheduleBackup(private val db: CadenceDatabase, private val repo: Schedule
 
     private fun JSONObject.optStringOrNull(key: String): String? =
         if (isNull(key)) null else optString(key).takeIf { it.isNotEmpty() }
+
+    private fun JSONObject.optIntOrNull(key: String): Int? = if (isNull(key)) null else getInt(key)
+
+    /** 周次。空集合导出成空串，读回来仍是空集合：只有没这个键、或者是 null 才算没有。 */
+    private fun JSONObject.optWeeksOrNull(key: String): WeekSet? = if (isNull(key)) null else WeekSet.parse(getString(key))
+
+    private fun JSONObject.optDayOrNull(key: String): DayOfWeek? = optIntOrNull(key)?.let { DayOfWeek.of(it) }
 
     private companion object {
         const val VERSION = 1

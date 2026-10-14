@@ -7,6 +7,8 @@ import click.erikaalk.cadence.domain.ActiveSessionResolver
 import androidx.room.withTransaction
 import click.erikaalk.cadence.domain.CoursePalette
 import click.erikaalk.cadence.domain.EventSlot
+import click.erikaalk.cadence.domain.OverrideConflicts
+import click.erikaalk.cadence.domain.OverrideField
 import click.erikaalk.cadence.model.Course
 import click.erikaalk.cadence.model.CourseSession
 import click.erikaalk.cadence.model.CourseWithSessions
@@ -118,13 +120,40 @@ class ScheduleRepository(
     }
 
     // ── 本地覆盖 ────────────────────────────────────────────
+    // 课表显示的值变了，调用方要走后处理链（不变量 10）：提醒标题、小组件上都有教室。见 CadenceGraph。
 
-    suspend fun setOverride(override: SessionOverride) {
-        if (override.isEmpty) db.overrides().delete(override.sessionId)
-        else db.overrides().upsert(override.toEntity())
+    /**
+     * 存用户改过的覆盖。改了的那几项顺手记下教务现在的值（[OverrideConflicts.stamp]），
+     * 之后教务再改那一项才算冲突。这节课已经被同步删掉了就什么都不做。
+     */
+    suspend fun setOverride(override: SessionOverride) = db.withTransaction {
+        val remote = db.sessions().byId(override.sessionId)?.toModel() ?: return@withTransaction
+        val previous = db.overrides().bySession(override.sessionId)?.toModel()
+        writeOverride(OverrideConflicts.stamp(previous, override, remote))
     }
 
     suspend fun clearOverride(sessionId: String) = db.overrides().delete(sessionId)
+
+    /**
+     * 冲突里选“保留我的”：覆盖值不动，记下教务这一项现在的值，这条冲突就没了。课表显示的值不变，不用走后处理链。
+     * 冲突是从点下去之前的课表推出来的，这之间同步可能已经删掉这节课、别处可能已经清掉这一项，那就什么都不做。
+     */
+    suspend fun keepOverride(sessionId: String, field: OverrideField) = db.withTransaction {
+        val remote = db.sessions().byId(sessionId)?.toModel() ?: return@withTransaction
+        val current = db.overrides().bySession(sessionId)?.toModel() ?: return@withTransaction
+        writeOverride(OverrideConflicts.keepMine(current, field, remote))
+    }
+
+    /** 冲突里选“用教务的”：清掉这一项覆盖，一项都不剩就整条删掉。课表显示的值变了，调用方要走后处理链。 */
+    suspend fun useRemote(sessionId: String, field: OverrideField) = db.withTransaction {
+        val current = db.overrides().bySession(sessionId)?.toModel() ?: return@withTransaction
+        writeOverride(OverrideConflicts.useRemote(current, field))
+    }
+
+    private suspend fun writeOverride(override: SessionOverride) {
+        if (override.isEmpty) db.overrides().delete(override.sessionId)
+        else db.overrides().upsert(override.toEntity())
+    }
 
     // ── 手动课程 ────────────────────────────────────────────
 

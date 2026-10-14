@@ -8,8 +8,11 @@ import click.erikaalk.cadence.data.ScheduleRepository.Companion.externalSessionI
 import click.erikaalk.cadence.data.db.CadenceDatabase
 import click.erikaalk.cadence.data.db.toEntity
 import click.erikaalk.cadence.data.db.toModel
+import click.erikaalk.cadence.domain.OverrideConflicts
+import click.erikaalk.cadence.domain.OverrideField
 import click.erikaalk.cadence.model.Course
 import click.erikaalk.cadence.model.CourseSession
+import click.erikaalk.cadence.model.OverrideSeen
 import click.erikaalk.cadence.model.PeriodDefinition
 import click.erikaalk.cadence.model.PeriodSchedule
 import click.erikaalk.cadence.model.Semester
@@ -31,7 +34,10 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
-/** 从文件导入：要么整份生效（连同旧版外部活动的合并），要么本地课表原封不动。真的 SQLite，外键和级联删除照跑。 */
+/**
+ * 从文件导入：要么整份生效（连同旧版外部活动的合并），要么本地课表原封不动；本地覆盖记下的教务值跟着文件走。
+ * 真的 SQLite，外键和级联删除照跑。
+ */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
 class ScheduleBackupTest {
@@ -70,7 +76,7 @@ class ScheduleBackupTest {
         db.sessions().upsert(listOf(
             CourseSession("s1", "c1", "r1", DayOfWeek.MONDAY, 3, 4, WeekSet.range(1, 16), "张老师", "天山堂A503").toEntity(),
         ))
-        db.overrides().upsert(SessionOverride("s1", location = "A101").toEntity())
+        repo.setOverride(SessionOverride("s1", location = "A101"))
         repo.setActiveSemester(Semester("sem", "local", null, "2026 秋", LocalDate.of(2026, 9, 7), 19, active = true))
     }
 
@@ -111,6 +117,8 @@ class ScheduleBackupTest {
         }
     """.trimIndent()
 
+    private suspend fun pending() = OverrideConflicts.pending(repo.currentSchedule().sessions)
+
     @Test
     fun `本地覆盖里有坏数据，导入失败，本地课表原封不动`() = runTest {
         assertRejectedAndUntouched<DateTimeException>(file(overrides = """
@@ -122,6 +130,19 @@ class ScheduleBackupTest {
     @Test
     fun `本地覆盖缺了上课安排 ID，导入失败，本地课表原封不动`() = runTest {
         assertRejectedAndUntouched<JSONException>(file(overrides = """[{ "location": "A102" }]"""))
+    }
+
+    @Test
+    fun `旧版文件里的本地覆盖对不上任何一节课，补不了教务的值，导入失败，本地课表原封不动`() = runTest {
+        assertRejectedAndUntouched<NoSuchElementException>(file(overrides = """[{ "sessionId": "missing", "location": "A102" }]"""))
+    }
+
+    @Test
+    fun `本地覆盖改了星期却没带当时教务的值，导入失败，不让坏数据进库`() = runTest {
+        // 放进库里的话，课表页一推冲突就报错，整张课表打不开
+        assertRejectedAndUntouched<IllegalStateException>(file(overrides = """
+            [{ "sessionId": "s2", "dayOfWeek": 3, "seen": { "location": null } }]
+        """))
     }
 
     @Test
@@ -138,9 +159,35 @@ class ScheduleBackupTest {
     }
 
     @Test
+    fun `没拿主意的冲突导出再导入还在`() = runTest {
+        seedLocal()
+        // 教务把教室从 A503 改成了 B202，用户覆盖的 A101 还没拿主意
+        db.sessions().update(db.sessions().byId("s1")!!.copy(location = "天山堂B202"))
+        val before = pending()
+        assertEquals(1, before.size)
+
+        backup.import(backup.export())
+
+        assertEquals(before, pending())
+    }
+
+    @Test
+    fun `周次是空集合的也能原样导出再导入，不当成没有`() = runTest {
+        db.courses().upsert(listOf(Course("c1", "school", "k1", "数据结构").toEntity()))
+        db.sessions().upsert(listOf(CourseSession("s1", "c1", "r1", DayOfWeek.MONDAY, 3, 4, WeekSet.EMPTY, "张老师", "天山堂B202").toEntity()))
+        val override = SessionOverride("s1", weeks = WeekSet.EMPTY, location = "A101", seen = OverrideSeen(weeks = WeekSet.EMPTY, location = "天山堂A503"))
+        db.overrides().upsert(override.toEntity())
+
+        backup.import(backup.export())
+
+        assertEquals(override, db.overrides().bySession("s1")!!.toModel())
+        assertEquals(OverrideField.LOCATION, pending().single().field)
+    }
+
+    @Test
     fun `旧版文件导入后，别的应用加的活动已经并成一门课`() = runTest {
         seedLocal()
-        // v0.2.3 之前导出的文件：一次活动一门课，课程 ID 和上课安排 ID 相同
+        // v0.2.3 之前导出的文件：一次活动一门课，课程 ID 和上课安排 ID 相同；本地覆盖还没有记下的教务值
         val json = """
             {
               "version": 1,
@@ -154,13 +201,15 @@ class ScheduleBackupTest {
               ],
               "sessions": [
                 { "id": "s1", "courseId": "c1", "sourceSessionId": "r1", "dayOfWeek": 1,
-                  "startPeriod": 3, "endPeriod": 4, "weeks": "1-16", "teacher": "张老师", "location": "天山堂A503" },
+                  "startPeriod": 3, "endPeriod": 4, "weeks": "1-16", "teacher": "张老师", "location": "天山堂B202" },
                 { "id": "$week7", "courseId": "$week7", "sourceSessionId": null, "dayOfWeek": 4,
                   "startPeriod": 9, "endPeriod": 11, "weeks": "7", "teacher": null, "location": null },
                 { "id": "$week8", "courseId": "$week8", "sourceSessionId": null, "dayOfWeek": 4,
                   "startPeriod": 9, "endPeriod": 11, "weeks": "8", "teacher": null, "location": null }
               ],
               "overrides": [
+                { "sessionId": "s1", "dayOfWeek": null, "startPeriod": null, "endPeriod": null,
+                  "weeks": null, "teacher": null, "location": "A101" },
                 { "sessionId": "$week8", "dayOfWeek": null, "startPeriod": null, "endPeriod": null,
                   "weeks": null, "teacher": null, "location": "A101" }
               ],
@@ -174,6 +223,9 @@ class ScheduleBackupTest {
         assertEquals(listOf("c1", group), db.courses().getAll().map { it.id }.sorted())
         assertEquals(listOf(week7, week8), db.sessions().byCourse(group).map { it.id }.sorted())
         assertEquals("A101", db.overrides().bySession(week8)?.location)
+        // 旧文件没有记下的教务值：按文件里教务的值补上，导进来不带冲突
+        assertEquals(OverrideSeen(location = "天山堂B202"), db.overrides().bySession("s1")!!.toModel().seen)
+        assertEquals(emptyList(), pending())
         // 学期改成文件里的，ID 还是本地那个
         with(db.semesters().activeNow()!!.toModel()) {
             assertEquals("sem", id)

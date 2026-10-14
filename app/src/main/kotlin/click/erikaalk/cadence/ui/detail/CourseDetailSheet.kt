@@ -27,6 +27,8 @@ import click.erikaalk.cadence.designsystem.component.ColorSwatches
 import click.erikaalk.cadence.designsystem.component.CourseColorDot
 import click.erikaalk.cadence.designsystem.component.TextSheet
 import click.erikaalk.cadence.designsystem.component.dangerItem
+import click.erikaalk.cadence.domain.OverrideConflicts
+import click.erikaalk.cadence.domain.OverrideField
 import click.erikaalk.cadence.domain.WeekSetText
 import click.erikaalk.cadence.graph
 import click.erikaalk.cadence.model.Course
@@ -73,6 +75,9 @@ fun CourseDetailSheet(
     val periods = schedule.periodsFor(session)
     val start = periods.startOf(session.startPeriod)
     val end = periods.endOf(session.endPeriod)
+    // 教务改了这节课覆盖过的项：覆盖那一行写出教务现在的值（异常状态，只在出现时写）
+    val conflicts = remember(session) { OverrideConflicts.pending(listOf(session)).associateBy { it.field } }
+    fun remoteChanged(field: OverrideField) = conflicts[field]?.let { "教务已改为 " + it.remote }
 
     CoBottomSheet(onDismissRequest = onDismiss, grouped = true) {
         val close = LocalCoBottomSheetClose.current
@@ -148,6 +153,7 @@ fun CourseDetailSheet(
                     CoListItem(
                         "教室",
                         p,
+                        summary = remoteChanged(OverrideField.LOCATION),
                         trailing = CoTrailing.Status(session.override?.location.orEmpty()),
                         onClick = { editing = EditTarget.OverrideLocation },
                     )
@@ -156,6 +162,7 @@ fun CourseDetailSheet(
                     CoListItem(
                         "教师",
                         p,
+                        summary = remoteChanged(OverrideField.TEACHER),
                         trailing = CoTrailing.Status(session.override?.teacher.orEmpty()),
                         onClick = { editing = EditTarget.OverrideTeacher },
                     )
@@ -166,7 +173,7 @@ fun CourseDetailSheet(
             if (removable) {
                 Spacer(Modifier.height(CoTokens.List.groupTop))
                 CoCardGroup {
-                    if (session.isOverridden) dangerItem("清除本地覆盖") { scope.launch { graph.repository.clearOverride(session.id) } }
+                    if (session.isOverridden) dangerItem("清除本地覆盖") { graph.clearOverride(session.id) }
                     if (course.isManual) dangerItem("删除这门课") { confirmDelete = true }
                 }
             }
@@ -197,10 +204,10 @@ fun CourseDetailSheet(
                     when (target) {
                         EditTarget.DisplayName -> graph.repository.setDisplayName(course.id, value)
                         EditTarget.Note -> graph.repository.setNote(course.id, value)
-                        EditTarget.OverrideLocation -> graph.repository.setOverride(
+                        EditTarget.OverrideLocation -> graph.setOverride(
                             (session.override ?: SessionOverride(session.id)).copy(location = value.takeIf { it.isNotBlank() }),
                         )
-                        EditTarget.OverrideTeacher -> graph.repository.setOverride(
+                        EditTarget.OverrideTeacher -> graph.setOverride(
                             (session.override ?: SessionOverride(session.id)).copy(teacher = value.takeIf { it.isNotBlank() }),
                         )
                         EditTarget.Color -> Unit

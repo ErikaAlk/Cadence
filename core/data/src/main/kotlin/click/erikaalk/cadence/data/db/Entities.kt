@@ -7,6 +7,7 @@ import androidx.room.PrimaryKey
 import click.erikaalk.cadence.model.AuthState
 import click.erikaalk.cadence.model.Course
 import click.erikaalk.cadence.model.CourseSession
+import click.erikaalk.cadence.model.OverrideSeen
 import click.erikaalk.cadence.model.ScheduleSource
 import click.erikaalk.cadence.model.Semester
 import click.erikaalk.cadence.model.SessionOverride
@@ -62,7 +63,10 @@ data class SessionEntity(
     val note: String?,
 )
 
-/** 本地覆盖。字段为 null = 这一项不覆盖。 */
+/**
+ * 本地覆盖。字段为 null = 这一项不覆盖。
+ * `seen*` 是用户就那一项拿主意时教务的值（`OverrideSeen`），冲突从它推出来，不另存冲突表。
+ */
 @Entity(
     tableName = "session_override",
     foreignKeys = [
@@ -82,6 +86,13 @@ data class OverrideEntity(
     val weeksBits: Long?,
     val teacher: String?,
     val location: String?,
+    // ↓ 第 2 版加的，见 CadenceDatabase.MIGRATION_1_2
+    val seenDayOfWeek: Int?,
+    val seenStartPeriod: Int?,
+    val seenEndPeriod: Int?,
+    val seenWeeksBits: Long?,
+    val seenTeacher: String?,
+    val seenLocation: String?,
 )
 
 @Entity(tableName = "semester")
@@ -169,6 +180,14 @@ fun OverrideEntity.toModel() = SessionOverride(
     weeks = weeksBits?.let { WeekSet(it) },
     teacher = teacher,
     location = location,
+    seen = OverrideSeen(
+        dayOfWeek = seenDayOfWeek?.let { DayOfWeek.of(it) },
+        startPeriod = seenStartPeriod,
+        endPeriod = seenEndPeriod,
+        weeks = seenWeeksBits?.let { WeekSet(it) },
+        teacher = seenTeacher,
+        location = seenLocation,
+    ),
 )
 
 fun SessionOverride.toEntity() = OverrideEntity(
@@ -179,6 +198,12 @@ fun SessionOverride.toEntity() = OverrideEntity(
     weeksBits = weeks?.bits,
     teacher = teacher,
     location = location,
+    seenDayOfWeek = seen.dayOfWeek?.value,
+    seenStartPeriod = seen.startPeriod,
+    seenEndPeriod = seen.endPeriod,
+    seenWeeksBits = seen.weeks?.bits,
+    seenTeacher = seen.teacher,
+    seenLocation = seen.location,
 )
 
 fun SemesterEntity.toModel() = Semester(

@@ -68,11 +68,28 @@ data class SessionOverride(
     val weeks: WeekSet? = null,
     val teacher: String? = null,
     val location: String? = null,
+    val seen: OverrideSeen = OverrideSeen(),
 ) {
+    /** 一项都不覆盖。[seen] 不算：没有覆盖值，记下的教务值也就没有用处。 */
     val isEmpty: Boolean
         get() = dayOfWeek == null && startPeriod == null && endPeriod == null &&
             weeks == null && teacher == null && location == null
 }
+
+/**
+ * 用户就覆盖的某一项拿主意那一刻，教务那边这一项的值：改了这一项的覆盖值、或者在冲突里选“保留我的”时记下。
+ * 教务之后把这一项改得和它不一样（也和覆盖值不一样），就是要用户再拿一次主意的冲突，见 `OverrideConflicts`。
+ *
+ * 没覆盖的项这里是 null。覆盖着的项，星期、节次、周次一定有值；教室、教师是 null 表示教务那边当时没填。
+ */
+data class OverrideSeen(
+    val dayOfWeek: DayOfWeek? = null,
+    val startPeriod: Int? = null,
+    val endPeriod: Int? = null,
+    val weeks: WeekSet? = null,
+    val teacher: String? = null,
+    val location: String? = null,
+)
 
 /**
  * Remote Session + Local Override 之后的最终形态。
