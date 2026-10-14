@@ -14,12 +14,13 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.time.DayOfWeek
 import java.time.Instant
+import java.time.LocalDate
 
 /**
  * 本地导出 / 导入。**不含任何认证信息**——只有课表本身和用户自己的设置。
  * 导入是全量替换，所以调用方必须先跟用户确认。
  */
-class ScheduleBackup(private val db: CadenceDatabase) {
+class ScheduleBackup(private val db: CadenceDatabase, private val repo: ScheduleRepository) {
 
     suspend fun export(): String {
         val root = JSONObject()
@@ -103,11 +104,16 @@ class ScheduleBackup(private val db: CadenceDatabase) {
         return root.toString(2)
     }
 
-    /** 全量替换。解析不出来就抛异常，调用方要保住现有数据、不要清库。 */
+    /**
+     * 全量替换。先把整份文件解析完，再在一个事务里清库、写入、合并旧版的外部活动
+     * （[ScheduleRepository.mergeExternalEvents]，v0.2.3 之前导出的文件里还是一次活动一门课）。
+     * 解析不出来、写库撞上约束，都在这里抛异常，本地课表原封不动。
+     */
     suspend fun import(json: String) {
         val root = JSONObject(json)
         val courses = root.optJSONArray("courses") ?: JSONArray()
         val sessions = root.optJSONArray("sessions") ?: JSONArray()
+        val overrides = root.optJSONArray("overrides") ?: JSONArray()
 
         val parsedCourses = (0 until courses.length()).map { i ->
             val o = courses.getJSONObject(i)
@@ -138,9 +144,7 @@ class ScheduleBackup(private val db: CadenceDatabase) {
                 location = o.optStringOrNull("location"),
             )
         }
-
         val sessionsById = parsedSessions.associateBy { it.id }
-        val overrides = root.optJSONArray("overrides") ?: JSONArray()
         val parsedOverrides = (0 until overrides.length()).map { i ->
             val o = overrides.getJSONObject(i)
             val override = SessionOverride(
@@ -171,29 +175,33 @@ class ScheduleBackup(private val db: CadenceDatabase) {
                 OverrideConflicts.stamp(null, override, sessionsById.getValue(override.sessionId))
             }
         }
+        // 导出时没有学期就不写这一项，导入时也就不动本地的
+        val parsedSemester = root.optJSONObject("semester")?.let { sem ->
+            ImportedSemester(
+                name = sem.getString("name"),
+                startDate = LocalDate.ofEpochDay(sem.getLong("startEpochDay")),
+                totalWeeks = sem.getInt("totalWeeks"),
+            )
+        }
 
-        // 解析全部成功之后再动数据库，一个事务写完：中途出错不会只剩半张课表
         db.withTransaction {
-            val existing = db.courses().getAll().map { it.id }
-            db.courses().deleteByIds(existing)
+            db.courses().deleteByIds(db.courses().getAll().map { it.id })
             db.courses().upsert(parsedCourses.map { it.toEntity() })
             db.sessions().upsert(parsedSessions.map { it.toEntity() })
             parsedOverrides.forEach { db.overrides().upsert(it.toEntity()) }
-
-            root.optJSONObject("semester")?.let { sem ->
-                val current = db.semesters().activeNow()
-                db.semesters().setActive(
-                    (
-                        current?.copy(
-                            name = sem.optString("name", current.name),
-                            startEpochDay = sem.optLong("startEpochDay", current.startEpochDay),
-                            totalWeeks = sem.optInt("totalWeeks", current.totalWeeks),
-                        ) ?: return@let
-                        ),
-                )
+            // 学期 ID 和来源还是本地那个，只换名字、开学日期和总周数
+            parsedSemester?.let { sem ->
+                db.semesters().activeNow()?.toModel()?.let { current ->
+                    db.semesters().setActive(
+                        current.copy(name = sem.name, startDate = sem.startDate, totalWeeks = sem.totalWeeks).toEntity(),
+                    )
+                }
             }
+            repo.mergeExternalEvents()
         }
     }
+
+    private data class ImportedSemester(val name: String, val startDate: LocalDate, val totalWeeks: Int)
 
     private fun JSONObject.optStringOrNull(key: String): String? =
         if (isNull(key)) null else optString(key).takeIf { it.isNotEmpty() }
