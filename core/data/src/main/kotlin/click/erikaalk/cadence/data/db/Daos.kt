@@ -21,6 +21,7 @@ interface CourseDao {
     @Query("SELECT * FROM course WHERE id = :id")
     suspend fun byId(id: String): CourseEntity?
 
+    /** 只用来写新行。改已有的行用 [update]：REPLACE 先删后插，这门课的上课安排连同本地覆盖会被级联删掉。 */
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(courses: List<CourseEntity>)
 
@@ -45,6 +46,7 @@ interface SessionDao {
     @Query("SELECT * FROM session WHERE id = :id")
     suspend fun byId(id: String): SessionEntity?
 
+    /** 只用来写新行。改已有的行用 [update]。 */
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(sessions: List<SessionEntity>)
 
