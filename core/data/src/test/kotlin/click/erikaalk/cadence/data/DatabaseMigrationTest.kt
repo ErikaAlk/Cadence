@@ -9,8 +9,10 @@ import click.erikaalk.cadence.domain.OverrideConflicts
 import click.erikaalk.cadence.model.OverrideSeen
 import click.erikaalk.cadence.model.PeriodDefinition
 import click.erikaalk.cadence.model.PeriodSchedule
+import click.erikaalk.cadence.model.PlanDraft
 import click.erikaalk.cadence.model.WeekSet
 import java.time.DayOfWeek
+import java.time.LocalDate
 import java.time.LocalTime
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
@@ -84,6 +86,50 @@ class DatabaseMigrationTest {
             val schedule = ScheduleRepository(db, periods, emptyMap()).currentSchedule()
             assertEquals(2, schedule.sessions.size)
             assertEquals(emptyList(), OverrideConflicts.pending(schedule.sessions))
+        } finally {
+            db.close()
+        }
+    }
+
+    /** 第 2 版的库：v0.2.5、v0.2.6 装的都是这个样子。和第 1 版比只有 `session_override` 多了 `seen*`。 */
+    private fun createVersion2(seed: SQLiteDatabase.() -> Unit) {
+        val file = context.getDatabasePath(CadenceDatabase.NAME).apply { parentFile!!.mkdirs() }
+        SQLiteDatabase.openOrCreateDatabase(file, null).use { db ->
+            db.execSQL("CREATE TABLE IF NOT EXISTS `course` (`id` TEXT NOT NULL, `sourceId` TEXT NOT NULL, `sourceCourseId` TEXT, `officialName` TEXT NOT NULL, `displayName` TEXT, `colorIndex` INTEGER NOT NULL, `note` TEXT, `hidden` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, PRIMARY KEY(`id`))")
+            db.execSQL("CREATE TABLE IF NOT EXISTS `session` (`id` TEXT NOT NULL, `courseId` TEXT NOT NULL, `sourceSessionId` TEXT, `dayOfWeek` INTEGER NOT NULL, `startPeriod` INTEGER NOT NULL, `endPeriod` INTEGER NOT NULL, `weeksBits` INTEGER NOT NULL, `teacher` TEXT, `location` TEXT, `note` TEXT, PRIMARY KEY(`id`), FOREIGN KEY(`courseId`) REFERENCES `course`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_session_courseId` ON `session` (`courseId`)")
+            db.execSQL("CREATE TABLE IF NOT EXISTS `session_override` (`sessionId` TEXT NOT NULL, `dayOfWeek` INTEGER, `startPeriod` INTEGER, `endPeriod` INTEGER, `weeksBits` INTEGER, `teacher` TEXT, `location` TEXT, `seenDayOfWeek` INTEGER, `seenStartPeriod` INTEGER, `seenEndPeriod` INTEGER, `seenWeeksBits` INTEGER, `seenTeacher` TEXT, `seenLocation` TEXT, PRIMARY KEY(`sessionId`), FOREIGN KEY(`sessionId`) REFERENCES `session`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )")
+            db.execSQL("CREATE TABLE IF NOT EXISTS `semester` (`id` TEXT NOT NULL, `sourceId` TEXT NOT NULL, `remoteTermId` TEXT, `name` TEXT NOT NULL, `startEpochDay` INTEGER NOT NULL, `totalWeeks` INTEGER NOT NULL, `active` INTEGER NOT NULL, PRIMARY KEY(`id`))")
+            db.execSQL("CREATE TABLE IF NOT EXISTS `source` (`id` TEXT NOT NULL, `providerId` TEXT NOT NULL, `displayName` TEXT NOT NULL, `sourceType` TEXT NOT NULL, `enabled` INTEGER NOT NULL, `syncEnabled` INTEGER NOT NULL, `lastSyncTime` INTEGER, `authState` TEXT NOT NULL, PRIMARY KEY(`id`))")
+            db.execSQL("CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)")
+            db.execSQL("INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'version-2')")
+            db.seed()
+            db.version = 2
+        }
+    }
+
+    @Test
+    fun `第 2 版的库升级后多一张空的计划表，课表和覆盖一点不动，新表能读写`() = runTest {
+        val weeks = WeekSet.range(1, 16).bits
+        createVersion2 {
+            execSQL("INSERT INTO course VALUES ('math', 'lzu', 'math', '高等数学', '高数', 3, '带计算器', 1, 0, 0)")
+            execSQL("INSERT INTO session VALUES ('s1', 'math', 'math-1', 1, 3, 4, $weeks, '张三', '天山堂 A110', NULL)")
+            execSQL("INSERT INTO session_override VALUES ('s1', NULL, NULL, NULL, NULL, NULL, '天山堂 A101', NULL, NULL, NULL, NULL, NULL, '天山堂 A110')")
+        }
+
+        val db = CadenceDatabase.create(context)
+        try {
+            val course = db.courses().getAll().single().toModel()
+            assertEquals("高数", course.displayName)
+            assertEquals("带计算器", course.note)
+            assertEquals(true, course.hidden)
+            assertEquals("天山堂 A101", db.overrides().getAll().single().toModel().location)
+            assertEquals(emptyList(), db.plans().getAll())
+
+            val plans = PlanRepository(db)
+            val day = LocalDate.of(2026, 11, 9)
+            plans.add(PlanDraft("复习", null, day, LocalTime.of(19, 0), LocalTime.of(20, 0)))
+            assertEquals("复习", plans.between(day, day.plusDays(1)).single().title)
         } finally {
             db.close()
         }

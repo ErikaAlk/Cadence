@@ -91,6 +91,12 @@ Cadence = 极简、无广告、local-first 的大学课表 App。教务系统只
     其余只有控件选中态和可点文字。课程块、标题、图标主体不许用它。
     **课表网格是项目覆盖**：平铺白底、等高格子、12 / 10 两档字、非本周空心块，都写在 `docs/设计规范.md`。
 
+13. **计划不算课**（`PlanItem`，v0.3.0 起）。计划按真实日期存在自己的表里，`Schedule` 和 `ActiveSessionResolver` 的取课逻辑不知道它：
+    不进 `classes` 接口、提醒、小组件、情侣课表和 ICS，拾笺判断「在不在上课」、宿舍 HA 定闹钟都不受影响，校历也不挪它。
+    别为了省事把计划存成手动课程（`events` 那条路）：那样它就成了课，还只能落在节次上。
+    **本人的决定别的应用盖不掉**，只有 `PlanRepository.applyFromApp` 一处：本人改过内容或勾了完成的，写入它的应用再写、再删都不动，结果报 `kept`。
+    一批写入在一个事务里，所以 NanoMuse 排一周要么全进要么全不进。落不到节次格子上的计划也必须看得到（星期表头下面那一行），别让它消失。
+
 ---
 
 ## 二、模块与依赖方向
@@ -378,6 +384,13 @@ ColorOS 会拦 adb 安装、弹 `com.oplus.appdetail/.InstallGuideActivity` 等�
 要在开发者平台提交场景、上传 APK 做线上验证、通过后才拿到正式权限，还有 7~15 天灰度。
 所以 Cadence 不打算上小米的岛——对象继续用轻屿课表，两边靠上面这套格式对接。
 OPPO 那边是 Android 16 原生 Live Updates，不需要这一套，见第五节。
+
+## 六点五、NanoMuse 排计划（v0.3.0 起）
+
+NanoMuse 的 Runtime 在 rocky33 上，Cadence 只把数据存在手机上，所以走手机通道：Runtime 的 `cadence_week`、`cadence_plan` 工具
+（NanoMuse 的 `nanomuse/personal/cadence.py`）→ 设备 WebSocket 的 `cadence` 操作 → 手机上 NanoMuse 的 `CadenceBridge.kt` → 本仓库的 `ScheduleShareProvider`。
+接口约定在 [docs/对外接口.md](docs/对外接口.md)，**列只许在末尾加**。这条路锁屏、无障碍关闭都能走，只要手机连着 Runtime；
+ColorOS 不让后台拉起 Cadence 时查询返回 null，NanoMuse 那边如实报错。手机上 NanoMuse 要在设备页授权（READ / WRITE_SCHEDULE）。
 
 ## 七、跑起来
 

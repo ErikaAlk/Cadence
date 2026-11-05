@@ -40,9 +40,19 @@ class CourseColorContrastTest {
             assertEquals(c.label3.of(dark), colors.textTertiary)
             assertEquals(c.divider.of(dark), colors.divider)
             assertEquals(c.error.of(dark), colors.error)
+            assertEquals(c.fillSolid.of(dark), colors.planFill)
             assertEquals(t.primary.of(dark), colors.accent)
             assertEquals(t.primaryText.of(dark), colors.accentText)
             assertEquals(t.focusOutline.of(dark), colors.focusOutline)
+        }
+    }
+
+    @Test
+    fun `计划块上的字达到 AA，做完的那种白底次要色也够`() {
+        palettes.forEach { (name, colors) ->
+            assertAtLeast(4.5, colors.textPrimary, colors.planFill, "$name 计划块上的标题")
+            // 做完的计划块是页底色加描边，字退到次要色
+            assertAtLeast(4.5, colors.textSecondary, colors.page, "$name 做完的计划块上的标题")
         }
     }
 

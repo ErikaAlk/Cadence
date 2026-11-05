@@ -7,6 +7,7 @@ import android.content.Context
 import android.util.Log
 import click.erikaalk.cadence.data.AuthStore
 import click.erikaalk.cadence.data.CoupleRepository
+import click.erikaalk.cadence.data.PlanRepository
 import click.erikaalk.cadence.data.ScheduleBackup
 import click.erikaalk.cadence.data.ScheduleRepository
 import click.erikaalk.cadence.data.SettingsStore
@@ -62,6 +63,7 @@ class CadenceGraph(private val app: Application) {
         ScheduleRepository(database, defaultPeriods, periodsBySource, registry.all.flatMap { it.calendarAdjustments() })
     }
 
+    val plans: PlanRepository by lazy { PlanRepository(database) }
     val backup: ScheduleBackup by lazy { ScheduleBackup(database, repository) }
     val settings: SettingsStore by lazy { SettingsStore(app) }
     val authStore: AuthStore by lazy { AuthStore(app) }

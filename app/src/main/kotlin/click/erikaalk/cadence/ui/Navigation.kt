@@ -23,8 +23,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
-/** 二级页。只有一层：都是从设置页点进去的，里面不再往下跳。 */
+/** 二级页。只有一层：从设置页或课表页顶栏点进去，里面不再往下跳。 */
 sealed interface SubPage {
+    /** 计划：之前没做完的、今天和以后的。从课表页顶栏进。 */
+    data object Plan : SubPage
+
     /** 一个教务来源的登录与同步。 */
     data class Source(val sourceId: String) : SubPage
     data object Reminders : SubPage

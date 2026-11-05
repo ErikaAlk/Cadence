@@ -34,6 +34,7 @@ import click.erikaalk.cadence.ui.SnackBar
 import click.erikaalk.cadence.ui.SubPage
 import click.erikaalk.cadence.ui.SubPageLayer
 import click.erikaalk.cadence.ui.manual.ManualCourseEditor
+import click.erikaalk.cadence.ui.plan.PlanScreen
 import click.erikaalk.cadence.ui.settings.CoupleScreen
 import click.erikaalk.cadence.ui.settings.CurrentWeekDialog
 import click.erikaalk.cadence.ui.settings.HiddenCoursesScreen
@@ -118,6 +119,7 @@ private fun CadenceRoot() {
                         bottomExtra = barRoom,
                         onOpenSettings = { tab = Tab.Settings },
                         onCheckCurrentWeek = { rootDialog = RootDialog.CurrentWeek },
+                        onOpenPlan = { page = SubPage.Plan },
                     )
 
                     Tab.Settings -> SettingsScreen(
@@ -142,6 +144,7 @@ private fun CadenceRoot() {
             SubPageLayer(page) { shown ->
                 val back = { page = null }
                 when (shown) {
+                    SubPage.Plan -> PlanScreen(onBack = back)
                     is SubPage.Source -> SourceScreen(sourceId = shown.sourceId, onBack = back)
                     SubPage.Reminders -> RemindersScreen(onBack = back)
                     SubPage.Couple -> CoupleScreen(onBack = back)

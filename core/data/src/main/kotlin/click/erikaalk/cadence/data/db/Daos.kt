@@ -126,6 +126,34 @@ interface SourceDao {
     suspend fun updateSyncEnabled(id: String, enabled: Boolean)
 }
 
+@Dao
+interface PlanDao {
+    @Query("SELECT * FROM plan_item")
+    fun observeAll(): Flow<List<PlanEntity>>
+
+    @Query("SELECT * FROM plan_item")
+    suspend fun getAll(): List<PlanEntity>
+
+    @Query("SELECT * FROM plan_item WHERE epochDay >= :from AND epochDay < :until")
+    suspend fun between(from: Long, until: Long): List<PlanEntity>
+
+    @Query("SELECT * FROM plan_item WHERE done = 0 AND epochDay < :before")
+    suspend fun openBefore(before: Long): List<PlanEntity>
+
+    @Query("SELECT * FROM plan_item WHERE id = :id")
+    suspend fun byId(id: String): PlanEntity?
+
+    /** 这张表没有子表，REPLACE 不会级联删掉什么。 */
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(plans: List<PlanEntity>)
+
+    @Query("DELETE FROM plan_item WHERE id = :id")
+    suspend fun delete(id: String)
+
+    @Query("DELETE FROM plan_item")
+    suspend fun deleteAll()
+}
+
 @Database(
     entities = [
         CourseEntity::class,
@@ -133,8 +161,9 @@ interface SourceDao {
         OverrideEntity::class,
         SemesterEntity::class,
         SourceEntity::class,
+        PlanEntity::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = false,
 )
 abstract class CadenceDatabase : RoomDatabase() {
@@ -143,6 +172,7 @@ abstract class CadenceDatabase : RoomDatabase() {
     abstract fun overrides(): OverrideDao
     abstract fun semesters(): SemesterDao
     abstract fun sources(): SourceDao
+    abstract fun plans(): PlanDao
 
     companion object {
         const val NAME = "cadence.db"
@@ -153,8 +183,21 @@ abstract class CadenceDatabase : RoomDatabase() {
          */
         fun create(context: android.content.Context): CadenceDatabase =
             androidx.room.Room.databaseBuilder(context, CadenceDatabase::class.java, NAME)
-                .addMigrations(MIGRATION_1_2)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                 .build()
+
+        /** 第 3 版：加计划。只多一张新表，原来的课表一点不动。 */
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `plan_item` (`id` TEXT NOT NULL, `source` TEXT NOT NULL, `sourceName` TEXT, " +
+                        "`title` TEXT NOT NULL, `note` TEXT, `epochDay` INTEGER NOT NULL, `startMinute` INTEGER, `endMinute` INTEGER, " +
+                        "`done` INTEGER NOT NULL, `edited` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, " +
+                        "PRIMARY KEY(`id`))",
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_plan_item_epochDay` ON `plan_item` (`epochDay`)")
+            }
+        }
 
         /**
          * 第 2 版：本地覆盖记下用户拿主意时教务的值（`seen*`），覆盖冲突从它推出来。

@@ -20,7 +20,8 @@
     <string name="channel_reminder_name">上课提醒</string>
 
     <string name="permission_read_schedule">读取 Cadence 课表</string>
-    <string name="permission_read_schedule_desc">读取你要上的课：课程名、上课时间、地点和教师。不能修改课表。</string>
-    <string name="permission_write_schedule">往 Cadence 课表里加活动</string>
-    <string name="permission_write_schedule_desc">把讲座这类活动加进课表、由课表提醒，改期或取消时跟着改、删。只能动它自己加的，改不了教务课程。</string>
+    <!-- 系统弹窗把描述拼成「要允许 XX + 描述 + 吗？」，所以写成一个不带句号的短语 -->
+    <string name="permission_read_schedule_desc">读取你的课表和计划（课程名、时间、地点、教师、计划内容）</string>
+    <string name="permission_write_schedule">往 Cadence 课表里加活动和计划</string>
+    <string name="permission_write_schedule_desc">往课表里加活动和计划（只能改它自己加的，改不了教务课程和你改过或做完的计划）</string>
 </resources>

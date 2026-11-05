@@ -8,6 +8,7 @@ import click.erikaalk.cadence.model.AuthState
 import click.erikaalk.cadence.model.Course
 import click.erikaalk.cadence.model.CourseSession
 import click.erikaalk.cadence.model.OverrideSeen
+import click.erikaalk.cadence.model.PlanItem
 import click.erikaalk.cadence.model.ScheduleSource
 import click.erikaalk.cadence.model.Semester
 import click.erikaalk.cadence.model.SessionOverride
@@ -16,6 +17,7 @@ import click.erikaalk.cadence.model.WeekSet
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalTime
 
 /**
  * 表结构。存的都是原始类型，不用 TypeConverter——
@@ -118,7 +120,54 @@ data class SourceEntity(
     val authState: String,
 )
 
+/** 计划的一项，第 3 版加的。日期是 epochDay，时间是当天第几分钟，都是 null 就是当天的待办。 */
+@Entity(tableName = "plan_item", indices = [Index("epochDay")])
+data class PlanEntity(
+    @PrimaryKey val id: String,
+    val source: String,
+    val sourceName: String?,
+    val title: String,
+    val note: String?,
+    val epochDay: Long,
+    val startMinute: Int?,
+    val endMinute: Int?,
+    val done: Boolean,
+    val edited: Boolean,
+    val createdAt: Long,
+    val updatedAt: Long,
+)
+
 // ── 映射 ────────────────────────────────────────────────────
+
+fun PlanEntity.toModel() = PlanItem(
+    id = id,
+    source = source,
+    sourceName = sourceName,
+    title = title,
+    note = note,
+    date = LocalDate.ofEpochDay(epochDay),
+    start = startMinute?.let { LocalTime.ofSecondOfDay(it * 60L) },
+    end = endMinute?.let { LocalTime.ofSecondOfDay(it * 60L) },
+    done = done,
+    edited = edited,
+    createdAt = Instant.ofEpochMilli(createdAt),
+    updatedAt = Instant.ofEpochMilli(updatedAt),
+)
+
+fun PlanItem.toEntity() = PlanEntity(
+    id = id,
+    source = source,
+    sourceName = sourceName,
+    title = title,
+    note = note,
+    epochDay = date.toEpochDay(),
+    startMinute = start?.let { it.toSecondOfDay() / 60 },
+    endMinute = end?.let { it.toSecondOfDay() / 60 },
+    done = done,
+    edited = edited,
+    createdAt = createdAt.toEpochMilli(),
+    updatedAt = updatedAt.toEpochMilli(),
+)
 
 fun CourseEntity.toModel() = Course(
     id = id,

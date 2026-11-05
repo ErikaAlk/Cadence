@@ -15,6 +15,7 @@ import click.erikaalk.cadence.model.CourseSession
 import click.erikaalk.cadence.model.OverrideSeen
 import click.erikaalk.cadence.model.PeriodDefinition
 import click.erikaalk.cadence.model.PeriodSchedule
+import click.erikaalk.cadence.model.PlanDraft
 import click.erikaalk.cadence.model.Semester
 import click.erikaalk.cadence.model.SessionOverride
 import click.erikaalk.cadence.model.WeekSet
@@ -28,8 +29,11 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
+import org.json.JSONArray
 import org.json.JSONException
+import org.json.JSONObject
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -118,6 +122,84 @@ class ScheduleBackupTest {
     """.trimIndent()
 
     private suspend fun pending() = OverrideConflicts.pending(repo.currentSchedule().sessions)
+
+    private val monday = LocalDate.of(2026, 11, 9)
+
+    private fun allPlans() = PlanRepository(db).observeAll()
+
+    @Test
+    fun `计划导出再导入，内容、时间、完成状态和本人改过的标记都还在`() = runTest {
+        val plans = PlanRepository(db)
+        val app = "io.github.nanomuse.app"
+        plans.applyFromApp(
+            app,
+            "nanoMuse",
+            listOf(
+                PlanWrite.Put("study", PlanDraft("复习高数", "第三章", monday, LocalTime.of(19, 0), LocalTime.of(20, 30))),
+                PlanWrite.Put("todo", PlanDraft("交报告", null, monday)),
+            ),
+        )
+        plans.edit(PlanRepository.externalId(app, "study"), PlanDraft("我改的", "第三章", monday, LocalTime.of(19, 0), LocalTime.of(20, 30)))
+        plans.setDone(PlanRepository.externalId(app, "todo"), true)
+        plans.add(PlanDraft("本人加的", null, monday.plusDays(1)))
+        val exported = backup.export()
+
+        db.plans().deleteAll()
+        backup.import(exported)
+
+        val after = allPlans().first().sortedBy { it.title }
+        assertEquals(listOf("交报告", "我改的", "本人加的"), after.map { it.title })
+        assertEquals(listOf(true, false, false), after.map { it.done })
+        assertEquals(listOf(false, true, false), after.map { it.edited })
+        assertEquals("nanoMuse", after[1].sourceName)
+        assertEquals(LocalTime.of(20, 30), after[1].end)
+        assertEquals(PlanRepository.externalId(app, "study"), after[1].id)
+        assertEquals(null, after[0].start)
+    }
+
+    @Test
+    fun `导入是整份替换，文件里的计划顶掉本地的`() = runTest {
+        seedLocal()
+        PlanRepository(db).add(PlanDraft("本地的", null, monday))
+        val json = JSONObject(file()).put(
+            "plans",
+            JSONArray().put(
+                JSONObject().put("id", "x").put("source", "user").put("title", "文件里的").put("date", "2026-11-10")
+                    .put("done", false).put("edited", false),
+            ),
+        ).toString()
+
+        backup.import(json)
+
+        assertEquals(listOf("文件里的"), allPlans().first().map { it.title })
+    }
+
+    @Test
+    fun `旧版文件没有计划这一项，导入不动本地的计划`() = runTest {
+        seedLocal()
+        PlanRepository(db).add(PlanDraft("本地的", null, monday))
+
+        backup.import(file())
+
+        assertEquals(listOf("本地的"), allPlans().first().map { it.title })
+    }
+
+    @Test
+    fun `计划里有坏数据，导入失败，本地课表和计划原封不动`() = runTest {
+        PlanRepository(db).add(PlanDraft("本地的", null, monday))
+        val json = JSONObject(file()).put(
+            "plans",
+            JSONArray().put(
+                // 结束早于开始：规矩不过
+                JSONObject().put("id", "x").put("source", "user").put("title", "坏的").put("date", "2026-11-10")
+                    .put("start", "20:00").put("end", "19:00").put("done", false).put("edited", false),
+            ),
+        ).toString()
+
+        assertRejectedAndUntouched<IllegalArgumentException>(json)
+
+        assertEquals(listOf("本地的"), allPlans().first().map { it.title })
+    }
 
     @Test
     fun `本地覆盖里有坏数据，导入失败，本地课表原封不动`() = runTest {

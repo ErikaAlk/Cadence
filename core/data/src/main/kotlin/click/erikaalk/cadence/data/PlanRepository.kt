@@ -1,0 +1,155 @@
+package click.erikaalk.cadence.data
+
+import androidx.room.withTransaction
+import click.erikaalk.cadence.data.db.CadenceDatabase
+import click.erikaalk.cadence.data.db.toEntity
+import click.erikaalk.cadence.data.db.toModel
+import click.erikaalk.cadence.model.PlanDraft
+import click.erikaalk.cadence.model.PlanItem
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+import java.time.Instant
+import java.time.LocalDate
+import java.util.UUID
+
+/** 别的应用对自己写入的一项计划要做的事。[externalId] 是它自己起的 ID。 */
+sealed interface PlanWrite {
+    val externalId: String
+
+    /** 写入，同一个 ID 再写一遍就是改。 */
+    data class Put(override val externalId: String, val draft: PlanDraft) : PlanWrite
+
+    data class Remove(override val externalId: String) : PlanWrite
+
+    /** 本人在聊天里说做完了、没做完。 */
+    data class Mark(override val externalId: String, val done: Boolean) : PlanWrite
+}
+
+enum class PlanWriteOutcome {
+    APPLIED,
+
+    /** 本人改过或者勾了完成，这项没动。 */
+    KEPT_BY_USER,
+
+    /** 没有这一项：本人删了，或者 ID 写错了。 */
+    MISSING,
+}
+
+/**
+ * 计划读写。和课表是两张表：计划写入不改课表，所以不走课表的后处理链（不变量 10），提醒和小组件不用重算。
+ *
+ * **本人的决定别的应用盖不掉**，这条只在 [applyFromApp] 一处：本人改过内容或勾了完成的（[PlanItem.isHeldByUser]），
+ * 写入它的应用再写、再删都不动，结果告诉调用方。
+ */
+class PlanRepository(private val db: CadenceDatabase) {
+
+    fun observeAll(): Flow<List<PlanItem>> = db.plans().observeAll().map { rows -> rows.map { it.toModel() } }
+
+    /** [from] 到 [until]（不含）之间的计划。 */
+    suspend fun between(from: LocalDate, until: LocalDate): List<PlanItem> =
+        db.plans().between(from.toEpochDay(), until.toEpochDay()).map { it.toModel() }
+
+    /** [before] 之前没做完的计划。 */
+    suspend fun openBefore(before: LocalDate): List<PlanItem> =
+        db.plans().openBefore(before.toEpochDay()).map { it.toModel() }
+
+    // ── 本人在 Cadence 里 ────────────────────────────────────
+
+    suspend fun add(draft: PlanDraft): String {
+        val now = Instant.now()
+        val id = UUID.randomUUID().toString()
+        db.plans().upsert(
+            listOf(PlanItem(id = id, source = PlanItem.SOURCE_USER, createdAt = now, updatedAt = now, draft = draft).toEntity()),
+        )
+        return id
+    }
+
+    /** 本人改了内容。别的应用写入的这一项从此归本人，它再写也不会改回去。 */
+    suspend fun edit(id: String, draft: PlanDraft) = db.withTransaction {
+        val current = db.plans().byId(id)?.toModel() ?: return@withTransaction
+        db.plans().upsert(listOf(current.with(draft).copy(edited = current.isFromApp, updatedAt = Instant.now()).toEntity()))
+    }
+
+    suspend fun setDone(id: String, done: Boolean) = db.withTransaction {
+        val current = db.plans().byId(id)?.toModel() ?: return@withTransaction
+        db.plans().upsert(listOf(current.copy(done = done, updatedAt = Instant.now()).toEntity()))
+    }
+
+    suspend fun delete(id: String) {
+        db.plans().delete(id)
+    }
+
+    // ── 别的应用 ─────────────────────────────────────────────
+
+    /**
+     * 一次写入的全部内容在一个事务里：排一周的计划要么全部写进去，要么一项都不动，课表上不会留下半周。
+     * 只能动 [app] 自己写入的（ID 前面拼上包名）。
+     */
+    suspend fun applyFromApp(app: String, appName: String, writes: List<PlanWrite>): List<PlanWriteOutcome> =
+        db.withTransaction {
+            writes.map { write ->
+                val id = externalId(app, write.externalId)
+                val current = db.plans().byId(id)?.toModel()
+                when (write) {
+                    is PlanWrite.Put -> put(id, app, appName, current, write.draft)
+                    is PlanWrite.Remove -> remove(id, current)
+                    is PlanWrite.Mark -> mark(current, write.done)
+                }
+            }
+        }
+
+    private suspend fun put(id: String, app: String, appName: String, current: PlanItem?, draft: PlanDraft): PlanWriteOutcome {
+        if (current?.isHeldByUser == true) return PlanWriteOutcome.KEPT_BY_USER
+        val now = Instant.now()
+        val item = current?.with(draft)?.copy(sourceName = appName, updatedAt = now)
+            ?: PlanItem(id = id, source = app, sourceName = appName, createdAt = now, updatedAt = now, draft = draft)
+        db.plans().upsert(listOf(item.toEntity()))
+        return PlanWriteOutcome.APPLIED
+    }
+
+    private suspend fun remove(id: String, current: PlanItem?): PlanWriteOutcome {
+        if (current == null) return PlanWriteOutcome.MISSING
+        if (current.isHeldByUser) return PlanWriteOutcome.KEPT_BY_USER
+        db.plans().delete(id)
+        return PlanWriteOutcome.APPLIED
+    }
+
+    private suspend fun mark(current: PlanItem?, done: Boolean): PlanWriteOutcome {
+        if (current == null) return PlanWriteOutcome.MISSING
+        db.plans().upsert(listOf(current.copy(done = done, updatedAt = Instant.now()).toEntity()))
+        return PlanWriteOutcome.APPLIED
+    }
+
+    companion object {
+        /** 别的应用写入的计划在库里的 ID：只能碰到自己的那些。 */
+        fun externalId(app: String, id: String) = "ext:$app:$id"
+    }
+}
+
+private fun PlanItem(
+    id: String,
+    source: String,
+    sourceName: String? = null,
+    createdAt: Instant,
+    updatedAt: Instant,
+    draft: PlanDraft,
+) = PlanItem(
+    id = id,
+    source = source,
+    sourceName = sourceName,
+    title = draft.title,
+    note = draft.note,
+    date = draft.date,
+    start = draft.start,
+    end = draft.end,
+    createdAt = createdAt,
+    updatedAt = updatedAt,
+)
+
+private fun PlanItem.with(draft: PlanDraft) = copy(
+    title = draft.title,
+    note = draft.note,
+    date = draft.date,
+    start = draft.start,
+    end = draft.end,
+)
