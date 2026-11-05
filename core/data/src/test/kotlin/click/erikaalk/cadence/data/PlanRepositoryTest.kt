@@ -162,7 +162,8 @@ class PlanRepositoryTest {
     fun `一批写进来的待办按写入的顺序列`() = runTest {
         val titles = (1..8).map { "待办$it" }
 
-        write(*titles.mapIndexed { i, title -> PlanWrite.Put("t$i", PlanDraft(title, null, monday)) }.toTypedArray())
+        // ID 故意和写入顺序相反：真实的 ID 是随机的，创建时间一样时靠 ID 排出来的顺序和写入无关
+        write(*titles.mapIndexed { i, title -> PlanWrite.Put("t${9 - i}", PlanDraft(title, null, monday)) }.toTypedArray())
 
         assertEquals(titles, all().sortedWith(PLAN_ORDER).map { it.title })
     }

@@ -162,7 +162,8 @@ class ScheduleBackupTest {
     fun `同一天的待办导出再导入，先后顺序不变`() = runTest {
         val plans = PlanRepository(db)
         val titles = (1..8).map { "待办$it" }
-        plans.applyFromApp("io.github.nanomuse.app", "nanoMuse", titles.mapIndexed { i, title -> PlanWrite.Put("t$i", PlanDraft(title, null, monday)) })
+        // ID 故意和写入顺序相反：顺序丢了的话，创建时间一样时靠 ID 排出来的是倒的
+        plans.applyFromApp("io.github.nanomuse.app", "nanoMuse", titles.mapIndexed { i, title -> PlanWrite.Put("t${9 - i}", PlanDraft(title, null, monday)) })
         val exported = backup.export()
 
         db.plans().deleteAll()
