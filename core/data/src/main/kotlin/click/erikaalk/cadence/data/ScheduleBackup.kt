@@ -8,6 +8,8 @@ import click.erikaalk.cadence.domain.OverrideConflicts
 import click.erikaalk.cadence.model.Course
 import click.erikaalk.cadence.model.CourseSession
 import click.erikaalk.cadence.model.OverrideSeen
+import click.erikaalk.cadence.model.PlanDraft
+import click.erikaalk.cadence.model.PlanItem
 import click.erikaalk.cadence.model.SessionOverride
 import click.erikaalk.cadence.model.WeekSet
 import org.json.JSONArray
@@ -15,6 +17,7 @@ import org.json.JSONObject
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalTime
 
 /**
  * 本地导出 / 导入。**不含任何认证信息**——只有课表本身和用户自己的设置。
@@ -88,6 +91,28 @@ class ScheduleBackup(private val db: CadenceDatabase, private val repo: Schedule
             )
         }
         root.put("overrides", overrides)
+
+        val plans = JSONArray()
+        db.plans().getAll().map { it.toModel() }.forEach { p ->
+            plans.put(
+                JSONObject().apply {
+                    put("id", p.id)
+                    put("source", p.source)
+                    put("sourceName", p.sourceName ?: JSONObject.NULL)
+                    put("title", p.title)
+                    put("note", p.note ?: JSONObject.NULL)
+                    put("date", p.date.toString())
+                    put("start", p.start?.toString() ?: JSONObject.NULL)
+                    put("end", p.end?.toString() ?: JSONObject.NULL)
+                    put("done", p.done)
+                    put("edited", p.edited)
+                    // 同一天的待办靠它排先后，导出再导入顺序不能变
+                    put("createdAt", p.createdAt.toEpochMilli())
+                    put("updatedAt", p.updatedAt.toEpochMilli())
+                },
+            )
+        }
+        root.put("plans", plans)
 
         db.semesters().activeNow()?.let { sem ->
             root.put(
@@ -183,6 +208,33 @@ class ScheduleBackup(private val db: CadenceDatabase, private val repo: Schedule
                 totalWeeks = sem.getInt("totalWeeks"),
             )
         }
+        // v0.3.0 之前导出的文件没有计划：这一项不写就不动本地的（同上面的学期）
+        val parsedPlans = root.optJSONArray("plans")?.let { plans ->
+            (0 until plans.length()).map { i ->
+                val o = plans.getJSONObject(i)
+                val draft = PlanDraft(
+                    title = o.getString("title"),
+                    note = o.optStringOrNull("note"),
+                    date = LocalDate.parse(o.getString("date")),
+                    start = o.optStringOrNull("start")?.let { LocalTime.parse(it) },
+                    end = o.optStringOrNull("end")?.let { LocalTime.parse(it) },
+                )
+                PlanItem(
+                    id = o.getString("id"),
+                    source = o.getString("source"),
+                    sourceName = o.optStringOrNull("sourceName"),
+                    title = draft.title,
+                    note = draft.note,
+                    date = draft.date,
+                    start = draft.start,
+                    end = draft.end,
+                    done = o.getBoolean("done"),
+                    edited = o.getBoolean("edited"),
+                    createdAt = Instant.ofEpochMilli(o.getLong("createdAt")),
+                    updatedAt = Instant.ofEpochMilli(o.getLong("updatedAt")),
+                )
+            }
+        }
 
         db.withTransaction {
             db.courses().deleteByIds(db.courses().getAll().map { it.id })
@@ -196,6 +248,10 @@ class ScheduleBackup(private val db: CadenceDatabase, private val repo: Schedule
                         current.copy(name = sem.name, startDate = sem.startDate, totalWeeks = sem.totalWeeks).toEntity(),
                     )
                 }
+            }
+            parsedPlans?.let { plans ->
+                db.plans().deleteAll()
+                db.plans().upsert(plans.map { it.toEntity() })
             }
             repo.mergeExternalEvents()
         }

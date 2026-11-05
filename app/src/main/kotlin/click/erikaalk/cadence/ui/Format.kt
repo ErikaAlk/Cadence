@@ -1,5 +1,7 @@
 package click.erikaalk.cadence.ui
 
+import click.erikaalk.cadence.domain.PlanText
+import click.erikaalk.cadence.model.PlanItem
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
@@ -27,4 +29,26 @@ object Format {
 
     fun date(day: LocalDate, today: LocalDate = LocalDate.now()): String =
         if (day.year == today.year) "${day.monthValue}月${day.dayOfMonth}日" else "${day.year}年${day.monthValue}月${day.dayOfMonth}日"
+
+    /** 日期加星期（「11月9日 周一」），计划排在哪天用它。今天、明天直接说。 */
+    fun planDay(day: LocalDate, today: LocalDate = LocalDate.now()): String = when (day) {
+        today -> "今天 " + WEEKDAYS[day.dayOfWeek.value - 1]
+        today.plusDays(1) -> "明天 " + WEEKDAYS[day.dayOfWeek.value - 1]
+        else -> date(day, today) + " " + WEEKDAYS[day.dayOfWeek.value - 1]
+    }
+
+    /** 计划的时间（「19:00-20:30」），当天待办是 null。 */
+    fun planTime(plan: PlanItem): String? {
+        val start = plan.start ?: return null
+        val end = plan.end ?: return null
+        return PlanText.time(start) + "-" + PlanText.time(end)
+    }
+
+    /** 列表第二行：时间和内容的第一行，都没有是 null。 */
+    fun planSummary(plan: PlanItem): String? =
+        listOfNotNull(planTime(plan), plan.note?.lineSequence()?.firstOrNull())
+            .joinToString(" ｜ ")
+            .takeIf { it.isNotEmpty() }
+
+    private val WEEKDAYS = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
 }

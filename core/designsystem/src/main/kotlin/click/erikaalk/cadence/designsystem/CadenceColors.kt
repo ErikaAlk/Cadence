@@ -44,6 +44,9 @@ data class CadenceColors(
     /** 删除类按钮、输入错误。 */
     val error: Color,
 
+    /** 课表上计划块的底色：中性色实心块，和彩色的课程块一眼分开。字用 [textPrimary]。 */
+    val planFill: Color,
+
     private val coursePalette: IntArray,
 ) {
     /** 稳定取色；越界自动回绕，不会因为脏数据崩掉。 */
@@ -97,6 +100,7 @@ private fun colors(dark: Boolean): CadenceColors {
         accentText = t.primaryText.of(dark),
         focusOutline = t.focusOutline.of(dark),
         error = c.error.of(dark),
+        planFill = c.fillSolid.of(dark),
         coursePalette = if (dark) CadencePalette.COURSE_DARK else CadencePalette.COURSE_LIGHT,
     )
 }

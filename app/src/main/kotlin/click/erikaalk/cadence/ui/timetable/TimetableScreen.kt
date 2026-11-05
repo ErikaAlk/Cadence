@@ -42,6 +42,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -65,14 +66,21 @@ import click.erikaalk.cadence.domain.CourseAbbrev
 import click.erikaalk.cadence.domain.OverrideConflicts
 import click.erikaalk.cadence.domain.PartnerCover
 import click.erikaalk.cadence.domain.PartnerGridEntry
+import click.erikaalk.cadence.domain.PlanGridEntry
+import click.erikaalk.cadence.domain.PlanText
 import click.erikaalk.cadence.domain.WeekGridEntry
 import click.erikaalk.cadence.domain.partnerCover
+import click.erikaalk.cadence.domain.planWeek
 import click.erikaalk.cadence.graph
 import click.erikaalk.cadence.model.EffectiveSession
 import click.erikaalk.cadence.model.PartnerSchedule
+import click.erikaalk.cadence.model.PlanItem
 import click.erikaalk.cadence.model.Schedule
+import click.erikaalk.cadence.ui.Format
 import click.erikaalk.cadence.ui.detail.CourseDetailSheet
 import click.erikaalk.cadence.ui.detail.OverrideConflictSheet
+import click.erikaalk.cadence.ui.plan.PlanSheets
+import click.erikaalk.cadence.ui.plan.rememberPlanSheetState
 import click.erikaalk.coloroskit.components.CoBarAction
 import click.erikaalk.coloroskit.components.CoButton
 import click.erikaalk.coloroskit.components.CoButtonSize
@@ -84,6 +92,7 @@ import java.time.LocalDate
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
@@ -136,6 +145,7 @@ fun TimetableScreen(
     onOpenSettings: () -> Unit,
     /** 「去核对」开的那个弹窗住在根布局：设置页也要开它。 */
     onCheckCurrentWeek: () -> Unit,
+    onOpenPlan: () -> Unit,
 ) {
     val graph = LocalContext.current.graph
     val scope = rememberCoroutineScope()
@@ -145,6 +155,8 @@ fun TimetableScreen(
     val settings by graph.settings.settings
         .collectAsStateWithLifecycle(initialValue = CadenceSettings())
     val partner by graph.couple.partner.collectAsStateWithLifecycle()
+    // 别的应用写进来的计划也从这里到：它和课表同一个进程，写库之后这里自己就更新了
+    val plans by graph.plans.observeAll().collectAsStateWithLifecycle(initialValue = null)
 
     // 翻到第几周由分页器说了算，但顶栏要显示它，所以状态提到这一层。
     // 提上来的只有三个数，不提 lambda——把回调塞进 state 才是真的绕。
@@ -154,6 +166,7 @@ fun TimetableScreen(
     var showConflicts by remember { mutableStateOf(false) }
 
     val current = schedule
+    val currentPlans = plans
     // 打开 App 时的同步在后台跑，用户正看着这一页：教务改了覆盖过的值，得在这里看得到
     val conflicts = remember(current) { current?.let { OverrideConflicts.pending(it.sessions) }.orEmpty() }
     val couple = settings.couple
@@ -183,6 +196,7 @@ fun TimetableScreen(
         if (shown != null && today != null && shown != today) {
             add(CoBarAction(contentDescription = "回到本周", text = "回到本周", onClick = { jumpTo = today }))
         }
+        add(CoBarAction(contentDescription = "计划", text = "计划", onClick = onOpenPlan))
     }
 
     CadencePage(
@@ -206,10 +220,10 @@ fun TimetableScreen(
             }
             val bottomInset = padding.calculateBottomPadding()
             when {
-                // Loading：先把结构撑起来，数据到了不跳位、不闪
-                current == null -> TimetableSkeleton(bottomInset)
+                // Loading：先把结构撑起来，数据到了不跳位、不闪。计划也要等到：只有计划没有课的人，不该先闪一下“暂无课程”
+                current == null || currentPlans == null -> TimetableSkeleton(bottomInset)
 
-                current.sessions.isEmpty() -> CoEmptyState(
+                current.sessions.isEmpty() && currentPlans.isEmpty() -> CoEmptyState(
                     title = "暂无课程",
                     subtitle = "登录教务系统同步课表，或者手动添加",
                     actionText = "去设置",
@@ -219,6 +233,7 @@ fun TimetableScreen(
 
                 else -> TimetableContent(
                     schedule = current,
+                    plans = currentPlans,
                     offWeekMode = settings.offWeekMode,
                     partner = shownPartner,
                     coupleColors = shownPartner?.let { CoupleColors(couple) },
@@ -259,6 +274,7 @@ private fun ContextTip(text: String, action: String, onAction: () -> Unit) {
 @Composable
 private fun TimetableContent(
     schedule: Schedule,
+    plans: List<PlanItem>,
     offWeekMode: OffWeekMode,
     partner: PartnerSchedule?,
     coupleColors: CoupleColors?,
@@ -281,6 +297,7 @@ private fun TimetableContent(
     // 隐藏的课照样在 schedule.sessions 里（只是 resolver 不让它出现在网格上），所以面板不会因为隐藏而关掉
     var detailSessionId by remember { mutableStateOf<String?>(null) }
     val detailSession = detailSessionId?.let { id -> schedule.sessions.firstOrNull { it.id == id } }
+    val planSheets = rememberPlanSheetState()
 
     // 停稳的那一页：没在滚、并且对齐了。分页器自带的 settledPage 不能用——拖动和松手后的惯性
     // 是两次 scroll，惯性一开始它就换成了 currentPage，惯性还在滑，下一周就开工了。
@@ -327,12 +344,15 @@ private fun TimetableContent(
                 resolver = resolver,
                 week = page + 1,
                 today = today,
+                plans = plans,
                 offWeekMode = offWeekMode,
                 partner = partner,
                 coupleColors = coupleColors,
                 weekOffset = weekOffset,
                 bottomInset = bottomInset,
                 onSessionClick = { detailSessionId = it.id },
+                onPlanClick = { planSheets.detailId = it.id },
+                onDayPlansClick = { planSheets.day = it },
             )
         } else {
             Spacer(Modifier.fillMaxSize())
@@ -350,6 +370,7 @@ private fun TimetableContent(
     if (detailSessionId != null && detailSession == null) {
         LaunchedEffect(Unit) { detailSessionId = null }
     }
+    PlanSheets(planSheets, plans)
 }
 
 /** 数据还没到时的骨架。只画结构，不画内容，也不放转圈——它比 Room 读一次还慢。 */
@@ -414,12 +435,15 @@ private fun WeekPage(
     resolver: ActiveSessionResolver,
     week: Int,
     today: LocalDate,
+    plans: List<PlanItem>,
     offWeekMode: OffWeekMode,
     partner: PartnerSchedule?,
     coupleColors: CoupleColors?,
     weekOffset: Int,
     bottomInset: Dp,
     onSessionClick: (EffectiveSession) -> Unit,
+    onPlanClick: (PlanItem) -> Unit,
+    onDayPlansClick: (LocalDate) -> Unit,
 ) {
     val colors = cadenceColors
     val schedule = resolver.schedule
@@ -430,6 +454,7 @@ private fun WeekPage(
     val partnerEntries = remember(week, partner, weekOffset, resolver) {
         partner?.let { resolver.partnerGrid(it, week, weekOffset) }.orEmpty()
     }
+    val planWeek = remember(week, plans, resolver) { resolver.planWeek(week, plans) }
     val maxPeriod = schedule.maxPeriod.coerceAtLeast(1)
     val scroll = rememberScrollState()
     val scale = gridScale()
@@ -444,6 +469,12 @@ private fun WeekPage(
 
         Box(Modifier.fillMaxWidth().height(GRID_LINE).background(colors.divider))
 
+        // 只有这一周有落不到格子上的计划才长这一行，没有计划的人课表和原来一模一样
+        if (planWeek.loose.isNotEmpty()) {
+            LoosePlanRow(dates, planWeek.loose, scale, onDayPlansClick)
+            Box(Modifier.fillMaxWidth().height(GRID_LINE).background(colors.divider))
+        }
+
         Box(Modifier.fillMaxSize()) {
             // 底部留出悬浮条的高度，最后一节课不会被压在底栏下面
             Row(Modifier.fillMaxSize().verticalScroll(scroll).padding(bottom = bottomInset)) {
@@ -454,16 +485,18 @@ private fun WeekPage(
                         modifier = Modifier.weight(1f),
                         mine = visible.filter { it.day == day },
                         theirs = partnerEntries.filter { it.day == day },
+                        plans = planWeek.grid.filter { it.day == day },
                         coupleColors = coupleColors,
                         maxPeriod = maxPeriod,
                         scale = scale,
                         onSessionClick = onSessionClick,
+                        onPlanClick = onPlanClick,
                     )
                 }
             }
             // 这一周确实没课。网格照画，位置不跳，只在上面写一句。
-            // TA 有课就不算空——底下画着粉块却写"本周无课程"，那是自相矛盾。
-            if (visible.isEmpty() && partnerEntries.isEmpty()) {
+            // TA 有课就不算空——底下画着粉块却写"本周无课程"，那是自相矛盾。计划块也一样。
+            if (visible.isEmpty() && partnerEntries.isEmpty() && planWeek.grid.isEmpty()) {
                 CadenceText(
                     "本周无课程",
                     style = CadenceType.secondary,
@@ -476,6 +509,71 @@ private fun WeekPage(
 }
 
 private val EMPTY_WEEK_TOP = 40.dp
+
+/**
+ * 星期表头下面那一行：这一天落不到节次格子上的计划（当天待办、午休和深夜的），保证每一项都看得到。
+ * 一格只有四十多 dp 宽：只有一项写标题，几项写数字，点开是这一天的全部计划。
+ */
+@Composable
+private fun LoosePlanRow(
+    dates: List<LocalDate>,
+    loose: Map<DayOfWeek, List<PlanItem>>,
+    scale: Float,
+    onDayClick: (LocalDate) -> Unit,
+) {
+    val colors = cadenceColors
+    Row(Modifier.fillMaxWidth().height(LOOSE_ROW_HEIGHT * scale)) {
+        Box(Modifier.width(PERIOD_COLUMN_WIDTH * scale).fillMaxHeight(), contentAlignment = Alignment.Center) {
+            CadenceText("待办", style = CadenceType.gridDetail, color = colors.textSecondary)
+        }
+        dates.forEach { date ->
+            Box(Modifier.weight(1f).fillMaxHeight()) {
+                loose[date.dayOfWeek]?.let { items ->
+                    LoosePlanCell(items, DAY_NAMES[date.dayOfWeek.value - 1]) { onDayClick(date) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BoxScope.LoosePlanCell(items: List<PlanItem>, dayName: String, onClick: () -> Unit) {
+    val colors = cadenceColors
+    val open = items.count { !it.done }
+    val text = when {
+        items.size == 1 -> items.single().title
+        open > 0 -> "$open 项"
+        else -> "${items.size} 项"
+    }
+    Box(
+        Modifier
+            .matchParentSize()
+            .padding(CadenceGap.grid / 2)
+            .clip(CadenceShape.block)
+            .background(if (open > 0) colors.planFill else colors.page)
+            .then(if (open > 0) Modifier else Modifier.border(DIM_STROKE, colors.divider, CadenceShape.block))
+            .cadenceClickable(onClick)
+            .padding(horizontal = BLOCK_PADDING_H, vertical = BLOCK_PADDING_V)
+            .clearAndSetSemantics {
+                contentDescription = dayName + "，" + when {
+                    open > 0 -> "没做完的计划 $open 项"
+                    else -> "计划 ${items.size} 项，都做完了"
+                }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        CadenceText(
+            text,
+            style = if (open > 0) CadenceType.gridDetail else CadenceType.gridDetail.copy(textDecoration = TextDecoration.LineThrough),
+            color = if (open > 0) colors.textPrimary else colors.textSecondary,
+            maxLines = 2,
+            overflow = TextOverflow.Clip,
+            textAlign = TextAlign.Center,
+        )
+    }
+}
+
+private val LOOSE_ROW_HEIGHT = 36.dp
 
 /**
  * 节次栏。**上下两个时间夹着节次号**，和兰大自己的课程表一个读法：
@@ -524,17 +622,19 @@ private fun PeriodTime(time: LocalTime?) {
 }
 
 /** 排车道时只看"占了哪几节"，两边共用一套算法。 */
-private data class Span(val key: String, val startPeriod: Int, val endPeriod: Int)
+internal data class Span(val key: String, val startPeriod: Int, val endPeriod: Int)
 
 @Composable
 private fun DayColumn(
     modifier: Modifier,
     mine: List<WeekGridEntry>,
     theirs: List<PartnerGridEntry>,
+    plans: List<PlanGridEntry>,
     coupleColors: CoupleColors?,
     maxPeriod: Int,
     scale: Float,
     onSessionClick: (EffectiveSession) -> Unit,
+    onPlanClick: (PlanItem) -> Unit,
 ) {
     val cover = remember(mine, theirs) { partnerCover(mine, theirs) }
     // **两边各排各的车道。** 放一起排的话，TA 那天课满就会把我的一整列挤成半格宽，
@@ -545,6 +645,13 @@ private fun DayColumn(
     }
     val theirLanes = remember(cover) {
         assignLanes(cover.map { Span(it.entry.session.id, it.entry.startPeriod, it.entry.endPeriod) })
+    }
+    val planLayout = remember(mine, cover, plans) {
+        PlanColumnLayout(
+            busy = mine.filter { it.activeThisWeek }.map { Span(it.session.id, it.session.startPeriod, it.session.endPeriod) } +
+                cover.map { Span(it.entry.session.id, it.entry.startPeriod, it.entry.endPeriod) },
+            plans = plans.map { Span(it.plan.id, it.startPeriod, it.endPeriod) },
+        )
     }
     val cell = CELL_HEIGHT * scale
     val line = cadenceColors.divider
@@ -567,6 +674,8 @@ private fun DayColumn(
                 colorIndex = coupleColors?.mine ?: entry.session.course.colorIndex,
                 lane = myLanes[entry.session.id] ?: LanePosition(0, 1),
                 cell = cell,
+                // 非本周的空心块不用让位：那节课这周不上，计划直接盖上去
+                squeezed = entry.activeThisWeek && planLayout.squeezes(entry.session.startPeriod, entry.session.endPeriod),
                 onClick = { onSessionClick(entry.session) },
             )
         }
@@ -584,17 +693,27 @@ private fun DayColumn(
                     },
                     lane = theirLanes[block.entry.session.id] ?: LanePosition(0, 1),
                     cell = cell,
+                    squeezed = planLayout.squeezes(block.entry.startPeriod, block.entry.endPeriod),
                     onClick = block.covered.firstOrNull()?.let { under -> { onSessionClick(under.session) } },
                 )
             }
+        }
+        // 计划画在最上面，位置由 [PlanColumnLayout] 算好：撞上要上的课时占右半格，谁也不盖住谁
+        plans.forEach { entry ->
+            PlanBlock(
+                entry = entry,
+                lane = planLayout.lanes.getValue(entry.plan.id),
+                cell = cell,
+                onClick = { onPlanClick(entry.plan) },
+            )
         }
     }
 }
 
 /** 同一时段有多门课（常见于单双周）时并排放，不互相盖住。 */
-private data class LanePosition(val index: Int, val total: Int)
+internal data class LanePosition(val index: Int, val total: Int)
 
-private fun assignLanes(spans: List<Span>): Map<String, LanePosition> {
+internal fun assignLanes(spans: List<Span>): Map<String, LanePosition> {
     val sorted = spans.sortedWith(compareBy({ it.startPeriod }, { it.key }))
     val result = mutableMapOf<String, LanePosition>()
     val groups = mutableListOf<MutableList<Span>>()
@@ -623,6 +742,7 @@ private fun BoxScope.PartnerBlock(
     colorIndex: Int,
     lane: LanePosition,
     cell: Dp,
+    squeezed: Boolean,
     onClick: (() -> Unit)?,
 ) {
     val colors = cadenceColors
@@ -644,7 +764,7 @@ private fun BoxScope.PartnerBlock(
     Box(
         Modifier
             .align(Alignment.TopStart)
-            .fillMaxWidth(1f / lane.total)
+            .fillMaxWidth(laneWidth(lane, squeezed))
             .laneOffset(lane)
             .offset(y = cell * (entry.startPeriod - 1))
             .height(cell * (entry.endPeriod - entry.startPeriod + 1))
@@ -687,6 +807,7 @@ private fun BoxScope.CourseBlock(
     colorIndex: Int,
     lane: LanePosition,
     cell: Dp,
+    squeezed: Boolean,
     onClick: () -> Unit,
 ) {
     val colors = cadenceColors
@@ -708,7 +829,7 @@ private fun BoxScope.CourseBlock(
     Box(
         Modifier
             .align(Alignment.TopStart)
-            .fillMaxWidth(1f / lane.total)
+            .fillMaxWidth(laneWidth(lane, squeezed))
             .laneOffset(lane)
             .offset(y = cell * (session.startPeriod - 1))
             .height(cell * session.periodCount)
@@ -747,14 +868,78 @@ private fun BoxScope.CourseBlock(
     }
 }
 
+/**
+ * 课表上的一项计划。中性色实心块，和彩色的课程块一眼分开；做完了退成页底色加描边、标题划掉，
+ * 还留在格子上：这一周做了什么翻回来看得到。
+ *
+ * 块的高度是盖到的节次，不是真实时长（不变量 7），所以真实时间写在块里。
+ */
+@Composable
+private fun BoxScope.PlanBlock(entry: PlanGridEntry, lane: PlanLane, cell: Dp, onClick: () -> Unit) {
+    val colors = cadenceColors
+    val shape = CadenceShape.block
+    val plan = entry.plan
+    val time = Format.planTime(plan)
+    val onBackground = if (plan.done) colors.textSecondary else colors.textPrimary
+    Box(
+        Modifier
+            .align(Alignment.TopStart)
+            .planLane(lane)
+            .offset(y = cell * (entry.startPeriod - 1))
+            .height(cell * (entry.endPeriod - entry.startPeriod + 1))
+            .padding(CadenceGap.grid / 2)
+            .clip(shape)
+            .background(if (plan.done) colors.page else colors.planFill)
+            .then(if (plan.done) Modifier.border(DIM_STROKE, colors.divider, shape) else Modifier)
+            .cadenceClickable(onClick)
+            .padding(horizontal = BLOCK_PADDING_H, vertical = BLOCK_PADDING_V)
+            .clearAndSetSemantics {
+                contentDescription = listOfNotNull("计划", plan.title, time, "已完成".takeIf { plan.done }).joinToString("，")
+            },
+    ) {
+        Column {
+            CadenceText(
+                plan.title,
+                style = if (plan.done) CadenceType.gridTitle.copy(textDecoration = TextDecoration.LineThrough) else CadenceType.gridTitle,
+                color = onBackground,
+                maxLines = Int.MAX_VALUE,
+                overflow = TextOverflow.Clip,
+            )
+            // 上下两行写开始和结束，和左边节次栏一个读法：一格写不下「14:30-16:10」，折行会断在数字中间。
+            // 半格宽连「14:30」都放不下，只留标题，点开看时间
+            plan.start?.takeIf { lane.width >= 1f }?.let { start ->
+                CadenceText(
+                    PlanText.time(start) + "\n" + PlanText.time(plan.end!!),
+                    style = CadenceType.gridDetail,
+                    color = onBackground,
+                    maxLines = Int.MAX_VALUE,
+                    overflow = TextOverflow.Clip,
+                )
+            }
+        }
+    }
+}
+
 private val BLOCK_PADDING_H = 3.dp
 private val BLOCK_PADDING_V = 2.dp
 private val DIM_STROKE = 1.dp
+
+/** 并排时一条占多宽。这段时间有计划撞上来时，课让出右半格（[PlanColumnLayout]）。 */
+private fun laneWidth(lane: LanePosition, squeezed: Boolean): Float = (if (squeezed) 0.5f else 1f) / lane.total
 
 /** 把并排的第 n 条推到自己的位置上。 */
 private fun Modifier.laneOffset(lane: LanePosition): Modifier = layout { measurable, constraints ->
     val placeable = measurable.measure(constraints)
     layout(placeable.width, placeable.height) {
         placeable.placeRelative(placeable.width * lane.index, 0)
+    }
+}
+
+/** 按比例放一项计划：宽度和左边距都是占整列的比例。 */
+private fun Modifier.planLane(lane: PlanLane): Modifier = layout { measurable, constraints ->
+    val width = (constraints.maxWidth * lane.width).roundToInt()
+    val placeable = measurable.measure(constraints.copy(minWidth = width, maxWidth = width))
+    layout(placeable.width, placeable.height) {
+        placeable.placeRelative((constraints.maxWidth * lane.left).roundToInt(), 0)
     }
 }
