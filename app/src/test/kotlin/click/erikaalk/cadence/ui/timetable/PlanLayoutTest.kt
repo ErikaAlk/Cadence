@@ -10,6 +10,60 @@ class PlanLayoutTest {
     private fun span(key: String, start: Int, end: Int) = Span(key, start, end)
 
     @Test
+    fun `标题只画放得下的整行`() {
+        val bottoms = listOf(16f, 32f, 48f, 64f)
+
+        assertEquals(48, wholeLinesHeight(bottoms, available = 48))
+        assertEquals(32, wholeLinesHeight(bottoms, available = 47))
+    }
+
+    @Test
+    fun `一行都放不下时也留着标题`() {
+        assertEquals(16, wholeLinesHeight(listOf(16f, 32f), available = 10))
+    }
+
+    @Test
+    fun `每行高度不一样时按实际的底边算：系统字号放大后单独一行和多行里的行距不同`() {
+        assertEquals(42, wholeLinesHeight(listOf(20f, 42f, 64f), available = 50))
+    }
+
+    @Test
+    fun `底边有小数时往上取整，不把这一行的底部裁掉`() {
+        assertEquals(33, wholeLinesHeight(listOf(16.4f, 32.8f, 49.2f), available = 40))
+    }
+
+    @Test
+    fun `全部放得下时高度就是最后一行的底边`() {
+        assertEquals(32, wholeLinesHeight(listOf(16f, 32f), available = 100))
+    }
+
+    @Test
+    fun `一行标题下面放得下开始和结束`() {
+        assertEquals(2, detailLinesThatFit(titleHeight = 16, detailHeights = listOf(14, 14), available = 48))
+    }
+
+    @Test
+    fun `两行标题下面只放得下开始时间，结束时间整行不画`() {
+        assertEquals(1, detailLinesThatFit(titleHeight = 32, detailHeights = listOf(14, 14), available = 48))
+    }
+
+    @Test
+    fun `标题占满了就不画时间`() {
+        assertEquals(0, detailLinesThatFit(titleHeight = 48, detailHeights = listOf(14, 14), available = 48))
+    }
+
+    @Test
+    fun `正好放满的那一行要画`() {
+        assertEquals(2, detailLinesThatFit(titleHeight = 20, detailHeights = listOf(14, 14), available = 48))
+        assertEquals(1, detailLinesThatFit(titleHeight = 21, detailHeights = listOf(14, 14), available = 48))
+    }
+
+    @Test
+    fun `前一行放不下，后面矮的那一行也不画`() {
+        assertEquals(0, detailLinesThatFit(titleHeight = 40, detailHeights = listOf(14, 4), available = 48))
+    }
+
+    @Test
     fun `这段时间没课，计划占整格宽`() {
         val layout = PlanColumnLayout(busy = listOf(span("课", 1, 2)), plans = listOf(span("计划", 3, 4)))
 

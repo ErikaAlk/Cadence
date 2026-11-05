@@ -36,15 +36,21 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import click.erikaalk.cadence.core.designsystem.R as DesignR
@@ -897,24 +903,44 @@ private fun BoxScope.PlanBlock(entry: PlanGridEntry, lane: PlanLane, cell: Dp, o
                 contentDescription = listOfNotNull("计划", plan.title, time, "已完成".takeIf { plan.done }).joinToString("，")
             },
     ) {
-        Column {
-            CadenceText(
-                plan.title,
-                style = if (plan.done) CadenceType.gridTitle.copy(textDecoration = TextDecoration.LineThrough) else CadenceType.gridTitle,
-                color = onBackground,
-                maxLines = Int.MAX_VALUE,
-                overflow = TextOverflow.Clip,
-            )
+        PlanBlockLines(
+            title = plan.title,
             // 上下两行写开始和结束，和左边节次栏一个读法：一格写不下「14:30-16:10」，折行会断在数字中间。
             // 半格宽连「14:30」都放不下，只留标题，点开看时间
-            plan.start?.takeIf { lane.width >= 1f }?.let { start ->
-                CadenceText(
-                    PlanText.time(start) + "\n" + PlanText.time(plan.end!!),
-                    style = CadenceType.gridDetail,
-                    color = onBackground,
-                    maxLines = Int.MAX_VALUE,
-                    overflow = TextOverflow.Clip,
-                )
+            times = plan.start?.takeIf { lane.width >= 1f }?.let { start -> listOf(PlanText.time(start), PlanText.time(plan.end!!)) }.orEmpty(),
+            titleStyle = if (plan.done) CadenceType.gridTitle.copy(textDecoration = TextDecoration.LineThrough) else CadenceType.gridTitle,
+            color = onBackground,
+        )
+    }
+}
+
+/**
+ * 计划块里的字从上往下摆：标题，然后是时间。放不下的整行不画（[wholeLinesHeight]、[detailLinesThatFit]）。
+ *
+ * 标题每行的位置要量，不能拿行高去乘：系统字号放大时行高不按比例放大，多行里的行距和单独一行的高度也不一样。
+ */
+@Composable
+private fun PlanBlockLines(title: String, times: List<String>, titleStyle: TextStyle, color: Color) {
+    val measurer = rememberTextMeasurer(cacheSize = 1)
+    Layout(
+        content = {
+            CadenceText(title, style = titleStyle, color = color, maxLines = Int.MAX_VALUE, overflow = TextOverflow.Clip)
+            times.forEach { CadenceText(it, style = CadenceType.gridDetail, color = color, overflow = TextOverflow.Clip) }
+        },
+    ) { measurables, constraints ->
+        val loose = constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity)
+        val measured = measurer.measure(title, titleStyle, constraints = Constraints(maxWidth = constraints.maxWidth))
+        val bottoms = List(measured.lineCount) { measured.getLineBottom(it) }
+        // 高度限在整行的底边上，多出来的行由 Clip 裁掉
+        val titleLine = measurables[0].measure(loose.copy(maxHeight = wholeLinesHeight(bottoms, constraints.maxHeight)))
+        val details = measurables.drop(1).map { it.measure(loose) }
+        val shown = details.take(detailLinesThatFit(titleLine.height, details.map { it.height }, constraints.maxHeight))
+        val lines = listOf(titleLine) + shown
+        layout(lines.maxOf { it.width }, constraints.constrainHeight(lines.sumOf { it.height })) {
+            var top = 0
+            lines.forEach { line ->
+                line.placeRelative(0, top)
+                top += line.height
             }
         }
     }
