@@ -4,6 +4,7 @@ import android.database.sqlite.SQLiteConstraintException
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import click.erikaalk.cadence.data.db.CadenceDatabase
+import click.erikaalk.cadence.domain.PLAN_ORDER
 import click.erikaalk.cadence.model.PlanDraft
 import click.erikaalk.cadence.model.PlanItem
 import java.time.LocalDate
@@ -126,6 +127,44 @@ class PlanRepositoryTest {
         assertEquals(listOf(PlanWriteOutcome.APPLIED), write(PlanWrite.Mark("p1", true)))
 
         assertTrue(item().done)
+    }
+
+    @Test
+    fun `本人删掉的计划，调用方说要改它时报没有，不会写回来`() = runTest {
+        write(PlanWrite.Put("p1", evening))
+        plans.delete(id)
+
+        assertEquals(listOf(PlanWriteOutcome.MISSING), write(PlanWrite.Put("p1", evening, updateOnly = true)))
+
+        assertTrue(all().isEmpty())
+    }
+
+    @Test
+    fun `调用方说要改的计划还在，就照常改`() = runTest {
+        write(PlanWrite.Put("p1", evening))
+
+        assertEquals(listOf(PlanWriteOutcome.APPLIED), write(PlanWrite.Put("p1", evening.copy(title = "新标题"), updateOnly = true)))
+
+        assertEquals("新标题", item().title)
+    }
+
+    @Test
+    fun `打开面板什么都没改就保存，不算本人改过`() = runTest {
+        write(PlanWrite.Put("p1", evening))
+
+        plans.edit(id, evening)
+
+        assertFalse(item().edited)
+        assertEquals(listOf(PlanWriteOutcome.APPLIED), write(PlanWrite.Put("p1", evening.copy(title = "新标题"))))
+    }
+
+    @Test
+    fun `一批写进来的待办按写入的顺序列`() = runTest {
+        val titles = (1..8).map { "待办$it" }
+
+        write(*titles.mapIndexed { i, title -> PlanWrite.Put("t$i", PlanDraft(title, null, monday)) }.toTypedArray())
+
+        assertEquals(titles, all().sortedWith(PLAN_ORDER).map { it.title })
     }
 
     @Test

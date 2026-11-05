@@ -50,6 +50,17 @@ class PlanLayoutTest {
     }
 
     @Test
+    fun `两项计划连着重叠、只有一项撞课，一起挪到右半格，谁也不盖住谁`() {
+        val layout = PlanColumnLayout(busy = listOf(span("课", 1, 2)), plans = listOf(span("a", 2, 3), span("b", 3, 4)))
+
+        val a = layout.lanes.getValue("a")
+        val b = layout.lanes.getValue("b")
+        assertEquals(PlanLane(left = 0.5f, width = 0.25f), a)
+        assertEquals(PlanLane(left = 0.75f, width = 0.25f), b)
+        assertTrue(a.left + a.width <= b.left)
+    }
+
+    @Test
     fun `没有计划的列什么都不动`() {
         val layout = PlanColumnLayout(busy = listOf(span("课", 1, 2)), plans = emptyList())
 

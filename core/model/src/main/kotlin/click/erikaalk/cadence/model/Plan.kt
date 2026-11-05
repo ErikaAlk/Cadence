@@ -53,6 +53,7 @@ data class PlanDraft(
         require(title.isNotBlank()) { "计划的标题不能为空" }
         require(title.length <= MAX_TITLE) { "计划的标题最多 $MAX_TITLE 字" }
         require(note == null || note.length <= MAX_NOTE) { "计划的内容最多 $MAX_NOTE 字" }
+        require(date.year in MIN_YEAR..MAX_YEAR) { "计划的日期要在 $MIN_YEAR 到 $MAX_YEAR 年之间" }
         require((start == null) == (end == null)) { "开始时间和结束时间要一起给" }
         if (start != null) require(end!!.isAfter(start)) { "结束时间要晚于开始时间" }
     }
@@ -60,5 +61,7 @@ data class PlanDraft(
     companion object {
         const val MAX_TITLE = 60
         const val MAX_NOTE = 500
+        const val MIN_YEAR = 2000
+        const val MAX_YEAR = 2100
     }
 }

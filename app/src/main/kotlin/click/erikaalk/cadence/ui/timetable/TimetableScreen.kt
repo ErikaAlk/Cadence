@@ -156,7 +156,7 @@ fun TimetableScreen(
         .collectAsStateWithLifecycle(initialValue = CadenceSettings())
     val partner by graph.couple.partner.collectAsStateWithLifecycle()
     // 别的应用写进来的计划也从这里到：它和课表同一个进程，写库之后这里自己就更新了
-    val plans by graph.plans.observeAll().collectAsStateWithLifecycle(initialValue = emptyList())
+    val plans by graph.plans.observeAll().collectAsStateWithLifecycle(initialValue = null)
 
     // 翻到第几周由分页器说了算，但顶栏要显示它，所以状态提到这一层。
     // 提上来的只有三个数，不提 lambda——把回调塞进 state 才是真的绕。
@@ -166,6 +166,7 @@ fun TimetableScreen(
     var showConflicts by remember { mutableStateOf(false) }
 
     val current = schedule
+    val currentPlans = plans
     // 打开 App 时的同步在后台跑，用户正看着这一页：教务改了覆盖过的值，得在这里看得到
     val conflicts = remember(current) { current?.let { OverrideConflicts.pending(it.sessions) }.orEmpty() }
     val couple = settings.couple
@@ -219,10 +220,10 @@ fun TimetableScreen(
             }
             val bottomInset = padding.calculateBottomPadding()
             when {
-                // Loading：先把结构撑起来，数据到了不跳位、不闪
-                current == null -> TimetableSkeleton(bottomInset)
+                // Loading：先把结构撑起来，数据到了不跳位、不闪。计划也要等到：只有计划没有课的人，不该先闪一下“暂无课程”
+                current == null || currentPlans == null -> TimetableSkeleton(bottomInset)
 
-                current.sessions.isEmpty() && plans.isEmpty() -> CoEmptyState(
+                current.sessions.isEmpty() && currentPlans.isEmpty() -> CoEmptyState(
                     title = "暂无课程",
                     subtitle = "登录教务系统同步课表，或者手动添加",
                     actionText = "去设置",
@@ -232,7 +233,7 @@ fun TimetableScreen(
 
                 else -> TimetableContent(
                     schedule = current,
-                    plans = plans,
+                    plans = currentPlans,
                     offWeekMode = settings.offWeekMode,
                     partner = shownPartner,
                     coupleColors = shownPartner?.let { CoupleColors(couple) },

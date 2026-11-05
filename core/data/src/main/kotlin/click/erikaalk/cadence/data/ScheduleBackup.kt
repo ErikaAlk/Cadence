@@ -106,6 +106,9 @@ class ScheduleBackup(private val db: CadenceDatabase, private val repo: Schedule
                     put("end", p.end?.toString() ?: JSONObject.NULL)
                     put("done", p.done)
                     put("edited", p.edited)
+                    // 同一天的待办靠它排先后，导出再导入顺序不能变
+                    put("createdAt", p.createdAt.toEpochMilli())
+                    put("updatedAt", p.updatedAt.toEpochMilli())
                 },
             )
         }
@@ -227,8 +230,8 @@ class ScheduleBackup(private val db: CadenceDatabase, private val repo: Schedule
                     end = draft.end,
                     done = o.getBoolean("done"),
                     edited = o.getBoolean("edited"),
-                    createdAt = Instant.now(),
-                    updatedAt = Instant.now(),
+                    createdAt = Instant.ofEpochMilli(o.getLong("createdAt")),
+                    updatedAt = Instant.ofEpochMilli(o.getLong("updatedAt")),
                 )
             }
         }

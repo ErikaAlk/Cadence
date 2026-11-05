@@ -4,6 +4,7 @@ import android.content.ContentProvider
 import android.content.ContentProviderOperation
 import android.content.ContentProviderResult
 import android.content.ContentValues
+import android.content.pm.PackageManager
 import android.database.Cursor
 import android.database.MatrixCursor
 import android.net.Uri
@@ -227,7 +228,12 @@ class ScheduleShareProvider : ContentProvider() {
     private fun planWrite(operation: ContentProviderOperation): PlanWrite {
         val uri = operation.uri
         require(uri.pathSegments.firstOrNull() == PATH_PLANS) { "活动和计划不能写在同一批里" }
-        fun values() = requireNotNull(operation.resolveValueBackReferences(emptyArray(), 0)) { "没有内容" }
+        fun values() = try {
+            requireNotNull(operation.resolveValueBackReferences(emptyArray(), 0)) { "没有内容" }
+        } catch (e: ArrayIndexOutOfBoundsException) {
+            // 这个异常穿不过 Binder，会让 Cadence 进程崩溃
+            throw IllegalArgumentException("计划的批量写入不支持反向引用", e)
+        }
         return when {
             operation.isInsert -> planPut(values())
             operation.isUpdate -> planMark(uri, values())
@@ -246,7 +252,7 @@ class ScheduleShareProvider : ContentProvider() {
             start = values.getAsString("start_time")?.let { PlanText.time(it) },
             end = values.getAsString("end_time")?.let { PlanText.time(it) },
         )
-        return PlanWrite.Put(id, draft)
+        return PlanWrite.Put(id, draft, updateOnly = values.getAsInteger("update_only") == 1)
     }
 
     private fun planMark(uri: Uri, values: ContentValues): PlanWrite.Mark {
@@ -265,7 +271,12 @@ class ScheduleShareProvider : ContentProvider() {
     private fun applyPlans(writes: List<PlanWrite>): List<ContentProviderResult> {
         val app = caller()
         val packages = context!!.packageManager
-        val name = packages.getApplicationLabel(packages.getApplicationInfo(app, 0)).toString()
+        val name = try {
+            packages.getApplicationLabel(packages.getApplicationInfo(app, 0)).toString()
+        } catch (e: PackageManager.NameNotFoundException) {
+            // 这个异常穿不过 Binder，会让 Cadence 进程崩溃；这样调用方能看到明确的拒绝
+            throw IllegalArgumentException("认不出调用方", e)
+        }
         val graph = graph()
         val outcomes = runBlocking { graph.plans.applyFromApp(app, name, writes) }
         return writes.zip(outcomes) { write, outcome ->

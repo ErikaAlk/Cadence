@@ -10,6 +10,7 @@ import click.erikaalk.cadence.data.db.toEntity
 import click.erikaalk.cadence.data.db.toModel
 import click.erikaalk.cadence.domain.OverrideConflicts
 import click.erikaalk.cadence.domain.OverrideField
+import click.erikaalk.cadence.domain.PLAN_ORDER
 import click.erikaalk.cadence.model.Course
 import click.erikaalk.cadence.model.CourseSession
 import click.erikaalk.cadence.model.OverrideSeen
@@ -158,6 +159,19 @@ class ScheduleBackupTest {
     }
 
     @Test
+    fun `同一天的待办导出再导入，先后顺序不变`() = runTest {
+        val plans = PlanRepository(db)
+        val titles = (1..8).map { "待办$it" }
+        plans.applyFromApp("io.github.nanomuse.app", "nanoMuse", titles.mapIndexed { i, title -> PlanWrite.Put("t$i", PlanDraft(title, null, monday)) })
+        val exported = backup.export()
+
+        db.plans().deleteAll()
+        backup.import(exported)
+
+        assertEquals(titles, allPlans().first().sortedWith(PLAN_ORDER).map { it.title })
+    }
+
+    @Test
     fun `导入是整份替换，文件里的计划顶掉本地的`() = runTest {
         seedLocal()
         PlanRepository(db).add(PlanDraft("本地的", null, monday))
@@ -165,7 +179,7 @@ class ScheduleBackupTest {
             "plans",
             JSONArray().put(
                 JSONObject().put("id", "x").put("source", "user").put("title", "文件里的").put("date", "2026-11-10")
-                    .put("done", false).put("edited", false),
+                    .put("done", false).put("edited", false).put("createdAt", 1_000).put("updatedAt", 1_000),
             ),
         ).toString()
 
@@ -192,7 +206,8 @@ class ScheduleBackupTest {
             JSONArray().put(
                 // 结束早于开始：规矩不过
                 JSONObject().put("id", "x").put("source", "user").put("title", "坏的").put("date", "2026-11-10")
-                    .put("start", "20:00").put("end", "19:00").put("done", false).put("edited", false),
+                    .put("start", "20:00").put("end", "19:00").put("done", false).put("edited", false)
+                    .put("createdAt", 1_000).put("updatedAt", 1_000),
             ),
         ).toString()
 

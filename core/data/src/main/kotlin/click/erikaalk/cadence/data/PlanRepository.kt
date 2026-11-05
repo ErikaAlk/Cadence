@@ -16,8 +16,11 @@ import java.util.UUID
 sealed interface PlanWrite {
     val externalId: String
 
-    /** 写入，同一个 ID 再写一遍就是改。 */
-    data class Put(override val externalId: String, val draft: PlanDraft) : PlanWrite
+    /**
+     * 写入，同一个 ID 再写一遍就是改。[updateOnly] 表示调用方要改的是已有的一项：
+     * 本人已经删掉的话报没有这一项，不要新建，否则删掉的计划会被写回来。
+     */
+    data class Put(override val externalId: String, val draft: PlanDraft, val updateOnly: Boolean = false) : PlanWrite
 
     data class Remove(override val externalId: String) : PlanWrite
 
@@ -64,9 +67,13 @@ class PlanRepository(private val db: CadenceDatabase) {
         return id
     }
 
-    /** 本人改了内容。别的应用写入的这一项从此归本人，它再写也不会改回去。 */
+    /**
+     * 本人改了内容。别的应用写入的这一项从此归本人，它再写也不会改回去。
+     * 打开面板什么都没改就保存不算改过，不然这一项就白白冻结了。
+     */
     suspend fun edit(id: String, draft: PlanDraft) = db.withTransaction {
         val current = db.plans().byId(id)?.toModel() ?: return@withTransaction
+        if (current.draft == draft) return@withTransaction
         db.plans().upsert(listOf(current.with(draft).copy(edited = current.isFromApp, updatedAt = Instant.now()).toEntity()))
     }
 
@@ -87,22 +94,24 @@ class PlanRepository(private val db: CadenceDatabase) {
      */
     suspend fun applyFromApp(app: String, appName: String, writes: List<PlanWrite>): List<PlanWriteOutcome> =
         db.withTransaction {
-            writes.map { write ->
+            val now = Instant.now()
+            writes.mapIndexed { index, write ->
                 val id = externalId(app, write.externalId)
                 val current = db.plans().byId(id)?.toModel()
                 when (write) {
-                    is PlanWrite.Put -> put(id, app, appName, current, write.draft)
+                    // 一批里每项差一毫秒：同一天的待办按写入的顺序列，别让随机的 ID 决定
+                    is PlanWrite.Put -> put(id, app, appName, current, write, now.plusMillis(index.toLong()))
                     is PlanWrite.Remove -> remove(id, current)
                     is PlanWrite.Mark -> mark(current, write.done)
                 }
             }
         }
 
-    private suspend fun put(id: String, app: String, appName: String, current: PlanItem?, draft: PlanDraft): PlanWriteOutcome {
+    private suspend fun put(id: String, app: String, appName: String, current: PlanItem?, write: PlanWrite.Put, at: Instant): PlanWriteOutcome {
         if (current?.isHeldByUser == true) return PlanWriteOutcome.KEPT_BY_USER
-        val now = Instant.now()
-        val item = current?.with(draft)?.copy(sourceName = appName, updatedAt = now)
-            ?: PlanItem(id = id, source = app, sourceName = appName, createdAt = now, updatedAt = now, draft = draft)
+        if (current == null && write.updateOnly) return PlanWriteOutcome.MISSING
+        val item = current?.with(write.draft)?.copy(sourceName = appName, updatedAt = at)
+            ?: PlanItem(id = id, source = app, sourceName = appName, createdAt = at, updatedAt = at, draft = write.draft)
         db.plans().upsert(listOf(item.toEntity()))
         return PlanWriteOutcome.APPLIED
     }

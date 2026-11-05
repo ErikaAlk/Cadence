@@ -21,6 +21,7 @@ class PlanDraftTest {
         assertFailsWith<IllegalArgumentException> { PlanDraft("  ", null, day) }
         assertFailsWith<IllegalArgumentException> { PlanDraft("字".repeat(PlanDraft.MAX_TITLE + 1), null, day) }
         assertFailsWith<IllegalArgumentException> { PlanDraft("复习", "字".repeat(PlanDraft.MAX_NOTE + 1), day) }
+        assertFailsWith<IllegalArgumentException> { PlanDraft("复习", null, LocalDate.of(999999, 1, 1)) }
         // 只给一头的时间说不清是待办还是定了时间
         assertFailsWith<IllegalArgumentException> { PlanDraft("复习", null, day, LocalTime.of(19, 0), null) }
         assertFailsWith<IllegalArgumentException> { PlanDraft("复习", null, day, null, LocalTime.of(19, 0)) }

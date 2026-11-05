@@ -133,5 +133,6 @@ class PlanGridTest {
         assertFailsWith<IllegalArgumentException> { PlanText.date("2026-02-30") }
         assertFailsWith<IllegalArgumentException> { PlanText.time("7:5") }
         assertFailsWith<IllegalArgumentException> { PlanText.time("25:00") }
+        assertFailsWith<IllegalArgumentException> { PlanText.time("24:00") }
     }
 }
