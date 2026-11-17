@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="permission_read_campus">读取校园卡交易记录</string>
+    <string name="permission_read_campus_desc">读取校园卡的逐笔交易金额、时间、商户和交易编号，用于自动记账</string>
     <string name="app_name">Cadence</string>
 
     <string name="tab_timetable">课表</string>

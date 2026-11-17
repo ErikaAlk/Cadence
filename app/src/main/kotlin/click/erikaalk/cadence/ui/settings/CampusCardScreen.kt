@@ -30,7 +30,7 @@ import kotlinx.coroutines.withContext
 import java.time.Instant
 
 @Composable
-fun CampusCardScreen(sourceId: String?, bottomExtra: Dp, onLogin: () -> Unit) {
+fun CampusCardScreen(sourceId: String?, bottomExtra: Dp, onLogin: () -> Unit, onTransactions: (String) -> Unit) {
     val graph = LocalContext.current.graph
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val scroll = rememberScrollState()
@@ -79,6 +79,7 @@ fun CampusCardScreen(sourceId: String?, bottomExtra: Dp, onLogin: () -> Unit) {
                     walletError?.let { message -> row { p -> CoListItem(message, p) } }
                 }
                 CardGroup {
+                    row { p -> CoListItem("交易记录", p, trailing = CoTrailing.Arrow, onClick = { onTransactions(sourceId) }) }
                     row { p -> CoListItem("显示付款码", p, trailing = CoTrailing.Arrow, onClick = { showCode = true }) }
                     row { p -> CoListItem("进入校园卡时显示付款码", p,
                         trailing = CoTrailing.Switch(autoCode == true, { enabled ->

@@ -1,5 +1,7 @@
 package click.erikaalk.cadence.provider
 
+import java.time.LocalDate
+
 interface AccountAdapter {
     suspend fun login(username: String, password: String): ProviderResult<ProviderSession>
 }
@@ -9,7 +11,20 @@ interface CampusCardAdapter {
     fun clearSession()
     suspend fun wallets(session: ProviderSession): ProviderResult<List<CampusWallet>>
     suspend fun paymentCode(session: ProviderSession): ProviderResult<CampusPaymentCode>
+    suspend fun transactions(session: ProviderSession, from: LocalDate, to: LocalDate, offset: Int, count: Int): ProviderResult<CampusTransactionPage>
 }
+
+data class CampusTransaction(
+    val id: String,
+    val occurredAt: Long,
+    val amountMinor: Long,
+    val kind: String,
+    val title: String,
+    val postedAt: String,
+    val merchant: String,
+)
+
+data class CampusTransactionPage(val accountKey: String, val records: List<CampusTransaction>, val total: Int, val nextOffset: Int?)
 
 data class CampusWalletSnapshot(val wallets: List<CampusWallet>, val updatedAt: Long)
 
