@@ -202,13 +202,22 @@ class LzuCampusCard(private val mobile: LzuMobile) : CampusCardAdapter {
                     records += CampusTransaction(id, date.atTime(time).atZone(ZoneId.of("Asia/Shanghai")).toInstant().toEpochMilli(),
                         amount.movePointRight(2).longValueExact(), when (fee) { "1" -> "CONSUMPTION"; "2" -> "RECHARGE"; "3" -> "SUBSIDY"; "4" -> "TRANSFER"; else -> "OTHER" },
                         row.selectFirst("TypeName")?.text().orEmpty(), row.selectFirst("UploadTime")?.text().orEmpty(),
-                        row.selectFirst("BusinessName")?.text().orEmpty())
+                        row.selectFirst("BusinessName")?.text().orEmpty(), merchantKind(row.selectFirst("BusinessName")?.text().orEmpty()))
                 }
             }
             if (total < 0 || records.map { it.id }.distinct().size != records.size || offset + records.size > total ||
                 (records.isEmpty() && offset < total)) return mobileParseFailure("校园卡交易分页返回不完整")
             val next = (offset + records.size).takeIf { it < total }
             return ProviderResult.Success(CampusTransactionPage(accountKey, records, total, next))
+        }
+
+        internal fun merchantKind(name: String): String = when {
+            listOf("浴室", "澡堂", "洗浴", "洗衣").any(name::contains) -> "BATH"
+            listOf("直饮水", "饮用水", "饮水机", "开水房").any(name::contains) -> "WATER"
+            Regex("(芝兰苑|玉树苑|紫芝苑|嘉禾苑|桃李食园)([一二三四五六123456]楼)?(餐厅)?").matches(name) ||
+                Regex("综合体[一二三四1234]楼").matches(name) ||
+                Regex(".*(食堂|餐厅|餐饮)([一二三四五六123456]楼)?").matches(name) -> "DINING"
+            else -> "UNKNOWN"
         }
     }
 }

@@ -34,11 +34,11 @@ class CampusTransactionsProvider : ContentProvider() {
                     val to = LocalDate.parse(requireNotNull(uri.getQueryParameter("to")))
                     val offset = requireNotNull(uri.getQueryParameter("offset")?.toIntOrNull())
                     require(ChronoUnit.DAYS.between(from, to) in 0..30 && offset >= 0)
-                    val cursor = MatrixCursor(arrayOf("id", "occurred_at", "amount_minor", "kind", "title", "merchant"))
+                    val cursor = MatrixCursor(arrayOf("id", "occurred_at", "amount_minor", "kind", "title", "merchant", "merchant_kind"))
                     when (val result = graph.accounts.transactions(source, from, to, offset, 100)) {
                         is ProviderResult.Success -> {
                             val page = result.value
-                            page.records.forEach { r -> cursor.addRow(arrayOf<Any>(r.id, r.occurredAt, r.amountMinor, r.kind, r.title, r.merchant)) }
+                            page.records.forEach { r -> cursor.addRow(arrayOf<Any>(r.id, r.occurredAt, r.amountMinor, r.kind, r.title, r.merchant, r.merchantKind)) }
                             cursor.extras = Bundle().apply {
                                 putString("status", "ok")
                                 putString("account_key", page.accountKey)
