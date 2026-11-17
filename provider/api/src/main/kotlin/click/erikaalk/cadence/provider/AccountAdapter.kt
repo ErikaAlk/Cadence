@@ -11,7 +11,17 @@ interface CampusCardAdapter {
     fun clearSession()
     suspend fun wallets(session: ProviderSession): ProviderResult<List<CampusWallet>>
     suspend fun paymentCode(session: ProviderSession): ProviderResult<CampusPaymentCode>
+    suspend fun rechargeOptions(session: ProviderSession): ProviderResult<CampusRechargeOptions>
+    suspend fun createRecharge(session: ProviderSession, accountKey: String, walletId: String, channelId: String, amountMinor: Long): ProviderResult<CampusRechargePayment>
     suspend fun transactions(session: ProviderSession, from: LocalDate, to: LocalDate, offset: Int, count: Int): ProviderResult<CampusTransactionPage>
+}
+
+data class CampusRechargeOptions(val available: Boolean, val message: String,
+    val wallets: List<CampusRechargeWallet> = emptyList(), val channels: List<CampusRechargeChannel> = emptyList(), val accountKey: String = "")
+data class CampusRechargeWallet(val id: String, val name: String, val limitMinor: Long)
+data class CampusRechargeChannel(val id: String, val name: String)
+class CampusRechargePayment(val url: String) {
+    override fun toString() = "CampusRechargePayment(redacted)"
 }
 
 data class CampusTransaction(

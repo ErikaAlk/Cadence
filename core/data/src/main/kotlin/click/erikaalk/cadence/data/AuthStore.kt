@@ -57,6 +57,26 @@ class AuthStore(context: Context) {
         prefs.edit().remove(key(sourceId)).remove(credentialsKey(sourceId)).apply()
     }
 
+    class RechargeAttempt(val amountMinor: Long, val createdAt: Long, val url: String?) {
+        override fun toString() = "RechargeAttempt(redacted)"
+    }
+
+    fun rechargeAttempt(sourceId: String, accountKey: String): RechargeAttempt? {
+        val value = prefs.getString("recharge_${sourceId}_$accountKey", null) ?: return null
+        val json = JSONObject(decrypt(value))
+        return RechargeAttempt(json.getLong("amount"), json.getLong("createdAt"), json.optString("url").takeIf { it.isNotBlank() })
+    }
+
+    fun saveRechargeAttempt(sourceId: String, accountKey: String, attempt: RechargeAttempt) {
+        val value = JSONObject().put("amount", attempt.amountMinor).put("createdAt", attempt.createdAt)
+        attempt.url?.let { value.put("url", it) }
+        check(prefs.edit().putString("recharge_${sourceId}_$accountKey", encrypt(value.toString())).commit()) { "保存充值请求失败" }
+    }
+
+    fun clearRechargeAttempt(sourceId: String, accountKey: String) {
+        check(prefs.edit().remove("recharge_${sourceId}_$accountKey").commit()) { "清除充值请求失败" }
+    }
+
     fun saveCredentials(sourceId: String, username: String, password: String) {
         val value = JSONObject().put("username", username).put("password", password).toString()
         check(prefs.edit().putString(credentialsKey(sourceId), encrypt(value)).commit()) { "保存登录凭据失败" }

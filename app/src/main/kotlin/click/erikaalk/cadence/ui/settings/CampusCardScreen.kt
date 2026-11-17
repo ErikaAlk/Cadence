@@ -6,6 +6,9 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
@@ -40,6 +43,7 @@ fun CampusCardScreen(sourceId: String?, bottomExtra: Dp, onLogin: () -> Unit, on
     var autoCode by remember { mutableStateOf<Boolean?>(null) }
     var showCode by remember(sourceId) { mutableStateOf(false) }
     var refresh by remember(sourceId) { mutableIntStateOf(0) }
+    var showRecharge by remember(sourceId) { mutableStateOf(false) }
 
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { showCode = false }
     LaunchedEffect(sourceId) {
@@ -79,6 +83,7 @@ fun CampusCardScreen(sourceId: String?, bottomExtra: Dp, onLogin: () -> Unit, on
                     walletError?.let { message -> row { p -> CoListItem(message, p) } }
                 }
                 CardGroup {
+                    row { p -> CoListItem("充值", p, trailing = CoTrailing.Arrow, onClick = { showRecharge = true }) }
                     row { p -> CoListItem("交易记录", p, trailing = CoTrailing.Arrow, onClick = { onTransactions(sourceId) }) }
                     row { p -> CoListItem("显示付款码", p, trailing = CoTrailing.Arrow, onClick = { showCode = true }) }
                     row { p -> CoListItem("进入校园卡时显示付款码", p,
@@ -91,6 +96,132 @@ fun CampusCardScreen(sourceId: String?, bottomExtra: Dp, onLogin: () -> Unit, on
         }
     }
     if (showCode && sourceId != null) PaymentCodeDialog(sourceId, onDismiss = { showCode = false })
+    if (showRecharge && sourceId != null) RechargeDialog(sourceId) { showRecharge = false }
+}
+
+@Composable
+private fun RechargeDialog(sourceId: String, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val graph = context.graph
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val scope = rememberCoroutineScope()
+    var options by remember { mutableStateOf<CampusRechargeOptions?>(null) }
+    var walletId by rememberSaveable { mutableStateOf<String?>(null) }
+    var channelId by rememberSaveable { mutableStateOf<String?>(null) }
+    var amount by rememberSaveable { mutableStateOf("") }
+    var submitted by rememberSaveable { mutableStateOf(false) }
+    var paymentUrl by remember { mutableStateOf<String?>(null) }
+    var confirmNew by remember { mutableStateOf(false) }
+    var resumed by remember { mutableIntStateOf(0) }
+    var arrived by remember { mutableStateOf<CampusTransaction?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf("正在查询学校充值权限…") }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { resumed++ }
+    LaunchedEffect(sourceId) {
+        message = when (val result = graph.accounts.rechargeOptions(sourceId)) {
+            is ProviderResult.Success -> {
+                options = result.value
+                if (walletId == null) walletId = result.value.wallets.firstOrNull()?.id
+                if (channelId == null) channelId = result.value.channels.firstOrNull()?.id
+                val attempt = result.value.accountKey.takeIf { it.isNotBlank() }?.let { graph.accounts.rechargeAttempt(sourceId, it) }
+                submitted = attempt != null
+                paymentUrl = attempt?.url
+                if (attempt != null) "已有 ${java.math.BigDecimal.valueOf(attempt.amountMinor, 2).toPlainString()} 元充值请求，请核对支付和到账记录。" else result.value.message
+            }
+            is ProviderResult.Failure -> if (result.error is ProviderError.ParseFailed) (result.error as ProviderError.ParseFailed).detail else cardError(result.error)
+        }
+    }
+    val wallet = options?.wallets?.singleOrNull { it.id == walletId }
+    val decimal = amount.toBigDecimalOrNull()
+    val minor = decimal?.takeIf { it.signum() > 0 && it.stripTrailingZeros().scale() <= 2 && it <= Long.MAX_VALUE.toBigDecimal().movePointLeft(2) }?.movePointRight(2)?.longValueExact()
+    val valid = options?.available == true && wallet != null && channelId != null && minor != null && minor <= wallet.limitMinor
+    LaunchedEffect(resumed, submitted, busy, options?.accountKey) {
+        val key = options?.accountKey?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
+        if (!submitted || busy || !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return@LaunchedEffect
+        val attempt = graph.accounts.rechargeAttempt(sourceId, key) ?: return@LaunchedEffect
+        val zone = java.time.ZoneId.of("Asia/Shanghai")
+        val today = java.time.LocalDate.now(zone)
+        val from = maxOf(Instant.ofEpochMilli(attempt.createdAt).atZone(zone).toLocalDate(), today.minusDays(30))
+        var offset: Int? = 0
+        while (offset != null) {
+            when (val result = graph.accounts.transactions(sourceId, from, today, offset, 100)) {
+                is ProviderResult.Failure -> return@LaunchedEffect
+                is ProviderResult.Success -> {
+                    if (result.value.accountKey != key) return@LaunchedEffect
+                    val record = result.value.records.firstOrNull { it.kind == "RECHARGE" && it.amountMinor > 0 && it.occurredAt >= attempt.createdAt / 1000 * 1000 }
+                    if (record != null) {
+                        arrived = record
+                        val time = Instant.ofEpochMilli(record.occurredAt).atZone(zone).format(java.time.format.DateTimeFormatter.ofPattern("M月d日 HH:mm"))
+                        message = "查询到学校充值记录：$time，${java.math.BigDecimal.valueOf(record.amountMinor, 2).toPlainString()} 元。请在 Minto 核对记录并选择付款账户。"
+                        return@LaunchedEffect
+                    }
+                    offset = result.value.nextOffset
+                }
+            }
+        }
+    }
+    CoAlertDialog(onDismissRequest = onDismiss, dismissEnabled = !busy, title = "校园卡充值", message = message,
+        buttons = listOf(CoDialogButton("关闭", enabled = !busy, onClick = {}),
+            CoDialogButton("前往支付", enabled = valid && !submitted && !busy, dismissOnClick = false, onClick = {
+                submitted = true
+                busy = true
+                scope.launch {
+                    val browser = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://example.org"))
+                    if (browser.resolveActivity(context.packageManager) == null) {
+                        message = "请安装浏览器后再充值"
+                        busy = false
+                        submitted = false
+                        return@launch
+                    }
+                    when (val result = graph.accounts.createRecharge(sourceId, requireNotNull(options).accountKey, requireNotNull(walletId), requireNotNull(channelId), requireNotNull(minor))) {
+                        is ProviderResult.Success -> {
+                            paymentUrl = result.value.url
+                            message = "请在支付页面完成付款。到账记录可同步到 Minto，再选择付款账户。"
+                            if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                                context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(result.value.url)))
+                            } else message = "支付地址已返回，请回到前台核对学校交易记录后继续操作。"
+                        }
+                        is ProviderResult.Failure -> message = "充值请求未确认成功，请先核对学校交易记录，避免重复付款。" + cardError(result.error)
+                    }
+                    busy = false
+                }
+            })),
+        content = {
+            Column(Modifier.fillMaxWidth().heightIn(max = CoTokens.Dialog.maxWidth).verticalScroll(rememberScrollState()).padding(horizontal = CoTokens.Dialog.paddingH)) {
+                if (!submitted) {
+                    options?.wallets?.forEach { value -> CoListItem(value.name, CoCardPosition.Full,
+                        trailing = CoTrailing.Status(if (walletId == value.id) "已选择" else ""), onClick = { walletId = value.id }) }
+                    CoTextField(amount, { amount = it }, label = "充值金额（元）", enabled = options?.available == true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        error = if (amount.isNotBlank() && !valid) "请输入不超过学校限额的金额，最多两位小数" else null)
+                    wallet?.let { CadenceText("单笔限额 ${java.math.BigDecimal.valueOf(it.limitMinor, 2).toPlainString()} 元") }
+                    options?.channels?.forEach { value -> CoListItem(value.name, CoCardPosition.Full,
+                        trailing = CoTrailing.Status(if (channelId == value.id) "已选择" else ""), onClick = { channelId = value.id }) }
+                } else {
+                    paymentUrl?.let { url -> CoButton("继续支付", enabled = !busy, onClick = {
+                        context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)))
+                    }) }
+                    CoButton(if (arrived != null) "选择付款账户" else "同步到 Minto", enabled = !busy, onClick = {
+                        val intent = context.packageManager.getLaunchIntentForPackage("click.erikaalk.minto")
+                        if (intent == null) message = "请先安装 Minto 并设置校园卡自动记账"
+                        else context.startActivity(intent.putExtra("campus_recharge", true)
+                            .addFlags(android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP))
+                    })
+                    CoButton("开始新的充值", enabled = !busy, type = CoButtonType.Transparent, onClick = { confirmNew = true })
+                }
+                Spacer(Modifier.height(CoTokens.Dialog.messageBottom))
+            }
+        })
+    if (confirmNew) CoAlertDialog(onDismissRequest = { confirmNew = false }, title = "已核对上次充值？",
+        message = "请确认上次订单已经完成或取消。付款结果尚未确定时再次充值，可能重复扣款。开始新的充值只清除本机保存的支付入口，不会取消学校订单。",
+        buttons = listOf(CoDialogButton("取消", onClick = {}), CoDialogButton("已核对，继续", onClick = {
+            scope.launch {
+                graph.accounts.clearRechargeAttempt(sourceId, requireNotNull(options).accountKey)
+                submitted = false
+                paymentUrl = null
+                message = "请选择充值金额和支付方式"
+            }
+        })))
 }
 
 @Composable
