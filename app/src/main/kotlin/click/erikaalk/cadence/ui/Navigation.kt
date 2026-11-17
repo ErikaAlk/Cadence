@@ -30,6 +30,7 @@ sealed interface SubPage {
 
     /** 一个教务来源的登录与同步。 */
     data class Source(val sourceId: String) : SubPage
+    data class CardTransactions(val sourceId: String) : SubPage
     data object Reminders : SubPage
     data object Couple : SubPage
     data object ManualCourse : SubPage

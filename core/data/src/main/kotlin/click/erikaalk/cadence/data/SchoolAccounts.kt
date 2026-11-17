@@ -90,6 +90,9 @@ class SchoolAccounts(
     suspend fun paymentCode(sourceId: String): ProviderResult<CampusPaymentCode> =
         cardRequest(sourceId) { adapter, session -> adapter.paymentCode(session) }
 
+    suspend fun transactions(sourceId: String, from: java.time.LocalDate, to: java.time.LocalDate, offset: Int, count: Int = 30): ProviderResult<CampusTransactionPage> =
+        cardRequest(sourceId) { adapter, session -> adapter.transactions(session, from, to, offset, count) }
+
     private suspend fun <T> cardRequest(
         sourceId: String,
         onSuccess: (T) -> Unit = {},

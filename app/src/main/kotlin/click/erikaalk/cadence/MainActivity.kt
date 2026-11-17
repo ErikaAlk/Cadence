@@ -139,6 +139,7 @@ private fun CadenceRoot() {
                     Tab.CampusCard -> CampusCardScreen(
                         sourceId = cardSource?.takeIf { it.authState != AuthState.NOT_CONNECTED }?.id,
                         bottomExtra = barRoom,
+                        onTransactions = { sourceId -> page = SubPage.CardTransactions(sourceId) },
                         onLogin = {
                             cardSource?.let { context.startActivity(LoginActivity.intent(context, it.providerId)) }
                         },
@@ -161,6 +162,7 @@ private fun CadenceRoot() {
                 when (shown) {
                     SubPage.Plan -> PlanScreen(onBack = back)
                     is SubPage.Source -> SourceScreen(sourceId = shown.sourceId, onBack = back)
+                    is SubPage.CardTransactions -> click.erikaalk.cadence.ui.settings.CampusTransactionsScreen(shown.sourceId, back)
                     SubPage.Reminders -> RemindersScreen(onBack = back)
                     SubPage.Couple -> CoupleScreen(onBack = back)
                     SubPage.ManualCourse -> ManualCourseEditor(onDone = back)

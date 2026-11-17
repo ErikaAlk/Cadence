@@ -11,6 +11,9 @@ import okio.ByteString.Companion.toByteString
 import org.jsoup.Jsoup
 import org.jsoup.parser.Parser
 import java.time.ZonedDateTime
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.YearMonth
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.security.MessageDigest
@@ -118,6 +121,33 @@ class LzuCampusCard(private val mobile: LzuMobile) : CampusCardAdapter {
         }
     }
 
+    override suspend fun transactions(session: ProviderSession, from: LocalDate, to: LocalDate, offset: Int, count: Int): ProviderResult<CampusTransactionPage> = withContext(Dispatchers.IO) {
+        require(!to.isBefore(from) && count in 1..100 && offset in 0..(Int.MAX_VALUE - count))
+        withCard(session) { card ->
+            val epid = card.accountLock.withLock {
+                card.epid?.let { return@withLock ProviderResult.Success(it) }
+                val account = signed("GetAccInfo", card)
+                if (account is ProviderResult.Failure) return@withLock account
+                val info = xml((account as ProviderResult.Success).value)
+                if (info.selectFirst("Code")!!.text() != "1") return@withLock ProviderResult.Failure(ProviderError.AuthExpired)
+                ProviderResult.Success(info.selectFirst("EPID")!!.text().also { card.epid = it })
+            }
+            if (epid is ProviderResult.Failure) return@withCard epid
+            val result = signed("GetDealRec", card, mapOf(
+                "BeginDate" to from.format(DateTimeFormatter.BASIC_ISO_DATE), "EndDate" to to.format(DateTimeFormatter.BASIC_ISO_DATE),
+                "CardAccNum" to "-1", "WalletNum" to "0", "TypeNum" to "-1", "BeginRecNum" to (offset + 1).toString(),
+                "Count" to count.toString(), "EPID" to (epid as ProviderResult.Success).value,
+            ))
+            if (result is ProviderResult.Failure) return@withCard result
+            val doc = xml((result as ProviderResult.Success).value)
+            val status = doc.selectFirst("Code")?.text()
+            if (status in setOf("40004", "40014", "40015")) return@withCard ProviderResult.Failure(ProviderError.AuthExpired)
+            if (status != "1") return@withCard mobileParseFailure("校园卡交易接口返回状态 $status")
+            val accountKey = MessageDigest.getInstance("SHA-256").digest(("lzu:" + card.account).toByteArray()).toByteString().hex()
+            parseTransactions(doc, accountKey, offset)
+        }
+    }
+
     private suspend fun signed(path: String, session: CardSession, extra: Map<String, String> = emptyMap()): ProviderResult<String> {
         val values = (mapOf("AccNum" to session.account, "Time" to now()) + extra).toSortedMap()
         val signature = sign(values, session.token)
@@ -142,6 +172,43 @@ class LzuCampusCard(private val mobile: LzuMobile) : CampusCardAdapter {
         internal fun sign(values: Map<String, String>, token: String): String {
             val plain = values.toSortedMap().values.joinToString("|", postfix = "|") + token
             return MessageDigest.getInstance("MD5").digest(plain.toByteArray(Charsets.UTF_8)).toByteString().hex()
+        }
+
+        internal fun parseTransactions(doc: org.jsoup.nodes.Document, accountKey: String, offset: Int): ProviderResult<CampusTransactionPage> {
+            val total = doc.selectFirst("AllRecSum")?.text()?.toIntOrNull()
+                ?: return mobileParseFailure("校园卡交易响应缺少总记录数")
+            val records = mutableListOf<CampusTransaction>()
+            for (month in doc.select("EasyTong > Row")) {
+                val yearMonth = month.selectFirst("Month")?.text().orEmpty()
+                for (row in month.select("Table")) {
+                    val id = row.selectFirst("PayRecNum")?.text()?.takeIf { it.isNotBlank() }
+                        ?: return mobileParseFailure("校园卡交易缺少唯一编号")
+                    val day = row.selectFirst("Day")?.text()?.removeSuffix("日")?.toIntOrNull()
+                        ?: return mobileParseFailure("校园卡交易日期无效")
+                    val unit = row.selectFirst("Unit")?.text()
+                    if (unit != "元") return mobileParseFailure("校园卡交易币种无效")
+                    val amount = row.selectFirst("Money")?.text()?.removeSuffix(unit)?.toBigDecimalOrNull()
+                        ?: return mobileParseFailure("校园卡交易金额无效")
+                    if (amount.stripTrailingZeros().scale() > 2 || amount.abs() > Long.MAX_VALUE.toBigDecimal().movePointLeft(2))
+                        return mobileParseFailure("校园卡交易金额超出支持范围")
+                    if (!Regex("[0-9]{4}(0[1-9]|1[0-2])").matches(yearMonth)) return mobileParseFailure("校园卡交易月份无效")
+                    val ym = YearMonth.of(yearMonth.take(4).toInt(), yearMonth.takeLast(2).toInt())
+                    if (!ym.isValidDay(day)) return mobileParseFailure("校园卡交易日期无效")
+                    val timeText = row.selectFirst("Time")?.text().orEmpty()
+                    if (!Regex("([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]").matches(timeText)) return mobileParseFailure("校园卡交易时间无效")
+                    val time = LocalTime.parse(timeText)
+                    val date = ym.atDay(day)
+                    val fee = row.selectFirst("FeeCategory")?.text().orEmpty()
+                    records += CampusTransaction(id, date.atTime(time).atZone(ZoneId.of("Asia/Shanghai")).toInstant().toEpochMilli(),
+                        amount.movePointRight(2).longValueExact(), when (fee) { "1" -> "CONSUMPTION"; "2" -> "RECHARGE"; "3" -> "SUBSIDY"; "4" -> "TRANSFER"; else -> "OTHER" },
+                        row.selectFirst("TypeName")?.text().orEmpty(), row.selectFirst("UploadTime")?.text().orEmpty(),
+                        row.selectFirst("BusinessName")?.text().orEmpty())
+                }
+            }
+            if (total < 0 || records.map { it.id }.distinct().size != records.size || offset + records.size > total ||
+                (records.isEmpty() && offset < total)) return mobileParseFailure("校园卡交易分页返回不完整")
+            val next = (offset + records.size).takeIf { it < total }
+            return ProviderResult.Success(CampusTransactionPage(accountKey, records, total, next))
         }
     }
 }
