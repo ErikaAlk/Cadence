@@ -90,6 +90,31 @@ class SchoolAccounts(
     suspend fun paymentCode(sourceId: String): ProviderResult<CampusPaymentCode> =
         cardRequest(sourceId) { adapter, session -> adapter.paymentCode(session) }
 
+    suspend fun rechargeOptions(sourceId: String): ProviderResult<CampusRechargeOptions> =
+        cardRequest(sourceId) { adapter, session -> adapter.rechargeOptions(session) }
+
+    fun rechargeAttempt(sourceId: String, accountKey: String) = authStore.rechargeAttempt(sourceId, accountKey)
+
+    suspend fun clearRechargeAttempt(sourceId: String, accountKey: String) = withSourceLock(sourceId) {
+        authStore.clearRechargeAttempt(sourceId, accountKey)
+    }
+
+    suspend fun createRecharge(sourceId: String, accountKey: String, walletId: String, channelId: String, amountMinor: Long): ProviderResult<CampusRechargePayment> =
+        withSourceLock(sourceId) {
+            check(authStore.rechargeAttempt(sourceId, accountKey) == null) { "请先核对上一次充值请求" }
+            when (val result = session(sourceId, fresh = false)) {
+                is ProviderResult.Failure -> result
+                is ProviderResult.Success -> withContext(NonCancellable) {
+                    val attempt = AuthStore.RechargeAttempt(amountMinor, System.currentTimeMillis(), null)
+                    authStore.saveRechargeAttempt(sourceId, accountKey, attempt)
+                    val payment = checkNotNull(registry[sourceId]?.campusCard).createRecharge(result.value, accountKey, walletId, channelId, amountMinor)
+                    if (payment is ProviderResult.Success) authStore.saveRechargeAttempt(sourceId, accountKey,
+                        AuthStore.RechargeAttempt(amountMinor, attempt.createdAt, payment.value.url))
+                    payment
+                }
+            }
+        }
+
     suspend fun transactions(sourceId: String, from: java.time.LocalDate, to: java.time.LocalDate, offset: Int, count: Int = 30): ProviderResult<CampusTransactionPage> =
         cardRequest(sourceId) { adapter, session -> adapter.transactions(session, from, to, offset, count) }
 
