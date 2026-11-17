@@ -153,6 +153,8 @@ class LzuCampusCard(private val mobile: LzuMobile) : CampusCardAdapter {
         if (walletsDoc.selectFirst("Code")?.text() != "1") return mobileParseFailure("无法读取充值钱包")
         val wallets = mutableListOf<CampusRechargeWallet>()
         for (row in walletsDoc.select("EasyTong > Table")) {
+            val name = row.selectFirst("CardName")?.text().orEmpty()
+            if (!name.contains("CPU", ignoreCase = true)) continue
             val cardId = row.selectFirst("CardAccNum")?.text()?.takeIf { it.isNotBlank() } ?: return mobileParseFailure("充值钱包缺少卡片编号")
             val walletId = row.selectFirst("WalletNum")?.text()?.takeIf { it.isNotBlank() } ?: return mobileParseFailure("充值钱包缺少编号")
             val limitResult = signed("GetRechargeLimit", card, mapOf("CardAccNum" to cardId, "WalletNum" to walletId, "EPID" to epid))
@@ -161,8 +163,9 @@ class LzuCampusCard(private val mobile: LzuMobile) : CampusCardAdapter {
             if (limitDoc.selectFirst("Code")?.text() != "1") return mobileParseFailure("无法读取学校充值限额")
             val limit = limitDoc.selectFirst("OneLimit")?.text()?.toBigDecimalOrNull() ?: return mobileParseFailure("学校充值限额无效")
             if (limit.signum() <= 0 || limit.stripTrailingZeros().scale() > 2 || limit > Long.MAX_VALUE.toBigDecimal().movePointLeft(2)) return mobileParseFailure("学校充值限额无效")
-            wallets += CampusRechargeWallet("$cardId:$walletId", row.selectFirst("CardName")?.text().orEmpty().ifBlank { "校园卡" }, limit.movePointRight(2).longValueExact())
+            wallets += CampusRechargeWallet("$cardId:$walletId", name, limit.movePointRight(2).longValueExact())
         }
+        if (wallets.size > 1) return mobileParseFailure("学校充值钱包不唯一，请核对学校设置")
         val channelsResult = signed("getPayTypeFromAggregate", card, mapOf("EPID" to epid, "PayOrigin" to "1"), includeAccount = false)
         if (channelsResult is ProviderResult.Failure) return channelsResult
         val channelsBody = (channelsResult as ProviderResult.Success).value

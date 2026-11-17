@@ -28,6 +28,7 @@ import click.erikaalk.cadence.designsystem.component.*
 import click.erikaalk.cadence.designsystem.CadenceType
 import click.erikaalk.cadence.designsystem.cadenceColors
 import click.erikaalk.cadence.graph
+import click.erikaalk.cadence.data.CampusRechargeReviews.Review
 import click.erikaalk.cadence.provider.*
 import click.erikaalk.cadence.ui.Format
 import click.erikaalk.coloroskit.components.*
@@ -115,7 +116,6 @@ private fun RechargeDialog(sourceId: String, onDismiss: () -> Unit) {
     val scope = rememberCoroutineScope()
     val focus = LocalFocusManager.current
     var options by remember { mutableStateOf<CampusRechargeOptions?>(null) }
-    var walletId by rememberSaveable { mutableStateOf<String?>(null) }
     var channelId by rememberSaveable { mutableStateOf<String?>(null) }
     var amount by rememberSaveable { mutableStateOf("") }
     var submitted by rememberSaveable { mutableStateOf(false) }
@@ -125,6 +125,7 @@ private fun RechargeDialog(sourceId: String, onDismiss: () -> Unit) {
     var arrived by remember { mutableStateOf<CampusTransaction?>(null) }
     var busy by remember { mutableStateOf(false) }
     var optionsBusy by remember { mutableStateOf(true) }
+    var checkingReview by remember { mutableStateOf(false) }
     var reload by remember { mutableIntStateOf(0) }
     var message by remember { mutableStateOf("正在读取充值信息…") }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { resumed++ }
@@ -133,7 +134,6 @@ private fun RechargeDialog(sourceId: String, onDismiss: () -> Unit) {
         message = when (val result = graph.accounts.rechargeOptions(sourceId)) {
             is ProviderResult.Success -> {
                 options = result.value
-                if (walletId == null) walletId = result.value.wallets.firstOrNull()?.id
                 if (channelId == null) channelId = result.value.channels.firstOrNull()?.id
                 val attempt = result.value.accountKey.takeIf { it.isNotBlank() }?.let { graph.accounts.rechargeAttempt(sourceId, it) }
                 submitted = attempt != null
@@ -145,34 +145,59 @@ private fun RechargeDialog(sourceId: String, onDismiss: () -> Unit) {
         }
         optionsBusy = false
     }
-    val wallet = options?.wallets?.singleOrNull { it.id == walletId }
+    val wallet = options?.wallets?.singleOrNull()
     val decimal = amount.toBigDecimalOrNull()
     val minor = decimal?.takeIf { it.signum() > 0 && it.stripTrailingZeros().scale() <= 2 && it <= Long.MAX_VALUE.toBigDecimal().movePointLeft(2) }?.movePointRight(2)?.longValueExact()
     val valid = options?.available == true && wallet != null && channelId != null && minor != null && minor <= wallet.limitMinor
     LaunchedEffect(resumed, submitted, busy, options?.accountKey) {
         val key = options?.accountKey?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
         if (!submitted || busy || !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return@LaunchedEffect
-        val attempt = graph.accounts.rechargeAttempt(sourceId, key) ?: return@LaunchedEffect
+        val attempt = graph.accounts.rechargeCheck(sourceId, key) ?: return@LaunchedEffect
+        checkingReview = true
+        arrived = null
+        message = "正在核对充值记录…"
         val zone = java.time.ZoneId.of("Asia/Shanghai")
         val today = java.time.LocalDate.now(zone)
         val from = maxOf(Instant.ofEpochMilli(attempt.createdAt).atZone(zone).toLocalDate(), today.minusDays(30))
         var offset: Int? = 0
+        val candidates = mutableListOf<CampusTransaction>()
         while (offset != null) {
             when (val result = graph.accounts.transactions(sourceId, from, today, offset, 100)) {
-                is ProviderResult.Failure -> return@LaunchedEffect
+                is ProviderResult.Failure -> {
+                    message = "充值记录读取失败，请核对上次支付结果。"
+                    checkingReview = false
+                    return@LaunchedEffect
+                }
                 is ProviderResult.Success -> {
-                    if (result.value.accountKey != key) return@LaunchedEffect
-                    val record = result.value.records.firstOrNull { it.kind == "RECHARGE" && it.amountMinor > 0 && it.occurredAt >= attempt.createdAt / 1000 * 1000 }
-                    if (record != null) {
-                        arrived = record
-                        val time = Instant.ofEpochMilli(record.occurredAt).atZone(zone).format(java.time.format.DateTimeFormatter.ofPattern("M月d日 HH:mm"))
-                        message = "查询到学校充值记录：$time，${java.math.BigDecimal.valueOf(record.amountMinor, 2).toPlainString()} 元。请在 Minto 核对记录并选择付款账户。"
+                    if (result.value.accountKey != key) {
+                        message = "学校账号已更换，请关闭后重新打开充值。"
+                        checkingReview = false
                         return@LaunchedEffect
                     }
+                    candidates += result.value.records.filter { it.kind == "RECHARGE" && it.amountMinor == attempt.amountMinor &&
+                        it.occurredAt >= attempt.createdAt / 1000 * 1000 }
                     offset = result.value.nextOffset
                 }
             }
         }
+        val record = candidates.singleOrNull()
+        val review = record?.let { graph.rechargeReviews.reviewed(sourceId, key, it.id) }
+        if (record != null && review == Review.CONFIRMED &&
+            graph.accounts.clearReviewedRecharge(sourceId, key, attempt)) {
+            submitted = false
+            paymentUrl = null
+            confirmNew = false
+            amount = ""
+            message = ""
+        } else if (record != null) {
+            arrived = record
+            val time = Instant.ofEpochMilli(record.occurredAt).atZone(zone).format(java.time.format.DateTimeFormatter.ofPattern("M月d日 HH:mm"))
+            message = "查询到学校充值记录：$time，${java.math.BigDecimal.valueOf(record.amountMinor, 2).toPlainString()} 元。" +
+                if (review == Review.UNAVAILABLE) "无法读取 Minto 核对状态，请打开新版 Minto 后返回重试。" else "请在 Minto 核对记录并选择付款账户。"
+        } else {
+            message = "请核对上次支付和到账记录后继续充值。"
+        }
+        checkingReview = false
     }
     val amountError = when {
         amount.isBlank() -> null
@@ -182,7 +207,9 @@ private fun RechargeDialog(sourceId: String, onDismiss: () -> Unit) {
     }
     val buttons = buildList {
         add(CoDialogButton("关闭", enabled = !busy, onClick = {}))
-        if (!submitted || busy) {
+        if (checkingReview || (submitted && optionsBusy)) {
+            // 查询期间保留关闭操作。
+        } else if (!submitted || busy) {
             add(CoDialogButton("前往支付", role = CoDialogButtonRole.Recommended,
                 enabled = valid && !optionsBusy, loading = busy, dismissOnClick = false, onClick = {
                 focus.clearFocus()
@@ -196,7 +223,7 @@ private fun RechargeDialog(sourceId: String, onDismiss: () -> Unit) {
                         submitted = false
                         return@launch
                     }
-                    when (val result = graph.accounts.createRecharge(sourceId, requireNotNull(options).accountKey, requireNotNull(walletId), requireNotNull(channelId), requireNotNull(minor))) {
+                    when (val result = graph.accounts.createRecharge(sourceId, requireNotNull(options).accountKey, requireNotNull(wallet).id, requireNotNull(channelId), requireNotNull(minor))) {
                         is ProviderResult.Success -> {
                             paymentUrl = result.value.url
                             message = "请在支付页面完成付款。到账记录可同步到 Minto，再选择付款账户。"
@@ -231,15 +258,10 @@ private fun RechargeDialog(sourceId: String, onDismiss: () -> Unit) {
     CoAlertDialog(onDismissRequest = onDismiss, dismissEnabled = !busy, title = "校园卡充值", message = message.takeIf { it.isNotBlank() },
         buttons = buttons,
         content = {
-            if (optionsBusy) {
+            if (optionsBusy || checkingReview) {
                 Box(Modifier.fillMaxWidth().padding(vertical = CoTokens.Dialog.messageBottom), contentAlignment = Alignment.Center) { CoLoading() }
             } else if (options?.available == true && (!submitted || busy)) {
                 Column(Modifier.fillMaxWidth().heightIn(max = CoTokens.Choice.listMaxHeight).verticalScroll(rememberScrollState())) {
-                    RechargeSectionTitle("充值钱包")
-                    Column(Modifier.semantics { selectableGroup() }) {
-                        options?.wallets?.forEach { value -> CoChoiceItem(value.name, walletId == value.id,
-                            enabled = !busy, onClick = { focus.clearFocus(); walletId = value.id }) }
-                    }
                     Column(Modifier.padding(horizontal = CoTokens.Choice.paddingH, vertical = CoTokens.Choice.paddingV)) {
                         CoTextField(amount, { amount = it }, label = "充值金额（元）", enabled = !busy,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
