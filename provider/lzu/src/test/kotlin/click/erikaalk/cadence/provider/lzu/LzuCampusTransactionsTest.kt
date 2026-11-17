@@ -7,6 +7,14 @@ import org.junit.Test
 import kotlin.test.*
 
 class LzuCampusTransactionsTest {
+    @Test fun `学校商户区分餐饮直饮水和浴室`() {
+        for (merchant in listOf("芝兰苑一楼", "紫芝苑三楼", "玉树苑二楼", "综合体二楼")) assertEquals("DINING", LzuCampusCard.merchantKind(merchant))
+        assertEquals("WATER", LzuCampusCard.merchantKind("后勤直饮水机"))
+        assertEquals("BATH", LzuCampusCard.merchantKind("学生公寓中心浴室"))
+        assertEquals("UNKNOWN", LzuCampusCard.merchantKind("校园打印店"))
+        assertEquals("UNKNOWN", LzuCampusCard.merchantKind("综合体育馆"))
+        assertEquals("UNKNOWN", LzuCampusCard.merchantKind("芝兰苑打印店"))
+    }
     private fun parse(money: String = "-20.98元", date: String = "17日", unit: String = "元", total: Int = 2, offset: Int = 0): ProviderResult<CampusTransactionPage> {
         val xml = """<EasyTong><Code>1</Code><AllRecSum>$total</AllRecSum><Row><Month>202611</Month><Table><BusinessName>校园商户</BusinessName><FeeCategory>1</FeeCategory><Day>$date</Day><Time>12:19:28</Time><TypeName>消费</TypeName><Money>$money</Money><PayRecNum>transaction-one</PayRecNum><Unit>$unit</Unit><UploadTime>20261117122000</UploadTime></Table></Row></EasyTong>"""
         return LzuCampusCard.parseTransactions(Jsoup.parse(xml, "", Parser.xmlParser()), "account-hash", offset)

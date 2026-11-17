@@ -22,6 +22,7 @@ data class CampusTransaction(
     val title: String,
     val postedAt: String,
     val merchant: String,
+    val merchantKind: String,
 )
 
 data class CampusTransactionPage(val accountKey: String, val records: List<CampusTransaction>, val total: Int, val nextOffset: Int?)
