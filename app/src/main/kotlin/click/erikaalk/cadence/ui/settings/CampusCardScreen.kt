@@ -8,17 +8,25 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selectableGroup
 import androidx.compose.ui.unit.Dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import click.erikaalk.cadence.designsystem.component.*
+import click.erikaalk.cadence.designsystem.CadenceType
+import click.erikaalk.cadence.designsystem.cadenceColors
 import click.erikaalk.cadence.graph
 import click.erikaalk.cadence.provider.*
 import click.erikaalk.cadence.ui.Format
@@ -105,6 +113,7 @@ private fun RechargeDialog(sourceId: String, onDismiss: () -> Unit) {
     val graph = context.graph
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val scope = rememberCoroutineScope()
+    val focus = LocalFocusManager.current
     var options by remember { mutableStateOf<CampusRechargeOptions?>(null) }
     var walletId by rememberSaveable { mutableStateOf<String?>(null) }
     var channelId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -115,9 +124,12 @@ private fun RechargeDialog(sourceId: String, onDismiss: () -> Unit) {
     var resumed by remember { mutableIntStateOf(0) }
     var arrived by remember { mutableStateOf<CampusTransaction?>(null) }
     var busy by remember { mutableStateOf(false) }
-    var message by remember { mutableStateOf("正在查询学校充值权限…") }
+    var optionsBusy by remember { mutableStateOf(true) }
+    var reload by remember { mutableIntStateOf(0) }
+    var message by remember { mutableStateOf("正在读取充值信息…") }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { resumed++ }
-    LaunchedEffect(sourceId) {
+    LaunchedEffect(sourceId, reload) {
+        optionsBusy = true
         message = when (val result = graph.accounts.rechargeOptions(sourceId)) {
             is ProviderResult.Success -> {
                 options = result.value
@@ -126,10 +138,12 @@ private fun RechargeDialog(sourceId: String, onDismiss: () -> Unit) {
                 val attempt = result.value.accountKey.takeIf { it.isNotBlank() }?.let { graph.accounts.rechargeAttempt(sourceId, it) }
                 submitted = attempt != null
                 paymentUrl = attempt?.url
-                if (attempt != null) "已有 ${java.math.BigDecimal.valueOf(attempt.amountMinor, 2).toPlainString()} 元充值请求，请核对支付和到账记录。" else result.value.message
+                if (attempt != null) "已有 ${java.math.BigDecimal.valueOf(attempt.amountMinor, 2).toPlainString()} 元充值请求，请核对支付和到账记录。"
+                else if (result.value.available) "" else result.value.message
             }
             is ProviderResult.Failure -> if (result.error is ProviderError.ParseFailed) (result.error as ProviderError.ParseFailed).detail else cardError(result.error)
         }
+        optionsBusy = false
     }
     val wallet = options?.wallets?.singleOrNull { it.id == walletId }
     val decimal = amount.toBigDecimalOrNull()
@@ -160,9 +174,18 @@ private fun RechargeDialog(sourceId: String, onDismiss: () -> Unit) {
             }
         }
     }
-    CoAlertDialog(onDismissRequest = onDismiss, dismissEnabled = !busy, title = "校园卡充值", message = message,
-        buttons = listOf(CoDialogButton("关闭", enabled = !busy, onClick = {}),
-            CoDialogButton("前往支付", enabled = valid && !submitted && !busy, dismissOnClick = false, onClick = {
+    val amountError = when {
+        amount.isBlank() -> null
+        minor == null -> "请输入大于零的金额，最多两位小数"
+        wallet != null && minor > wallet.limitMinor -> "金额超过单笔充值限额"
+        else -> null
+    }
+    val buttons = buildList {
+        add(CoDialogButton("关闭", enabled = !busy, onClick = {}))
+        if (!submitted || busy) {
+            add(CoDialogButton("前往支付", role = CoDialogButtonRole.Recommended,
+                enabled = valid && !optionsBusy, loading = busy, dismissOnClick = false, onClick = {
+                focus.clearFocus()
                 submitted = true
                 busy = true
                 scope.launch {
@@ -185,31 +208,53 @@ private fun RechargeDialog(sourceId: String, onDismiss: () -> Unit) {
                     }
                     busy = false
                 }
-            })),
+            }))
+            if (!optionsBusy && options?.available != true) {
+                removeAt(lastIndex)
+                add(CoDialogButton("重新读取", dismissOnClick = false, onClick = { reload++ }))
+            }
+        } else {
+            paymentUrl?.let { url -> add(CoDialogButton("继续支付", role = CoDialogButtonRole.Recommended, dismissOnClick = false, onClick = {
+                focus.clearFocus()
+                context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)))
+            })) }
+            add(CoDialogButton(if (arrived != null) "选择付款账户" else "同步到 Minto", dismissOnClick = false, onClick = {
+                val intent = context.packageManager.getLaunchIntentForPackage("click.erikaalk.minto")
+                if (intent == null) message = "请先安装 Minto 并设置校园卡自动记账"
+                else context.startActivity(intent.putExtra("campus_recharge", true)
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP))
+            }))
+            add(CoDialogButton("开始新的充值", enabled = options != null && !optionsBusy,
+                dismissOnClick = false, onClick = { confirmNew = true }))
+        }
+    }
+    CoAlertDialog(onDismissRequest = onDismiss, dismissEnabled = !busy, title = "校园卡充值", message = message.takeIf { it.isNotBlank() },
+        buttons = buttons,
         content = {
-            Column(Modifier.fillMaxWidth().heightIn(max = CoTokens.Dialog.maxWidth).verticalScroll(rememberScrollState()).padding(horizontal = CoTokens.Dialog.paddingH)) {
-                if (!submitted) {
-                    options?.wallets?.forEach { value -> CoListItem(value.name, CoCardPosition.Full,
-                        trailing = CoTrailing.Status(if (walletId == value.id) "已选择" else ""), onClick = { walletId = value.id }) }
-                    CoTextField(amount, { amount = it }, label = "充值金额（元）", enabled = options?.available == true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        error = if (amount.isNotBlank() && !valid) "请输入不超过学校限额的金额，最多两位小数" else null)
-                    wallet?.let { CadenceText("单笔限额 ${java.math.BigDecimal.valueOf(it.limitMinor, 2).toPlainString()} 元") }
-                    options?.channels?.forEach { value -> CoListItem(value.name, CoCardPosition.Full,
-                        trailing = CoTrailing.Status(if (channelId == value.id) "已选择" else ""), onClick = { channelId = value.id }) }
-                } else {
-                    paymentUrl?.let { url -> CoButton("继续支付", enabled = !busy, onClick = {
-                        context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)))
-                    }) }
-                    CoButton(if (arrived != null) "选择付款账户" else "同步到 Minto", enabled = !busy, onClick = {
-                        val intent = context.packageManager.getLaunchIntentForPackage("click.erikaalk.minto")
-                        if (intent == null) message = "请先安装 Minto 并设置校园卡自动记账"
-                        else context.startActivity(intent.putExtra("campus_recharge", true)
-                            .addFlags(android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP))
-                    })
-                    CoButton("开始新的充值", enabled = !busy, type = CoButtonType.Transparent, onClick = { confirmNew = true })
+            if (optionsBusy) {
+                Box(Modifier.fillMaxWidth().padding(vertical = CoTokens.Dialog.messageBottom), contentAlignment = Alignment.Center) { CoLoading() }
+            } else if (options?.available == true && (!submitted || busy)) {
+                Column(Modifier.fillMaxWidth().heightIn(max = CoTokens.Choice.listMaxHeight).verticalScroll(rememberScrollState())) {
+                    RechargeSectionTitle("充值钱包")
+                    Column(Modifier.semantics { selectableGroup() }) {
+                        options?.wallets?.forEach { value -> CoChoiceItem(value.name, walletId == value.id,
+                            enabled = !busy, onClick = { focus.clearFocus(); walletId = value.id }) }
+                    }
+                    Column(Modifier.padding(horizontal = CoTokens.Choice.paddingH, vertical = CoTokens.Choice.paddingV)) {
+                        CoTextField(amount, { amount = it }, label = "充值金额（元）", enabled = !busy,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }), error = amountError)
+                        wallet?.let { CadenceText("单笔限额 ${java.math.BigDecimal.valueOf(it.limitMinor, 2).toPlainString()} 元",
+                            style = CadenceType.caption, color = cadenceColors.textSecondary,
+                            modifier = Modifier.padding(top = CoTokens.Choice.summaryTop)) }
+                    }
+                    RechargeSectionTitle("支付方式")
+                    Column(Modifier.semantics { selectableGroup() }) {
+                        options?.channels?.forEach { value -> CoChoiceItem(value.name, channelId == value.id,
+                            enabled = !busy, onClick = { focus.clearFocus(); channelId = value.id }) }
+                    }
+                    Spacer(Modifier.height(CoTokens.Dialog.messageBottom))
                 }
-                Spacer(Modifier.height(CoTokens.Dialog.messageBottom))
             }
         })
     if (confirmNew) CoAlertDialog(onDismissRequest = { confirmNew = false }, title = "已核对上次充值？",
@@ -219,9 +264,15 @@ private fun RechargeDialog(sourceId: String, onDismiss: () -> Unit) {
                 graph.accounts.clearRechargeAttempt(sourceId, requireNotNull(options).accountKey)
                 submitted = false
                 paymentUrl = null
-                message = "请选择充值金额和支付方式"
+                message = ""
             }
         })))
+}
+
+@Composable
+private fun RechargeSectionTitle(text: String) {
+    CadenceText(text, style = CadenceType.caption, color = cadenceColors.textSecondary,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = CoTokens.Choice.paddingH, vertical = CoTokens.Choice.paddingV).semantics { heading() })
 }
 
 @Composable
