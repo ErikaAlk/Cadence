@@ -99,6 +99,23 @@ class SchoolAccounts(
         authStore.clearRechargeAttempt(sourceId, accountKey)
     }
 
+    class RechargeCheck internal constructor(internal val attempt: AuthStore.RechargeAttempt, internal val revision: Long) {
+        val amountMinor get() = attempt.amountMinor
+        val createdAt get() = attempt.createdAt
+    }
+
+    suspend fun rechargeCheck(sourceId: String, accountKey: String): RechargeCheck? = withSourceLock(sourceId) {
+        authStore.rechargeAttempt(sourceId, accountKey)?.let { RechargeCheck(it, revisions[sourceId] ?: 0) }
+    }
+
+    suspend fun clearReviewedRecharge(sourceId: String, accountKey: String, expected: RechargeCheck): Boolean = withSourceLock(sourceId) {
+        val current = authStore.rechargeAttempt(sourceId, accountKey)
+        if (expected.revision != (revisions[sourceId] ?: 0) || current?.createdAt != expected.createdAt ||
+            current.amountMinor != expected.amountMinor) return@withSourceLock false
+        authStore.clearRechargeAttempt(sourceId, accountKey)
+        true
+    }
+
     suspend fun createRecharge(sourceId: String, accountKey: String, walletId: String, channelId: String, amountMinor: Long): ProviderResult<CampusRechargePayment> =
         withSourceLock(sourceId) {
             check(authStore.rechargeAttempt(sourceId, accountKey) == null) { "请先核对上一次充值请求" }

@@ -68,6 +68,7 @@ class CadenceGraph(private val app: Application) {
     val settings: SettingsStore by lazy { SettingsStore(app) }
     val authStore: AuthStore by lazy { AuthStore(app) }
     val accounts by lazy { click.erikaalk.cadence.data.SchoolAccounts(registry, authStore, repository) }
+    val rechargeReviews by lazy { click.erikaalk.cadence.data.CampusRechargeReviews(app) }
     val reminders: ReminderScheduler by lazy { ReminderScheduler(app, this) }
     val couple: CoupleRepository by lazy { CoupleRepository(app, settings, authStore) }
     val postCommit: AppPostCommit by lazy { AppPostCommit(app, this) }
