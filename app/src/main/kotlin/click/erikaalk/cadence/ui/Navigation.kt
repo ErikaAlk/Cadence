@@ -90,10 +90,12 @@ fun SubPageLayer(page: SubPage?, content: @Composable (SubPage) -> Unit) {
         Box(
             Modifier
                 .fillMaxSize()
-                // 手势先给里面的内容，剩下没人要的在这里吃掉，不然会穿透到底下那一页
+                // 挡住底下那一页：命中测试停在最上层有 pointerInput 的兄弟节点，这里只要占住位置就够了，不能 consume。
+                // 以前把每个事件都 consume 掉，列表的拖动检测在越过 touch slop 之前看到事件被父级消费，就当成别人抢走了，
+                // 真手指起手那几个小位移全被判掉，长列表经常划不动（adb input swipe 一步就越过 slop，所以复现不了）
                 .pointerInput(Unit) {
                     awaitPointerEventScope {
-                        while (true) awaitPointerEvent().changes.forEach { it.consume() }
+                        while (true) awaitPointerEvent()
                     }
                 },
         ) {
