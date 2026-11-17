@@ -19,3 +19,4 @@ captures/
 密码.md
 *密码*
 *.credentials
+.local/

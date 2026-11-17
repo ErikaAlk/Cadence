@@ -22,7 +22,7 @@ import javax.crypto.spec.GCMParameterSpec
  *
  * 用 Android Keystore 里的 AES-GCM 密钥加密后再写进 SharedPreferences：
  * Jetpack Security（EncryptedSharedPreferences）已经废弃了，官方现在的建议就是自己走 Keystore。
- * 密钥不出 Keystore，App 卸载即失效——这正是我们想要的，重装就该重新登录。
+ * 设备密钥保存在 Keystore；云端备份在本机解密凭据后整体加密，恢复时使用新的设备密钥重新加密。
  */
 class AuthStore(context: Context) {
 
@@ -83,6 +83,19 @@ class AuthStore(context: Context) {
 
     fun clearSecret(key: String) {
         prefs.edit().remove(secretPrefKey(key)).apply()
+    }
+
+    fun exportForCloudBackup(): JSONObject = JSONObject().apply {
+        prefs.all.toSortedMap().forEach { (name, value) -> put(name, decrypt(value as String)) }
+    }
+
+    fun restoreFromCloudBackup(values: JSONObject) {
+        val editor = prefs.edit().clear()
+        values.keys().forEach { name ->
+            require(name.startsWith("session_") || name.startsWith("secret_")) { "认证信息格式不受支持" }
+            editor.putString(name, encrypt(values.getString(name)))
+        }
+        check(editor.commit()) { "恢复认证信息失败" }
     }
 
     // ── 加解密 ──────────────────────────────────────────────
