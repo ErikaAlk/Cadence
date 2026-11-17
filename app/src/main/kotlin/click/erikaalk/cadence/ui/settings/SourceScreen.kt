@@ -72,6 +72,7 @@ fun SourceScreen(sourceId: String, onBack: () -> Unit) {
 
     val source = sources?.firstOrNull { it.id == sourceId } ?: return
     val connected = source.authState == AuthState.CONNECTED
+    val accountLogin = graph.registry[source.providerId]?.account != null
     val scroll = rememberScrollState()
 
     CadencePage(
@@ -108,7 +109,7 @@ fun SourceScreen(sourceId: String, onBack: () -> Unit) {
             }
 
             CardGroup(
-                footer = "开启“会话保活”后，登录会话会发给 cadence.erikaalk.click 定时访问教务，能保持到当天午夜。" +
+                footer = if (accountLogin) "同步前使用本机加密凭据自动登录学校移动端服务。学校拒绝登录时，请重新输入账号密码。" else "开启“会话保活”后，登录会话会发给 cadence.erikaalk.click 定时访问教务，能保持到当天午夜。" +
                     "教务每天零点清空会话，之后仍要重新登录。",
             ) {
                 row { p ->
@@ -121,7 +122,7 @@ fun SourceScreen(sourceId: String, onBack: () -> Unit) {
                         enabled = connected,
                     )
                 }
-                row { p ->
+                if (!accountLogin) row { p ->
                     CoListItem(
                         "会话保活",
                         p,
@@ -156,13 +157,12 @@ fun SourceScreen(sourceId: String, onBack: () -> Unit) {
         CoAlertDialog(
             onDismissRequest = { confirmLogout = false },
             title = "要退出登录吗？",
-            message = "本地课表会保留，之后同步需要重新登录",
+            message = "删除本机保存的学校账号、密码和会话。本地课表会保留，之后同步需要重新登录。",
             buttons = listOf(
                 CoDialogButton("取消") {},
                 CoDialogButton("退出登录", CoDialogButtonRole.Danger) {
                     scope.launch {
-                        graph.authStore.clear(source.id)
-                        graph.repository.setAuthState(source.id, AuthState.NOT_CONNECTED)
+                        graph.accounts.logout(source.id)
                         snackBar.show("已退出登录")
                         onBack()
                     }
@@ -171,7 +171,7 @@ fun SourceScreen(sourceId: String, onBack: () -> Unit) {
         )
     }
     if (showDiagnostics) {
-        DiagnosticsDialog(onDismiss = { showDiagnostics = false })
+        DiagnosticsDialog(sourceId, onDismiss = { showDiagnostics = false })
     }
     if (showConflicts) {
         OverrideConflictSheet(conflicts, onDismiss = { showConflicts = false })
@@ -187,5 +187,8 @@ private fun describe(outcome: SyncOutcome): String = when (outcome) {
     }
     SyncOutcome.AuthExpired -> "登录已失效，请重新登录"
     SyncOutcome.NotConnected -> "未登录"
-    is SyncOutcome.Failed -> "同步失败，本地课表没有改动"
+    is SyncOutcome.Failed -> when (val error = outcome.error) {
+        is click.erikaalk.cadence.provider.ProviderError.ParseFailed -> "同步失败：${error.detail}。本地课表没有改动"
+        else -> "同步失败，本地课表没有改动"
+    }
 }

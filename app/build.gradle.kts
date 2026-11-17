@@ -57,6 +57,7 @@ dependencies {
     implementation(libs.androidx.work.runtime.ktx)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)
+    implementation("com.google.zxing:core:3.5.3")
 
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)

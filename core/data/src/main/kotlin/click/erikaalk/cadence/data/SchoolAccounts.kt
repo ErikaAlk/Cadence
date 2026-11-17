@@ -1,0 +1,140 @@
+package click.erikaalk.cadence.data
+
+import click.erikaalk.cadence.model.AuthState
+import click.erikaalk.cadence.provider.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.withLock
+import java.util.concurrent.ConcurrentHashMap
+
+/** 认证写入共用来源锁；网络读取结束后核对账号代次，退出后的旧请求不能恢复数据。 */
+class SchoolAccounts(
+    private val registry: ProviderRegistry,
+    private val authStore: AuthStore,
+    private val repository: ScheduleRepository,
+) {
+    private val locks = ConcurrentHashMap<String, Mutex>()
+    private val syncLocks = ConcurrentHashMap<String, Mutex>()
+    private val revisions = ConcurrentHashMap<String, Long>()
+    private val walletCache = ConcurrentHashMap<String, CampusWalletSnapshot>()
+
+    suspend fun <T> withSourceLock(sourceId: String, block: suspend () -> T): T =
+        locks.computeIfAbsent(sourceId) { Mutex() }.withLock { block() }
+
+    internal suspend fun <T> withSyncLock(sourceId: String, block: suspend () -> T): T =
+        syncLocks.computeIfAbsent(sourceId) { Mutex() }.withLock { block() }
+
+    internal class Access(val session: ProviderSession, val revision: Long)
+
+    internal suspend fun access(sourceId: String, fresh: Boolean = false): ProviderResult<Access> = withSourceLock(sourceId) {
+        when (val result = session(sourceId, fresh)) {
+            is ProviderResult.Failure -> result
+            is ProviderResult.Success -> ProviderResult.Success(Access(result.value, revisions[sourceId] ?: 0))
+        }
+    }
+
+    /** 必须持有来源锁。 */
+    internal fun isCurrent(sourceId: String, access: Access) = access.revision == (revisions[sourceId] ?: 0)
+
+    private fun clearCached(sourceId: String) {
+        revisions[sourceId] = (revisions[sourceId] ?: 0) + 1
+        walletCache.remove(sourceId)
+        registry[sourceId]?.campusCard?.clearSession()
+    }
+
+    fun cachedWallets(sourceId: String): CampusWalletSnapshot? = walletCache[sourceId]
+
+    suspend fun login(sourceId: String, username: String, password: String): ProviderResult<ProviderSession> =
+        withSourceLock(sourceId) {
+            val adapter = checkNotNull(registry[sourceId]?.account)
+            val result = adapter.login(username, password)
+            if (result is ProviderResult.Success) {
+                withContext(NonCancellable) {
+                    clearCached(sourceId)
+                    authStore.saveCredentials(sourceId, username, password)
+                    authStore.save(sourceId, result.value)
+                    repository.setAuthState(sourceId, AuthState.CONNECTED)
+                }
+            }
+            result
+        }
+
+    /** 调用方持有来源锁。课表同步主动更新认证，校园卡复用现有会话。 */
+    internal suspend fun session(sourceId: String, fresh: Boolean = true): ProviderResult<ProviderSession> {
+        val saved = authStore.load(sourceId)
+        if (!fresh && saved != null) return ProviderResult.Success(saved)
+        val credentials = authStore.credentials(sourceId)
+        if (credentials == null) return saved?.let { ProviderResult.Success(it) }
+            ?: ProviderResult.Failure(ProviderError.AuthExpired)
+        val result = checkNotNull(registry[sourceId]?.account).login(credentials.first, credentials.second)
+        if (result is ProviderResult.Success) authStore.save(sourceId, result.value)
+        else if (result is ProviderResult.Failure && result.error == ProviderError.AuthExpired)
+            repository.setAuthState(sourceId, AuthState.AUTH_EXPIRED)
+        return result
+    }
+
+    suspend fun logout(sourceId: String) = withSourceLock(sourceId) {
+        withContext(NonCancellable) {
+            clearCached(sourceId)
+            authStore.clear(sourceId)
+            repository.setAuthState(sourceId, AuthState.NOT_CONNECTED)
+        }
+    }
+
+    suspend fun wallets(sourceId: String): ProviderResult<List<CampusWallet>> =
+        cardRequest(sourceId, onSuccess = { wallets ->
+            walletCache[sourceId] = CampusWalletSnapshot(wallets, System.currentTimeMillis())
+        }) { adapter, session -> adapter.wallets(session) }
+
+    suspend fun paymentCode(sourceId: String): ProviderResult<CampusPaymentCode> =
+        cardRequest(sourceId) { adapter, session -> adapter.paymentCode(session) }
+
+    private suspend fun <T> cardRequest(
+        sourceId: String,
+        onSuccess: (T) -> Unit = {},
+        operation: suspend (CampusCardAdapter, ProviderSession) -> ProviderResult<T>,
+    ): ProviderResult<T> {
+        val initial = access(sourceId)
+        if (initial is ProviderResult.Failure) return initial
+        var access = (initial as ProviderResult.Success).value
+        val adapter = checkNotNull(registry[sourceId]?.campusCard)
+        var result = operation(adapter, access.session)
+        if (result is ProviderResult.Failure && result.error == ProviderError.AuthExpired) {
+            val renewed = withSourceLock(sourceId) {
+                if (!isCurrent(sourceId, access)) return@withSourceLock ProviderResult.Failure(ProviderError.AuthExpired)
+                val saved = authStore.load(sourceId)
+                val auth = if (saved != null && saved != access.session) ProviderResult.Success(saved) else session(sourceId)
+                when (auth) {
+                    is ProviderResult.Failure -> auth
+                    is ProviderResult.Success -> ProviderResult.Success(Access(auth.value, access.revision))
+                }
+            }
+            if (renewed is ProviderResult.Failure) return renewed
+            access = (renewed as ProviderResult.Success).value
+            result = operation(adapter, access.session)
+        }
+        return withSourceLock(sourceId) {
+            if (!isCurrent(sourceId, access)) ProviderResult.Failure(ProviderError.AuthExpired)
+            else {
+                if (result is ProviderResult.Success) onSuccess(result.value)
+                result
+            }
+        }
+    }
+
+    suspend fun fetchSchedule(sourceId: String): ProviderResult<click.erikaalk.cadence.model.NormalizedSchedule> {
+        val authentication = access(sourceId, fresh = true)
+        if (authentication is ProviderResult.Failure) return authentication
+        val access = (authentication as ProviderResult.Success).value
+        var refreshed: ProviderSession? = null
+        val result = checkNotNull(registry[sourceId]).fetchSchedule(access.session) { refreshed = it }
+        return withSourceLock(sourceId) {
+            if (!isCurrent(sourceId, access)) ProviderResult.Failure(ProviderError.AuthExpired)
+            else {
+                refreshed?.let { authStore.save(sourceId, it) }
+                result
+            }
+        }
+    }
+}

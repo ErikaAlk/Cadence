@@ -50,7 +50,8 @@ Cadence = 极简、无广告、local-first 的大学课表 App。教务系统只
 
 8. **weeks 是任意周次集合**（`WeekSet`，内部位集），不是 startWeek+endWeek。
 
-9. **不存教务账号密码**。只存后续同步必需的 cookie，且经 Keystore AES-GCM 加密。
+9. **学校账号密码仅经设备 Keystore AES-GCM 加密保存在本机**，用于移动端接口自动登录；
+   Cookie、token 同样加密保存。系统备份与设备迁移排除整个认证文件，退出登录删除账号密码与会话。
    日志里**永不**出现 Cookie / token / 完整认证 header。`ProviderLog` 已做脱敏，走它。
 
 10b. **开学日期是猜的，直到用户确认**。首次启动只能拿"安装当周的周一"当开学日期，
@@ -65,9 +66,10 @@ Cadence = 极简、无广告、local-first 的大学课表 App。教务系统只
     程序没有判断依据。
 
 10c. **同步只在前台做**（`ForegroundSync`，打开 App 且距上次同步 ≥6 小时）。
-    别再加回后台定时同步：教务 `JSESSIONID` 空闲几十分钟就失效，隔天跑的任务
-    必然拿到 `AuthExpired`，只会半夜弹通知。兰大 SSO 有图形验证码 + 短信验证，
-    后台静默重登走不通，这不是"还没做"，是做不了。
+    课表同步前通过 `SchoolAccounts` 更新认证；校园卡复用有效会话，学校明确拒绝会话时仅重新认证一次。
+    认证写入与退出共用来源锁；同步网络读取使用独立同步锁，写库前核对账号代次，退出后的旧请求不得恢复数据。
+    校园卡令牌、账户信息和近期余额仅在内存中复用，退出和重新登录时清除，返回结果前核对账号代次。
+    自动登录失败后标记认证失效，等待用户重新输入；不循环重试，不增加后台定时任务。
 
 10. **同步落库后必须走同一条后处理链**（`SchedulePostCommit`）：
     刷新状态 → 更新 Widget → 取消旧提醒 → 重算 → 排新提醒。少一步就会出现
@@ -205,7 +207,7 @@ BroadcastReceiver 都能直接 `applicationContext.graph` 拿到，够用且没�
   `https://sso.lzu.edu.cn/login?service=...`，**CAS**。
 - **SSO 挂着瑞数（Riverstat）动态防护**：登录页里有 `$_ts` 脚本，会下发
   `Xe55AOmFUkw7O` cookie，纯 HTTP 客户端**无法**完成登录。
-  → 所以认证必须走 WebView，这不是偷懒，是唯一可行路径。
+  → CAS 网页认证需要 WebView；移动端 API 使用独立的账号密码认证协议。
 - **教务域本身没有瑞数**（`grep -c '$_ts'` = 0）。因此拿到 `JSESSIONID` 之后
   完全可以交给 OkHttp 拉数据，不需要后台隐形 WebView。
 - **登录后的首页是 `/academic/index_frame.jsp`，是个 frameset**，菜单在子 frame 里。
@@ -365,7 +367,7 @@ ColorOS 会拦 adb 安装、弹 `com.oplus.appdetail/.InstallGuideActivity` 等�
 - 编解码只有一处：`core/domain` 的 `MikcbFormat`，测试也只有那一处。
   网络与凭据在 `core/data` 的 `CoupleRepository`。
 - WebDAV 应用密码经 Keystore 加密存在 `AuthStore.putSecret`。
-  **这是 `AuthStore` 文档里"不存密码"的唯一例外**：WebDAV 每次请求都要重发密码，
+  WebDAV 每次请求都要重发密码，
   协议没有换 token 这一步。存的只该是网盘的**应用密码**，不是网盘账号密码。
 
 **导出的 .ics 也要能被它导入**（v0.1.16 踩过，表现是「未识别到可导入课程」）。

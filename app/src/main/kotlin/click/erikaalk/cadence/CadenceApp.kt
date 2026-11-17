@@ -67,12 +67,13 @@ class CadenceGraph(private val app: Application) {
     val backup: ScheduleBackup by lazy { ScheduleBackup(database, repository) }
     val settings: SettingsStore by lazy { SettingsStore(app) }
     val authStore: AuthStore by lazy { AuthStore(app) }
+    val accounts by lazy { click.erikaalk.cadence.data.SchoolAccounts(registry, authStore, repository) }
     val reminders: ReminderScheduler by lazy { ReminderScheduler(app, this) }
     val couple: CoupleRepository by lazy { CoupleRepository(app, settings, authStore) }
     val postCommit: AppPostCommit by lazy { AppPostCommit(app, this) }
 
     val sync: SyncCoordinator by lazy {
-        SyncCoordinator(database, repository, registry, authStore, postCommit)
+        SyncCoordinator(database, repository, registry, authStore, postCommit, accounts)
     }
 
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)

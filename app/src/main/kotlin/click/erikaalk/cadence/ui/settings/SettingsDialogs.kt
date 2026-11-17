@@ -43,7 +43,6 @@ import click.erikaalk.cadence.provider.ProviderDebug
 import click.erikaalk.cadence.provider.ProviderError
 import click.erikaalk.cadence.provider.ProviderLog
 import click.erikaalk.cadence.provider.ProviderResult
-import click.erikaalk.cadence.provider.lzu.LzuProvider
 import click.erikaalk.coloroskit.components.CoAlertDialog
 import click.erikaalk.coloroskit.components.CoBarAction
 import click.erikaalk.coloroskit.components.CoBottomSheet
@@ -207,13 +206,13 @@ private val WEEK_PICKER_WIDTH = 120.dp
  * 学校页面改版之后，这里是第一现场。
  */
 @Composable
-fun DiagnosticsDialog(onDismiss: () -> Unit) {
+fun DiagnosticsDialog(sourceId: String, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val graph = context.graph
     var report by remember { mutableStateOf("正在读取课表页面…") }
 
     LaunchedEffect(Unit) {
-        report = withContext(Dispatchers.IO) { buildReport(graph, context.filesDir) }
+        report = withContext(Dispatchers.IO) { buildReport(graph, context.filesDir, sourceId) }
     }
 
     CoAlertDialog(
@@ -235,13 +234,11 @@ fun DiagnosticsDialog(onDismiss: () -> Unit) {
 /** 对话框是"打断一下"的尺寸，报告再长也自己滚，不顶满屏幕。 */
 private val REPORT_MAX_HEIGHT = 360.dp
 
-private suspend fun buildReport(graph: CadenceGraph, filesDir: File): String {
-    val providerId = LzuProvider.PROVIDER_ID
-    val provider = graph.registry[providerId] ?: return "没有找到 Provider"
-    val session = graph.authStore.load(providerId) ?: return "未登录"
+private suspend fun buildReport(graph: CadenceGraph, filesDir: File, sourceId: String): String {
+    if (!graph.authStore.hasSession(sourceId)) return "未登录"
 
     ProviderLog.clearRecent()
-    val report = describe(provider.fetchSchedule(session))
+    val report = describe(graph.accounts.fetchSchedule(sourceId))
     return report + trace() + dumpPage(filesDir)
 }
 
@@ -293,7 +290,7 @@ private fun describe(result: ProviderResult<NormalizedSchedule>): String {
 
         is ProviderResult.Failure -> when (val e = result.error) {
             is ProviderError.ParseFailed -> "页面结构不认识：" + e.detail + "\n\n" +
-                "学校可能改版了。把这条信息发给开发者，改 LzuScheduleParser 即可。"
+                "学校可能改版了，请将诊断信息发给开发者。"
 
             ProviderError.AuthExpired -> "登录已失效，请重新登录。"
             is ProviderError.Network -> "网络不通：" + e.detail

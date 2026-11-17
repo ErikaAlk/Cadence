@@ -1,0 +1,176 @@
+package click.erikaalk.cadence.provider.lzu
+
+import click.erikaalk.cadence.model.NormalizedCourse
+import click.erikaalk.cadence.model.NormalizedSchedule
+import click.erikaalk.cadence.model.NormalizedSession
+import click.erikaalk.cadence.model.WeekSet
+import click.erikaalk.cadence.provider.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.*
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okio.ByteString.Companion.decodeHex
+import okio.ByteString.Companion.toByteString
+import java.time.DayOfWeek
+import java.util.concurrent.TimeUnit
+import javax.crypto.Cipher
+import javax.crypto.spec.IvParameterSpec
+import javax.crypto.spec.SecretKeySpec
+
+/** 学校移动端协议，依据 FasterLZU 1.4.1 发布产物及学校接口校验。 */
+class LzuMobile : AccountAdapter {
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS).readTimeout(20, TimeUnit.SECONDS)
+        .followRedirects(false).build()
+    private val transport = MobileTransport(client)
+
+    override suspend fun login(username: String, password: String): ProviderResult<ProviderSession> =
+        withContext(Dispatchers.IO) {
+            val result = request("/api/eusp-unify-terminal/app-user/login", body = buildJsonObject {
+                put("app_os", 2); put("name", username); put("pwd", password)
+            })
+            when (result) {
+                is ProviderResult.Failure -> result
+                is ProviderResult.Success -> loginResponse(result.value)
+            }
+        }
+
+    suspend fun schedule(session: ProviderSession): ProviderResult<NormalizedSchedule> = withContext(Dispatchers.IO) {
+        val calendar = request("/api/lzu-teaching-research/kcb/getXlxx", session, post = true)
+        if (calendar is ProviderResult.Failure) return@withContext calendar
+        val info = (calendar as ProviderResult.Success).value
+        val calendarResult = calendarResponse(info)
+        if (calendarResult is ProviderResult.Failure) return@withContext calendarResult
+        val totalWeeks = (calendarResult as ProviderResult.Success).value
+        ProviderLog.d("LzuMobile", "开始读取完整学期，共 $totalWeeks 周")
+        val rows = mutableListOf<JsonObject>()
+        for (week in 1..totalWeeks) {
+            val result = request("/api/lzu-teaching-research/kcb/getZdyCourse", session,
+                query = mapOf("zc" to week.toString(), "qsbz" to "0"))
+            if (result is ProviderResult.Failure) return@withContext result
+            val root = (result as ProviderResult.Success).value
+            val weekResult = scheduleResponse(root)
+            if (weekResult is ProviderResult.Failure) return@withContext weekResult
+            rows += (weekResult as ProviderResult.Success).value
+        }
+        normalize(rows.distinct())
+    }
+
+    internal suspend fun request(
+        path: String,
+        session: ProviderSession? = null,
+        body: JsonObject? = null,
+        query: Map<String, String> = emptyMap(),
+        post: Boolean = body != null,
+    ): ProviderResult<JsonObject> {
+        val url = (BASE + path).toHttpUrl().newBuilder()
+        query.forEach { (key, value) -> url.addQueryParameter(key, value) }
+        val builder = Request.Builder().url(url.build()).header("Transfer-Encrypt", "true")
+            .header("User-Agent", USER_AGENT)
+        if (session != null) {
+            val token = session.extras[GATEWAY]?.takeIf { it.isNotBlank() }
+                ?: return ProviderResult.Failure(ProviderError.AuthExpired)
+            builder.header("Authorization", token)
+        }
+        if (post) builder.post(if (body == null) "".toRequestBody("application/x-www-form-urlencoded".toMediaType())
+            else MobileCipher.encrypt(body.toString()).toRequestBody("application/json;charset=UTF-8".toMediaType()))
+        val response = transport.execute(builder.build())
+        if (response is ProviderResult.Failure) return response
+        val raw = (response as ProviderResult.Success).value.trim()
+        val json = if (raw.startsWith("{")) raw else {
+            if (raw.isEmpty() || raw.length % 32 != 0 || raw.any { it !in "0123456789abcdefABCDEF" })
+                return mobileParseFailure("学校接口没有返回可识别的加密响应")
+            MobileCipher.decrypt(raw)
+        }
+        if (!json.startsWith("{")) return mobileParseFailure("学校接口响应不是 JSON 对象")
+        val root = Json.parseToJsonElement(json) as? JsonObject
+            ?: return mobileParseFailure("学校接口响应不是 JSON 对象")
+        return ProviderResult.Success(root)
+    }
+
+    companion object {
+        internal const val BASE = "https://appservice.lzu.edu.cn"
+        internal const val LOGIN = "mobile_login_token"
+        internal const val GATEWAY = "mobile_gateway_token"
+        internal const val USER_AGENT = "Mozilla/5.0 (Linux; Android 12; wv) AppleWebKit/537.36 Chrome/101.0.4951.61 Mobile Safari/537.36 lzdx_ua JHZF_LZDXAPP"
+        fun hasSession(session: ProviderSession) = session.extras.containsKey(GATEWAY)
+
+        internal fun loginResponse(root: JsonObject): ProviderResult<ProviderSession> {
+            val code = root.intOrNull("code") ?: return mobileParseFailure("登录响应缺少状态码")
+            if (code != 1) return ProviderResult.Failure(ProviderError.AuthExpired)
+            val data = root["data"] as? JsonObject ?: return mobileParseFailure("登录响应缺少认证信息")
+            val login = data.nonBlankText("login_token")
+            val gateway = data.nonBlankText("gateway_token")
+            if (login == null || gateway == null) return mobileParseFailure("学校未返回完整登录凭据，请检查账号是否需要进一步验证")
+            return ProviderResult.Success(ProviderSession(emptyMap(), mapOf(LOGIN to login, GATEWAY to gateway)))
+        }
+
+        internal fun calendarResponse(root: JsonObject): ProviderResult<Int> {
+            val code = root.intOrNull("code") ?: return mobileParseFailure("校历响应缺少状态码")
+            if (code != 1) return ProviderResult.Failure(ProviderError.AuthExpired)
+            val data = root["data"] as? JsonObject ?: return mobileParseFailure("校历响应缺少学期信息")
+            val weeks = data.intOrNull("zzs") ?: return mobileParseFailure("校历响应的总周数无效")
+            if (weeks !in 1..WeekSet.MAX_WEEK) return mobileParseFailure("校历响应的总周数超出支持范围")
+            return ProviderResult.Success(weeks)
+        }
+
+        internal fun scheduleResponse(root: JsonObject): ProviderResult<List<JsonObject>> {
+            val code = root.intOrNull("code") ?: return mobileParseFailure("课表响应缺少状态码")
+            if (code != 1) return ProviderResult.Failure(ProviderError.AuthExpired)
+            val data = root["data"] as? JsonArray ?: return mobileParseFailure("课表响应的课程列表无效")
+            if (data.any { it !is JsonObject }) return mobileParseFailure("课表响应含有无效课程记录")
+            return ProviderResult.Success(data.map { it as JsonObject })
+        }
+
+        internal fun normalize(rows: List<JsonObject>): ProviderResult<NormalizedSchedule> {
+            val byName = linkedMapOf<String, MutableList<NormalizedSession>>()
+            for (row in rows) {
+                val name = row.nonBlankText("kcmc") ?: return mobileParseFailure("课程名称为空")
+                val mask = row.nonBlankText("jc") ?: return mobileParseFailure("课程节次为空")
+                if (mask.length != 14 || mask.any { it != '0' && it != '1' }) return mobileParseFailure("课程节次格式无效")
+                if (mask[4] != '0' || mask[5] != '0') return mobileParseFailure("课表包含尚未配置作息的中午课程")
+                val periods = mask.indices.filter { mask[it] == '1' }.map { if (it < 4) it + 1 else it - 1 }
+                if (periods.isEmpty()) return mobileParseFailure("课程没有上课节次")
+                if (periods.last() - periods.first() + 1 != periods.size) return mobileParseFailure("课程节次不连续")
+                val weekText = row.nonBlankText("week") ?: return mobileParseFailure("课程周次为空")
+                val weeks = mutableListOf<Int>()
+                for (part in weekText.split(',')) {
+                    val week = part.trim().toIntOrNull() ?: return mobileParseFailure("课程周次格式无效")
+                    if (week !in 1..WeekSet.MAX_WEEK) return mobileParseFailure("课程周次超出支持范围")
+                    weeks += week
+                }
+                val day = row.intOrNull("skxql") ?: return mobileParseFailure("课程星期为空或格式无效")
+                if (day !in 1..7) return mobileParseFailure("课程星期超出支持范围")
+                byName.getOrPut(name) { mutableListOf() } += NormalizedSession(null, DayOfWeek.of(day),
+                    periods.first(), periods.last(), WeekSet.of(weeks), row.nonBlankText("jsxm"), row.nonBlankText("skjsl"))
+            }
+            val courses = byName.map { (name, sessions) -> NormalizedCourse(null, name, LzuScheduleParser.normalizeSessions(sessions)) }
+            return ProviderResult.Success(NormalizedSchedule(LzuProvider.PROVIDER_ID, null, courses, LzuPeriods.schedule))
+        }
+    }
+}
+
+internal fun JsonObject.text(key: String): String = getValue(key).jsonPrimitive.content.also { require(it != "null") }
+internal fun JsonObject.int(key: String): Int = getValue(key).jsonPrimitive.int
+internal fun JsonObject.optionalText(key: String): String? = get(key)?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+internal fun JsonObject.nonBlankText(key: String): String? = (get(key) as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+internal fun JsonObject.intOrNull(key: String): Int? = (get(key) as? JsonPrimitive)?.intOrNull
+internal fun mobileParseFailure(detail: String) = ProviderResult.Failure(ProviderError.ParseFailed(detail))
+
+internal object MobileCipher {
+    private val key = "QSfg26hg433BV42a".toByteArray(Charsets.UTF_8)
+    fun encrypt(value: String): String {
+        val bytes = value.toByteArray(Charsets.UTF_8)
+        val padded = bytes.copyOf((bytes.size + 15) / 16 * 16)
+        return cipher(Cipher.ENCRYPT_MODE).doFinal(padded).toByteString().hex()
+    }
+    fun decrypt(value: String): String = cipher(Cipher.DECRYPT_MODE).doFinal(value.decodeHex().toByteArray())
+        .toString(Charsets.UTF_8).trimEnd('\u0000')
+    private fun cipher(mode: Int) = Cipher.getInstance("AES/CBC/NoPadding").apply {
+        init(mode, SecretKeySpec(key, "AES"), IvParameterSpec(key))
+    }
+}

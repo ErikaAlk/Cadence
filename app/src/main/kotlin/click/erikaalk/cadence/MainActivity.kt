@@ -23,6 +23,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import click.erikaalk.cadence.model.AuthState
+import click.erikaalk.cadence.ui.login.LoginActivity
+import click.erikaalk.cadence.ui.settings.CampusCardScreen
 import androidx.core.content.ContextCompat
 import click.erikaalk.cadence.core.designsystem.R as DesignR
 import click.erikaalk.cadence.designsystem.CadenceTheme
@@ -49,9 +54,7 @@ import click.erikaalk.coloroskit.components.CoSnackBarHost
 import click.erikaalk.coloroskit.components.CoSnackBarState
 import click.erikaalk.coloroskit.tokens.CoTokens
 
-/**
- * 单 Activity。底栏只有课表和设置两个页面，不加第三个。
- */
+/** 主界面使用课表、校园卡和设置三个底栏页面。 */
 class MainActivity : ComponentActivity() {
 
     private val notificationPermission =
@@ -84,6 +87,7 @@ class MainActivity : ComponentActivity() {
 
 private enum class Tab(val label: String, val icon: Int, val iconSelected: Int) {
     Timetable("课表", DesignR.drawable.ic_cadence_timetable, DesignR.drawable.ic_cadence_timetable_filled),
+    CampusCard("校园卡", DesignR.drawable.ic_cadence_card, DesignR.drawable.ic_cadence_card_filled),
     Settings("设置", DesignR.drawable.ic_cadence_settings, DesignR.drawable.ic_cadence_settings_filled),
 }
 
@@ -91,7 +95,7 @@ private enum class Tab(val label: String, val icon: Int, val iconSelected: Int) 
 private enum class RootDialog { CurrentWeek, Semester }
 
 /**
- * 根布局：当前 tab 的页面 + 底部悬浮导航（全局 DESIGN.md 第 8 章，2 个 tab，未选中线框、选中实心）
+ * 根布局：当前 tab 的页面 + 底部悬浮导航（未选中线框、选中实心）
  * + 盖在上面的二级页 + 最上层的 Snackbar。
  *
  * 页面自己带顶栏（设计库 `CoTopBar`），这里只告诉它们底下要给悬浮栏让出多少：
@@ -99,6 +103,10 @@ private enum class RootDialog { CurrentWeek, Semester }
  */
 @Composable
 private fun CadenceRoot() {
+    val context = LocalContext.current
+    val graph = context.graph
+    val sources by graph.repository.observeSources().collectAsStateWithLifecycle(initialValue = emptyList())
+    val cardSource = sources.firstOrNull { graph.registry[it.providerId]?.campusCard != null }
     var tab by rememberSaveable { mutableStateOf(Tab.Timetable) }
     var page by remember { mutableStateOf<SubPage?>(null) }
     var rootDialog by remember { mutableStateOf<RootDialog?>(null) }
@@ -127,6 +135,13 @@ private fun CadenceRoot() {
                         onOpen = { page = it },
                         onOpenCurrentWeek = { rootDialog = RootDialog.CurrentWeek },
                         onOpenSemester = { rootDialog = RootDialog.Semester },
+                    )
+                    Tab.CampusCard -> CampusCardScreen(
+                        sourceId = cardSource?.takeIf { it.authState != AuthState.NOT_CONNECTED }?.id,
+                        bottomExtra = barRoom,
+                        onLogin = {
+                            cardSource?.let { context.startActivity(LoginActivity.intent(context, it.providerId)) }
+                        },
                     )
                 }
                 CoFloatingNavigationBar(

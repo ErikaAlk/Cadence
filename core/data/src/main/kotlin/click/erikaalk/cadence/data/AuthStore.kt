@@ -14,10 +14,10 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 /**
- * 认证状态的落盘。**教务的账号密码一个字节都不存**，只存后续同步必需的 cookie。
+ * 学校账号密码经设备 Keystore 加密保存在本机，不进入系统备份。
  *
- * 唯一的例外是 [putSecret]：情侣课表的 WebDAV 每次请求都要重发密码，
- * 协议本身没有换 token 这一步，存是唯一选择。存的也只该是网盘的**应用密码**
+ * [putSecret] 保存情侣课表的 WebDAV 应用密码，每次请求都需要发送。
+ * 存储内容仅限网盘的**应用密码**
  * （坚果云那种一次性生成、可单独吊销的），不是网盘账号密码本身。
  *
  * 用 Android Keystore 里的 AES-GCM 密钥加密后再写进 SharedPreferences：
@@ -54,7 +54,18 @@ class AuthStore(context: Context) {
     }
 
     fun clear(sourceId: String) {
-        prefs.edit().remove(key(sourceId)).apply()
+        prefs.edit().remove(key(sourceId)).remove(credentialsKey(sourceId)).apply()
+    }
+
+    fun saveCredentials(sourceId: String, username: String, password: String) {
+        val value = JSONObject().put("username", username).put("password", password).toString()
+        check(prefs.edit().putString(credentialsKey(sourceId), encrypt(value)).commit()) { "保存登录凭据失败" }
+    }
+
+    internal fun credentials(sourceId: String): Pair<String, String>? {
+        val value = prefs.getString(credentialsKey(sourceId), null) ?: return null
+        val json = JSONObject(decrypt(value))
+        return json.getString("username") to json.getString("password")
     }
 
     fun hasSession(sourceId: String): Boolean = load(sourceId) != null
@@ -113,6 +124,7 @@ class AuthStore(context: Context) {
     }
 
     private fun key(sourceId: String) = "session_$sourceId"
+    private fun credentialsKey(sourceId: String) = "credentials_$sourceId"
 
     private fun secretPrefKey(name: String) = "secret_$name"
 

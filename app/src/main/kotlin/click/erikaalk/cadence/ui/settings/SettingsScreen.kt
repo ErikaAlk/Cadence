@@ -137,7 +137,7 @@ fun SettingsScreen(
             val schoolSources = sources.filter { it.sourceType == SourceType.SCHOOL }
             CardGroup(
                 // 登录前说清会话去哪了。登录之后不再重复，同一件事只说一次
-                footer = "在学校自己的页面登录，Cadence 不保存账号和密码，只保存同步要用的会话"
+                footer = "学校账号密码通过 HTTPS 发给学校，并在本机加密保存以便自动登录"
                     .takeIf { schoolSources.none { it.authState != AuthState.NOT_CONNECTED } },
             ) {
                 schoolSources.forEach { source ->
