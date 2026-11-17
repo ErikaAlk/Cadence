@@ -72,7 +72,7 @@ object LzuScheduleParser {
                 NormalizedCourse(
                     sourceCourseId = null,
                     officialName = name,
-                    sessions = mergeAdjacent(mergeSameSlot(sessions)),
+                    sessions = normalizeSessions(sessions),
                 )
             },
         )
@@ -87,6 +87,9 @@ object LzuScheduleParser {
      *
      * 地点或教师不一样就**不合**——那是真的两次不同安排。
      */
+    internal fun normalizeSessions(sessions: List<NormalizedSession>): List<NormalizedSession> =
+        mergeAdjacent(mergeSameSlot(sessions))
+
     private fun mergeSameSlot(sessions: List<NormalizedSession>): List<NormalizedSession> {
         val bySlot = LinkedHashMap<List<Any?>, NormalizedSession>()
         for (s in sessions) {

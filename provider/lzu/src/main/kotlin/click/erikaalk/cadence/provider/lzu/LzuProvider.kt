@@ -5,6 +5,8 @@ import click.erikaalk.cadence.model.NormalizedSchedule
 import click.erikaalk.cadence.model.PeriodSchedule
 import click.erikaalk.cadence.model.RemoteSemester
 import click.erikaalk.cadence.provider.AuthAdapter
+import click.erikaalk.cadence.provider.AccountAdapter
+import click.erikaalk.cadence.provider.CampusCardAdapter
 import click.erikaalk.cadence.provider.ProviderDebug
 import click.erikaalk.cadence.provider.ProviderError
 import click.erikaalk.cadence.provider.ProviderLog
@@ -27,6 +29,10 @@ import org.jsoup.Jsoup
 class LzuProvider(
     private val http: LzuHttp = LzuHttp(),
 ) : SchoolProvider {
+
+    private val mobile = LzuMobile()
+    override val account: AccountAdapter = mobile
+    override val campusCard: CampusCardAdapter = LzuCampusCard(mobile)
 
     override val metadata = ProviderMetadata(
         providerId = PROVIDER_ID,
@@ -54,6 +60,7 @@ class LzuProvider(
         remoteTermId: String?,
         onSessionRefreshed: (ProviderSession) -> Unit,
     ): ProviderResult<NormalizedSchedule> = withContext(Dispatchers.IO) {
+        if (LzuMobile.hasSession(session)) return@withContext mobile.schedule(session)
         val jar = SessionJar(session)
         val page = locateSchedulePage(jar)
         // 解析成不成功都要把换发的会话存回去——会话是会话，解析是解析

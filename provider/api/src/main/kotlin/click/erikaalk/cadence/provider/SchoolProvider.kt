@@ -13,6 +13,9 @@ import click.erikaalk.cadence.model.RemoteSemester
  */
 interface SchoolProvider {
 
+    val account: AccountAdapter? get() = null
+    val campusCard: CampusCardAdapter? get() = null
+
     val metadata: ProviderMetadata
 
     /** 认证：判断登录是否完成、从 cookie 里挑出后续同步真正需要的那几个。 */
@@ -78,7 +81,7 @@ data class ProviderSession(
     val cookies: Map<String, String>,
     val extras: Map<String, String> = emptyMap(),
 ) {
-    val isEmpty: Boolean get() = cookies.isEmpty()
+    val isEmpty: Boolean get() = cookies.isEmpty() && extras.isEmpty()
 
     /** 打日志只能打这个，别把 cookie 值带出去。 */
     override fun toString(): String = "ProviderSession(cookies=[" + cookies.keys.joinToString() + "])"

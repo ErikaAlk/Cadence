@@ -1,0 +1,55 @@
+package click.erikaalk.cadence.ui.login
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import click.erikaalk.cadence.designsystem.component.CadencePage
+import click.erikaalk.cadence.designsystem.component.CardGroup
+import click.erikaalk.cadence.graph
+import click.erikaalk.cadence.provider.ProviderResult
+import click.erikaalk.coloroskit.components.*
+import click.erikaalk.coloroskit.tokens.CoTokens
+import kotlinx.coroutines.launch
+
+@Composable
+fun AccountLoginScreen(sourceId: String, onBack: () -> Unit, onConnected: () -> Unit) {
+    val graph = LocalContext.current.graph
+    val scope = rememberCoroutineScope()
+    var username by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val scroll = rememberScrollState()
+    CadencePage(title = "学校账号登录", onBack = onBack, scrolledPx = { scroll.value.toFloat() }, snap = scroll) { padding ->
+        Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(padding)) {
+            CoCard {
+                Column(Modifier.padding(CoTokens.List.paddingH)) {
+                    CoTextField(username, { username = it }, label = "学校账号", enabled = !busy)
+                    CoTextField(password, { password = it }, label = "学校密码", enabled = !busy,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        visualTransformation = PasswordVisualTransformation(), error = error)
+                }
+            }
+            CardGroup(footer = "账号密码通过 HTTPS 发给学校，使用本机 Android Keystore 加密保存，不进入云端备份。同步时自动重新登录，退出登录会删除本机凭据。") {
+                row { p -> CoListItem(if (busy) "正在登录…" else "登录", p,
+                    enabled = !busy && username.isNotBlank() && password.isNotEmpty(), onClick = {
+                        busy = true
+                        error = null
+                        scope.launch {
+                            when (graph.accounts.login(sourceId, username.trim(), password)) {
+                                is ProviderResult.Success -> { password = ""; onConnected() }
+                                is ProviderResult.Failure -> error = "登录失败，请核对账号密码或学校服务状态"
+                            }
+                            busy = false
+                        }
+                    }) }
+            }
+        }
+    }
+}

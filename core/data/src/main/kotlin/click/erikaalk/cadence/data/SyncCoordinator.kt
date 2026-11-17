@@ -50,44 +50,57 @@ class SyncCoordinator(
     private val registry: ProviderRegistry,
     private val authStore: AuthStore,
     private val postCommit: SchedulePostCommit,
+    private val accounts: SchoolAccounts = SchoolAccounts(registry, authStore, repo),
 ) {
 
     private val writer = RemoteScheduleWriter(db, repo)
 
-    suspend fun sync(sourceId: String): SyncOutcome {
+    suspend fun sync(sourceId: String): SyncOutcome = accounts.withSyncLock(sourceId) { syncLocked(sourceId) }
+
+    private suspend fun syncLocked(sourceId: String): SyncOutcome {
         val source = repo.source(sourceId) ?: return SyncOutcome.NotConnected
         val provider = registry[source.providerId] ?: return SyncOutcome.NotConnected
-        val session = authStore.load(sourceId) ?: return SyncOutcome.NotConnected
+        val authentication = accounts.access(sourceId, fresh = true)
+        if (authentication is ProviderResult.Failure) return when (authentication.error) {
+            ProviderError.AuthExpired -> SyncOutcome.AuthExpired
+            else -> SyncOutcome.Failed(authentication.error)
+        }
+        val access = (authentication as ProviderResult.Success).value
 
         // 服务端中途换会话时把新的存回去，否则下次同步还拿着作废的那个
-        val fetched = provider.fetchSchedule(session) { authStore.save(sourceId, it) }
-        if (fetched is ProviderResult.Failure) {
-            return when (fetched.error) {
-                is ProviderError.AuthExpired -> {
-                    // 标记失效并停掉自动同步，避免一天内反复失败、反复弹通知
-                    db.sources().updateAuthState(sourceId, AuthState.AUTH_EXPIRED.name)
-                    SyncOutcome.AuthExpired
-                }
+        var refreshed: click.erikaalk.cadence.provider.ProviderSession? = null
+        val fetched = provider.fetchSchedule(access.session) { refreshed = it }
+        return accounts.withSourceLock(sourceId) {
+            if (!accounts.isCurrent(sourceId, access)) return@withSourceLock SyncOutcome.NotConnected
+            refreshed?.let { authStore.save(sourceId, it) }
+            if (fetched is ProviderResult.Failure) {
+                return@withSourceLock when (fetched.error) {
+                    is ProviderError.AuthExpired -> {
+                        // 标记失效并停掉自动同步，避免一天内反复失败、反复弹通知
+                        db.sources().updateAuthState(sourceId, AuthState.AUTH_EXPIRED.name)
+                        SyncOutcome.AuthExpired
+                    }
 
-                else -> {
-                    ProviderLog.w(TAG, "同步失败：" + fetched.error)
-                    SyncOutcome.Failed(fetched.error)
+                    else -> {
+                        ProviderLog.w(TAG, "同步失败：" + fetched.error)
+                        SyncOutcome.Failed(fetched.error)
+                    }
                 }
             }
-        }
 
-        val remote = (fetched as ProviderResult.Success).value
-        // 拉到课表之后的这一段不许被取消（不变量 10）：在设置里点了同步就离开，页面的协程会被取消，
-        // 课表或总周数写进去了，提醒和小组件却还是旧的，下次同步没有变化也补不回来。
-        return withContext(NonCancellable) {
-            db.sources().updateAuthState(sourceId, AuthState.CONNECTED.name)
-            db.sources().updateLastSync(sourceId, System.currentTimeMillis())
+            val remote = (fetched as ProviderResult.Success).value
+            // 拉到课表之后的这一段不许被取消（不变量 10）：在设置里点了同步就离开，页面的协程会被取消，
+            // 课表或总周数写进去了，提醒和小组件却还是旧的，下次同步没有变化也补不回来。
+            withContext(NonCancellable) {
+                db.sources().updateAuthState(sourceId, AuthState.CONNECTED.name)
+                db.sources().updateLastSync(sourceId, System.currentTimeMillis())
 
-            // 周次判断吃 totalWeeks：课表本身没变、但总周数不够时，照样得把周数顶上去，后处理也照样要走。
-            val weeksGrown = growTotalWeeks(remote)
-            val outcome = writer.commit(remote)
-            if (outcome is SyncOutcome.Applied || weeksGrown) postCommit.onScheduleChanged()
-            outcome
+                // 周次判断吃 totalWeeks：课表本身没变、但总周数不够时，照样得把周数顶上去，后处理也照样要走。
+                val weeksGrown = growTotalWeeks(remote)
+                val outcome = writer.commit(remote)
+                if (outcome is SyncOutcome.Applied || weeksGrown) postCommit.onScheduleChanged()
+                outcome
+            }
         }
     }
 

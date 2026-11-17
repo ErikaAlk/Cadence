@@ -37,6 +37,7 @@ data class CadenceSettings(
      * 得用户自己点头。关着的时候一个字节都不发。
      */
     val keepAliveEnabled: Boolean = false,
+    val campusCardAutoCode: Boolean = false,
     val couple: CoupleSettings = CoupleSettings(),
 )
 
@@ -92,6 +93,7 @@ class SettingsStore(private val context: Context) {
             punctualReminders = p[KEY_PUNCTUAL] ?: true,
             semesterConfirmed = p[KEY_SEMESTER_CONFIRMED] ?: false,
             keepAliveEnabled = p[KEY_KEEP_ALIVE] ?: false,
+            campusCardAutoCode = p[KEY_CARD_AUTO_CODE] ?: false,
             couple = CoupleSettings(
                 webdavUser = p[KEY_COUPLE_USER].orEmpty(),
                 slot = if (p[KEY_COUPLE_SLOT] == 2) 2 else 1,
@@ -125,6 +127,8 @@ class SettingsStore(private val context: Context) {
 
     suspend fun setKeepAliveEnabled(enabled: Boolean) =
         edit { it[KEY_KEEP_ALIVE] = enabled }
+
+    suspend fun setCampusCardAutoCode(enabled: Boolean) = edit { it[KEY_CARD_AUTO_CODE] = enabled }
 
     suspend fun setCoupleAccount(user: String, slot: Int, myName: String) = edit {
         it[KEY_COUPLE_USER] = user
@@ -165,6 +169,7 @@ class SettingsStore(private val context: Context) {
         val KEY_PUNCTUAL = booleanPreferencesKey("punctual_reminders")
         val KEY_SEMESTER_CONFIRMED = booleanPreferencesKey("semester_confirmed")
         val KEY_KEEP_ALIVE = booleanPreferencesKey("keep_alive_enabled")
+        val KEY_CARD_AUTO_CODE = booleanPreferencesKey("campus_card_auto_code")
         val KEY_COUPLE_USER = stringPreferencesKey("couple_webdav_user")
         val KEY_COUPLE_SLOT = intPreferencesKey("couple_slot")
         val KEY_COUPLE_MY_NAME = stringPreferencesKey("couple_my_name")

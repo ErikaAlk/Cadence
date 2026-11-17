@@ -9,6 +9,8 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import click.erikaalk.cadence.designsystem.CadenceTheme
 import click.erikaalk.cadence.graph
 import click.erikaalk.cadence.model.AuthState
 import kotlinx.coroutines.CoroutineScope
@@ -16,10 +18,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import java.net.URI
 
-/**
- * 教务登录。**用户在学校自己的页面上登录，Cadence 不碰账号密码**，
- * 登录完成后只取走后续同步真正需要的 cookie。
- */
+/** 学校账号登录与教务网页认证入口。 */
 class LoginActivity : ComponentActivity() {
 
     private lateinit var webView: WebView
@@ -35,6 +34,18 @@ class LoginActivity : ComponentActivity() {
         }
 
         if (intent.getBooleanExtra(EXTRA_FRESH, false)) clearCookies()
+
+        if (provider.account != null) {
+            setContent {
+                CadenceTheme {
+                    AccountLoginScreen(providerId, onBack = { finish() }, onConnected = {
+                        setResult(Activity.RESULT_OK)
+                        finish()
+                    })
+                }
+            }
+            return
+        }
 
         webView = WebView(this).apply {
             settings.javaScriptEnabled = true
