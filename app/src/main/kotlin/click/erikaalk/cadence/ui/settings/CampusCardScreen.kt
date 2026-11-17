@@ -15,6 +15,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import click.erikaalk.cadence.designsystem.CadencePadding
 import click.erikaalk.cadence.designsystem.component.*
 import click.erikaalk.cadence.graph
 import click.erikaalk.cadence.provider.*
@@ -142,8 +143,8 @@ private fun PaymentCodeDialog(sourceId: String, onDismiss: () -> Unit) {
                     bitmap?.let { Image(it, contentDescription = "校园卡付款二维码", modifier = Modifier.fillMaxSize()) }
                         ?: CadenceText(if (loading) "正在获取付款码…" else error.orEmpty(), maxLines = 4)
                 }
+                Spacer(Modifier.height(CadencePadding.card))
                 CoButton("刷新付款码", enabled = !loading, onClick = { refresh++ })
-                CadenceFooter("付款码可用于校园卡扣款，请仅向收款设备出示。展示一分钟或离开应用后收起。")
             }
         },
     )
