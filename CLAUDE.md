@@ -51,7 +51,7 @@ Cadence = 极简、无广告、local-first 的大学课表 App。教务系统只
 8. **weeks 是任意周次集合**（`WeekSet`，内部位集），不是 startWeek+endWeek。
 
 9. **学校账号密码仅经设备 Keystore AES-GCM 加密保存在本机**，用于移动端接口自动登录；
-   Cookie、token 同样加密保存。系统备份与设备迁移排除整个认证文件，退出登录删除账号密码与会话。
+   Cookie、token 同样加密保存。用户开启云端备份时，这些凭据随备份用恢复密钥整体加密；未完成的充值请求不进备份。系统备份与设备迁移排除整个认证文件，退出登录删除账号密码与会话。
    日志里**永不**出现 Cookie / token / 完整认证 header。`ProviderLog` 已做脱敏，走它。
 
 10b. **开学日期是猜的，直到用户确认**。首次启动只能拿"安装当周的周一"当开学日期，
@@ -182,7 +182,7 @@ BroadcastReceiver 都能直接 `applicationContext.graph` 拿到，够用且没�
   所以 `.claude/worktrees/<名字>/` 里的 worktree 也能构建；找不到会直接报错说放哪。
 - **compileSdk 37 / targetSdk 36 / minSdk 26**。compileSdk 跟设计库；targetSdk 没动，行为变更另议。
 - 连着的测试机是 **PJZ110（一加 Ace 3 Pro）**，2026-08 时是 ColorOS 16 / Android 16，现在是 ColorOS 17 / Android 17；
-  设计库的系统材质只有它上面看得到（模拟器上全是回退实色）。
+  ColorOS 材质只有它上面看得到（模拟器上全是回退实色）。材质由设计库按机型选，小米 / 红米是澎湃玻璃。
   `adb` 在 `%LOCALAPPDATA%\Android\Sdk\platform-tools\adb.exe`，不在 PATH。
 - **Git Bash 会把 `adb` 的设备侧路径当本地路径转换掉**：
   `adb shell pm install /data/local/tmp/x.apk` 会变成 `C:/Program Files/...`，
