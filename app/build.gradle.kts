@@ -41,6 +41,7 @@ android {
 }
 
 dependencies {
+    implementation("click.erikaalk.backup:sdk:0.1.0")
     implementation(project(":core:model"))
     implementation(project(":core:domain"))
     implementation(project(":core:data"))

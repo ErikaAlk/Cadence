@@ -14,7 +14,7 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 /**
- * 学校账号密码经设备 Keystore 加密保存在本机，不进入系统备份。
+ * 学校账号密码经设备 Keystore 加密保存在本机，不进入系统备份；用户开启云端备份时随备份整体加密。
  *
  * [putSecret] 保存情侣课表的 WebDAV 应用密码，每次请求都需要发送。
  * 存储内容仅限网盘的**应用密码**
@@ -22,7 +22,7 @@ import javax.crypto.spec.GCMParameterSpec
  *
  * 用 Android Keystore 里的 AES-GCM 密钥加密后再写进 SharedPreferences：
  * Jetpack Security（EncryptedSharedPreferences）已经废弃了，官方现在的建议就是自己走 Keystore。
- * 密钥不出 Keystore，App 卸载即失效——这正是我们想要的，重装就该重新登录。
+ * 设备密钥保存在 Keystore；云端备份在本机解密凭据后整体加密，恢复时使用新的设备密钥重新加密。
  */
 class AuthStore(context: Context) {
 
@@ -62,7 +62,7 @@ class AuthStore(context: Context) {
     }
 
     fun rechargeAttempt(sourceId: String, accountKey: String): RechargeAttempt? {
-        val value = prefs.getString("recharge_${sourceId}_$accountKey", null) ?: return null
+        val value = prefs.getString(rechargeKey(sourceId, accountKey), null) ?: return null
         val json = JSONObject(decrypt(value))
         return RechargeAttempt(json.getLong("amount"), json.getLong("createdAt"), json.optString("url").takeIf { it.isNotBlank() })
     }
@@ -70,11 +70,11 @@ class AuthStore(context: Context) {
     fun saveRechargeAttempt(sourceId: String, accountKey: String, attempt: RechargeAttempt) {
         val value = JSONObject().put("amount", attempt.amountMinor).put("createdAt", attempt.createdAt)
         attempt.url?.let { value.put("url", it) }
-        check(prefs.edit().putString("recharge_${sourceId}_$accountKey", encrypt(value.toString())).commit()) { "保存充值请求失败" }
+        check(prefs.edit().putString(rechargeKey(sourceId, accountKey), encrypt(value.toString())).commit()) { "保存充值请求失败" }
     }
 
     fun clearRechargeAttempt(sourceId: String, accountKey: String) {
-        check(prefs.edit().remove("recharge_${sourceId}_$accountKey").commit()) { "清除充值请求失败" }
+        check(prefs.edit().remove(rechargeKey(sourceId, accountKey)).commit()) { "清除充值请求失败" }
     }
 
     fun saveCredentials(sourceId: String, username: String, password: String) {
@@ -103,6 +103,21 @@ class AuthStore(context: Context) {
 
     fun clearSecret(key: String) {
         prefs.edit().remove(secretPrefKey(key)).apply()
+    }
+
+    /** 未完成的充值只对本机有效：不进备份，恢复时也保留本机的，免得旧的支付请求被带回来。 */
+    fun exportForCloudBackup(): JSONObject = JSONObject().apply {
+        prefs.all.toSortedMap().filterKeys { !it.startsWith(RECHARGE_PREFIX) }.forEach { (name, value) -> put(name, decrypt(value as String)) }
+    }
+
+    fun restoreFromCloudBackup(values: JSONObject) {
+        val editor = prefs.edit()
+        prefs.all.keys.filterNot { it.startsWith(RECHARGE_PREFIX) }.forEach(editor::remove)
+        values.keys().forEach { name ->
+            require(BACKUP_PREFIXES.any(name::startsWith)) { "认证信息格式不受支持" }
+            editor.putString(name, encrypt(values.getString(name)))
+        }
+        check(editor.commit()) { "恢复认证信息失败" }
     }
 
     // ── 加解密 ──────────────────────────────────────────────
@@ -143,10 +158,11 @@ class AuthStore(context: Context) {
         return generator.generateKey()
     }
 
-    private fun key(sourceId: String) = "session_$sourceId"
-    private fun credentialsKey(sourceId: String) = "credentials_$sourceId"
+    private fun key(sourceId: String) = "$SESSION_PREFIX$sourceId"
+    private fun credentialsKey(sourceId: String) = "$CREDENTIALS_PREFIX$sourceId"
+    private fun rechargeKey(sourceId: String, accountKey: String) = "$RECHARGE_PREFIX${sourceId}_$accountKey"
 
-    private fun secretPrefKey(name: String) = "secret_$name"
+    private fun secretPrefKey(name: String) = "$SECRET_PREFIX$name"
 
     private fun JSONObject?.toMap(): Map<String, String> {
         if (this == null) return emptyMap()
@@ -157,6 +173,11 @@ class AuthStore(context: Context) {
 
     private companion object {
         const val PREFS = "cadence_auth"
+        const val SESSION_PREFIX = "session_"
+        const val CREDENTIALS_PREFIX = "credentials_"
+        const val SECRET_PREFIX = "secret_"
+        const val RECHARGE_PREFIX = "recharge_"
+        val BACKUP_PREFIXES = listOf(SESSION_PREFIX, CREDENTIALS_PREFIX, SECRET_PREFIX)
         const val KEYSTORE = "AndroidKeyStore"
         const val ALIAS = "cadence_auth_key"
         const val TRANSFORMATION = "AES/GCM/NoPadding"

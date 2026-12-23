@@ -51,7 +51,7 @@ Cadence = 极简、无广告、local-first 的大学课表 App。教务系统只
 8. **weeks 是任意周次集合**（`WeekSet`，内部位集），不是 startWeek+endWeek。
 
 9. **学校账号密码仅经设备 Keystore AES-GCM 加密保存在本机**，用于移动端接口自动登录；
-   Cookie、token 同样加密保存。系统备份与设备迁移排除整个认证文件，退出登录删除账号密码与会话。
+   Cookie、token 同样加密保存。用户开启云端备份时，这些凭据随备份用恢复密钥整体加密；未完成的充值请求不进备份。系统备份与设备迁移排除整个认证文件，退出登录删除账号密码与会话。
    日志里**永不**出现 Cookie / token / 完整认证 header。`ProviderLog` 已做脱敏，走它。
 
 10b. **开学日期是猜的，直到用户确认**。首次启动只能拿"安装当周的周一"当开学日期，
@@ -182,7 +182,7 @@ BroadcastReceiver 都能直接 `applicationContext.graph` 拿到，够用且没�
   所以 `.claude/worktrees/<名字>/` 里的 worktree 也能构建；找不到会直接报错说放哪。
 - **compileSdk 37 / targetSdk 36 / minSdk 26**。compileSdk 跟设计库；targetSdk 没动，行为变更另议。
 - 连着的测试机是 **PJZ110（一加 Ace 3 Pro）**，2026-08 时是 ColorOS 16 / Android 16，现在是 ColorOS 17 / Android 17；
-  设计库的系统材质只有它上面看得到（模拟器上全是回退实色）。
+  ColorOS 材质只有它上面看得到（模拟器上全是回退实色）。材质由设计库按机型选，小米 / 红米是澎湃玻璃。
   `adb` 在 `%LOCALAPPDATA%\Android\Sdk\platform-tools\adb.exe`，不在 PATH。
 - **Git Bash 会把 `adb` 的设备侧路径当本地路径转换掉**：
   `adb shell pm install /data/local/tmp/x.apk` 会变成 `C:/Program Files/...`，
@@ -194,8 +194,7 @@ BroadcastReceiver 都能直接 `applicationContext.graph` 拿到，够用且没�
   对照时用 debug 密钥临时签 release（`-Pandroid.injected.signing.store.file=<~/.android/debug.keystore>`、
   口令和别名都是 `android` / `androiddebugkey`），签名相同能直接覆盖装、数据不丢；
   装完 `adb shell cmd package compile -m speed-profile -f click.erikaalk.cadence` 模拟商店装完的状态。
-  `assembleRelease` 目前会被 lintVital 拦下（`data_extraction_rules.xml` 排除的 `cadence_auth.xml`
-  不在包含路径里，早就有的问题），测性能时加 `-x lintVitalAnalyzeRelease -x lintVitalReportRelease -x lintVitalRelease`。
+  `assembleRelease` 的 lintVital 正常运行；系统设备迁移包含业务设置并排除设备密钥绑定的 `cadence_auth.xml`。
   帧数据用 Perfetto 录（`atrace_apps: "click.erikaalk.cadence"`），`dumpsys gfxinfo` 分不清卡在哪一步。
 
 ## 四、兰大教务：实测事实（2026-08-28）
