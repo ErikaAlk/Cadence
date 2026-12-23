@@ -194,8 +194,7 @@ BroadcastReceiver 都能直接 `applicationContext.graph` 拿到，够用且没�
   对照时用 debug 密钥临时签 release（`-Pandroid.injected.signing.store.file=<~/.android/debug.keystore>`、
   口令和别名都是 `android` / `androiddebugkey`），签名相同能直接覆盖装、数据不丢；
   装完 `adb shell cmd package compile -m speed-profile -f click.erikaalk.cadence` 模拟商店装完的状态。
-  `assembleRelease` 目前会被 lintVital 拦下（`data_extraction_rules.xml` 排除的 `cadence_auth.xml`
-  不在包含路径里，早就有的问题），测性能时加 `-x lintVitalAnalyzeRelease -x lintVitalReportRelease -x lintVitalRelease`。
+  `assembleRelease` 的 lintVital 正常运行；系统设备迁移包含业务设置并排除设备密钥绑定的 `cadence_auth.xml`。
   帧数据用 Perfetto 录（`atrace_apps: "click.erikaalk.cadence"`），`dumpsys gfxinfo` 分不清卡在哪一步。
 
 ## 四、兰大教务：实测事实（2026-08-28）

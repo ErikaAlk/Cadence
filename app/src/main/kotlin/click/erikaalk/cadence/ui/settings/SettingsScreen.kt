@@ -133,6 +133,9 @@ fun SettingsScreen(
         bottomExtra = bottomExtra,
     ) { padding ->
         Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(padding)) {
+            CardGroup {
+                row { p -> CoListItem("云端备份", p, trailing = CoTrailing.Arrow, onClick = { click.erikaalk.backup.CloudBackup.open(context) }) }
+            }
             // ── 课表来源 ──
             val schoolSources = sources.filter { it.sourceType == SourceType.SCHOOL }
             CardGroup(

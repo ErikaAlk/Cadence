@@ -171,12 +171,25 @@ class CadenceGraph(private val app: Application) {
 
 class CadenceApp : Application() {
 
+    override fun attachBaseContext(base: Context) {
+        super.attachBaseContext(base)
+        click.erikaalk.backup.CloudBackup.install(base, object : click.erikaalk.backup.BackupHooks {
+            override fun includePreference(name: String, key: String) = name != "cadence_auth"
+            override fun exportSecrets(context: Context) = click.erikaalk.cadence.data.AuthStore(context).exportForCloudBackup()
+            override fun importSecrets(context: Context, secrets: org.json.JSONObject) {
+                click.erikaalk.cadence.data.AuthStore(context).restoreFromCloudBackup(secrets)
+            }
+        })
+    }
+
     lateinit var graph: CadenceGraph
         private set
 
     override fun onCreate() {
         super.onCreate()
+        if (click.erikaalk.backup.CloudBackup.current().isRecoveryProcess) return
         graph = CadenceGraph(this)
+        click.erikaalk.backup.CloudBackup.current().start()
 
         // 日志出口带脱敏，Provider 层不许直接用 Log
         // 页面副本只在 debug 构建里留，给「解析诊断」导出用（页面里有学号姓名）
@@ -192,6 +205,8 @@ class CadenceApp : Application() {
             graph.bootstrap()
             graph.reminders.reschedule()
             ForegroundSync.cancelLegacyDailySync(this@CadenceApp)
+            if (click.erikaalk.backup.CloudBackup.current().let { it.wasRestored || it.wasCancelled }) graph.postCommit.onScheduleChanged()
+            click.erikaalk.backup.CloudBackup.current().finishRestore()
         }
     }
 
