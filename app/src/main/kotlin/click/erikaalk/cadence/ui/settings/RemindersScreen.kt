@@ -53,6 +53,8 @@ fun RemindersScreen(onBack: () -> Unit) {
         scope.launch {
             block()
             graph.reminders.reschedule()
+            // 「下一节课」小组件的倒计时跟着这几个开关走
+            graph.postCommit.refreshWidgets()
         }
     }
 

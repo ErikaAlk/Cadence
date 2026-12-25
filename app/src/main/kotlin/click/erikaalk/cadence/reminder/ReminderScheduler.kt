@@ -9,13 +9,17 @@ import android.os.Build
 import android.util.Log
 import click.erikaalk.cadence.CadenceGraph
 import click.erikaalk.cadence.MainActivity
+import click.erikaalk.cadence.data.CadenceSettings
 import click.erikaalk.cadence.domain.ReminderPlanner
 import click.erikaalk.cadence.graph
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.time.LocalDateTime
 import java.time.ZoneId
+import java.time.temporal.ChronoUnit
 
 /**
  * 上课提醒的调度。
@@ -34,6 +38,9 @@ class ReminderScheduler(
     private val livePresenter by lazy { LiveUpdatePresenter(context) }
     private val standardPresenter by lazy { StandardNotificationPresenter(context) }
 
+    /** 同步、改设置、闹钟会同时触发重排。排队执行，先开始的那次不会用旧课表盖掉后一次的结果。 */
+    private val lock = Mutex()
+
     /**
      * 当前该用哪个展示通道。
      *
@@ -42,24 +49,23 @@ class ReminderScheduler(
      * 拿它当门槛只会让首次安装、系统还没给应用记上这条设置时白白退回兜底。
      * 那个查询留给设置页显示状态用。
      */
-    suspend fun presenter(): ReminderPresenter {
-        val settings = graph.settings.current()
-        return if (settings.liveUpdateEnabled && Build.VERSION.SDK_INT >= LiveUpdatePresenter.LIVE_UPDATE_SDK) {
+    private fun presenter(settings: CadenceSettings): ReminderPresenter =
+        if (settings.liveUpdateEnabled && Build.VERSION.SDK_INT >= LiveUpdatePresenter.LIVE_UPDATE_SDK) {
             livePresenter
         } else {
             standardPresenter
         }
-    }
 
     /**
      * 重新计算并排下一次唤醒。课表一变、设置一变、开机、改时间，都要调这个。
+     * 返回此刻有没有提醒在显示。
      */
-    suspend fun reschedule() {
+    suspend fun reschedule(): Boolean = lock.withLock {
         val settings = graph.settings.current()
         if (!settings.remindersEnabled) {
             clearAll()
             cancelAlarm()
-            return
+            return@withLock false
         }
 
         val resolver = graph.repository.currentResolver()
@@ -67,14 +73,13 @@ class ReminderScheduler(
 
         val active = ReminderPlanner.activeReminderAt(resolver, now)
         if (active != null) {
-            presenter().show(active, now)
+            presenter(settings).show(active, now, settings.punctualReminders)
         } else {
             clearAll()
         }
 
-        // 下一次唤醒：正在显示时定期刷新胶囊里的"还有几分钟"和进度条，否则等下一条提醒开始。
-        // 两种唤醒都用同一档精度：以前刷新走普通精确闹钟，ColorOS 给它加约 75% 的窗口，
-        // 结果胶囊上的分钟数 15 分钟不动、上课了还挂着"0 min"——那就是这次改掉的病。
+        // 下一次唤醒：正在显示时定期刷新胶囊里的剩余分钟和进度条，否则等下一条提醒开始。
+        // 两种唤醒都用同一档精度：普通精确闹钟会被 ColorOS 加上约 75% 的窗口。
         val wake = nextWake(
             now,
             activeHideAt = active?.hideAt,
@@ -86,6 +91,7 @@ class ReminderScheduler(
         } else {
             cancelAlarm()
         }
+        active != null
     }
 
     private fun clearAll() {
@@ -164,12 +170,13 @@ internal data class Wake(val at: LocalDateTime, val punctual: Boolean)
 /**
  * 正在显示提醒时多久刷一次胶囊。
  *
- * - 走 `setAlarmClock` 时 5 分钟：它不受打盹限制，OEM 也必须准点。
+ * - 走 `setAlarmClock` 时每到整分钟刷一次：它不受打盹限制，OEM 也必须准点。
+ *   胶囊里的剩余分钟是固定文字，不逐分钟刷就会落后。
  * - 退回 `setExactAndAllowWhileIdle` 时 10 分钟，**别调小**：系统打盹时这类闹钟
  *   每应用约 9 分钟只放行一次，排得更密会被整体降级成带窗口的不精确闹钟
  *   （真机实测：5 分钟一次时窗口 3 分 45 秒）。
  */
-internal const val REFRESH_PUNCTUAL_MINUTES = 5L
+internal const val REFRESH_PUNCTUAL_MINUTES = 1L
 internal const val REFRESH_IDLE_MINUTES = 10L
 
 /**
@@ -185,8 +192,12 @@ internal fun nextWake(
 ): Wake? {
     val at = when {
         activeHideAt != null -> {
-            val interval = if (punctual) REFRESH_PUNCTUAL_MINUTES else REFRESH_IDLE_MINUTES
-            minOf(now.plusMinutes(interval), activeHideAt)
+            val refreshAt = if (punctual) {
+                now.truncatedTo(ChronoUnit.MINUTES).plusMinutes(REFRESH_PUNCTUAL_MINUTES)
+            } else {
+                now.plusMinutes(REFRESH_IDLE_MINUTES)
+            }
+            minOf(refreshAt, activeHideAt)
         }
         else -> upcomingShowAt
     } ?: return null
@@ -200,7 +211,9 @@ class ReminderReceiver : BroadcastReceiver() {
         val graph = context.graph
         CoroutineScope(Dispatchers.Default).launch {
             try {
-                graph.reminders.reschedule()
+                val showing = graph.reminders.reschedule()
+                // 提醒刚结束就是上课那一刻，「下一节课」小组件要换成再下一节
+                if (!showing) graph.postCommit.refreshWidgets()
             } finally {
                 pending.finish()
             }
@@ -211,6 +224,8 @@ class ReminderReceiver : BroadcastReceiver() {
 /** 开机、更新、改时间之后闹钟会丢，重排一次。 */
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        // 这个接收器是导出的，别的应用能直接发 Intent 过来，只认清单里声明的系统广播
+        if (intent.action !in SYSTEM_ACTIONS) return
         val pending = goAsync()
         val graph = context.graph
         CoroutineScope(Dispatchers.Default).launch {
@@ -222,5 +237,14 @@ class BootReceiver : BroadcastReceiver() {
                 pending.finish()
             }
         }
+    }
+
+    private companion object {
+        val SYSTEM_ACTIONS = setOf(
+            Intent.ACTION_BOOT_COMPLETED,
+            Intent.ACTION_MY_PACKAGE_REPLACED,
+            Intent.ACTION_TIME_CHANGED,
+            Intent.ACTION_TIMEZONE_CHANGED,
+        )
     }
 }

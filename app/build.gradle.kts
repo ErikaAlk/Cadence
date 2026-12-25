@@ -35,6 +35,11 @@ android {
         buildConfig = true
     }
 
+    lint {
+        // local.properties 里的 sdk.dir 就用「C:/…」这种写法，见 CLAUDE.md「环境坑」
+        disable += "PropertyEscape"
+    }
+
     packaging {
         resources { excludes += "/META-INF/{AL2.0,LGPL2.1}" }
     }

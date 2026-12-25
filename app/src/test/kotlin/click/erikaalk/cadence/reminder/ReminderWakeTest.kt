@@ -16,15 +16,15 @@ class ReminderWakeTest {
     private val classStart = LocalDateTime.of(2026, 9, 2, 14, 30)
 
     @Test
-    fun `显示期间每 5 分钟刷新，而且刷新也是准点闹钟`() {
-        val wake = nextWake(now, activeHideAt = classStart, upcomingShowAt = null, punctual = true)
-        assertEquals(now.plusMinutes(5), wake?.at)
+    fun `显示期间每到整分钟刷新，而且刷新也是准点闹钟`() {
+        val wake = nextWake(now.plusSeconds(20), activeHideAt = classStart, upcomingShowAt = null, punctual = true)
+        assertEquals(now.plusMinutes(1), wake?.at)
         assertTrue("刷新必须走 setAlarmClock，否则 ColorOS 会给它加窗口", wake!!.punctual)
     }
 
     @Test
     fun `刷新不越过上课那一刻`() {
-        val wake = nextWake(now.plusMinutes(27), activeHideAt = classStart, upcomingShowAt = null, punctual = true)
+        val wake = nextWake(now.plusMinutes(29).plusSeconds(1), activeHideAt = classStart, upcomingShowAt = null, punctual = true)
         assertEquals(classStart, wake?.at)
     }
 
@@ -46,6 +46,19 @@ class ReminderWakeTest {
     @Test
     fun `没有任何提醒时不排闹钟`() {
         assertNull(nextWake(now, activeHideAt = null, upcomingShowAt = null, punctual = true))
+    }
+
+    @Test
+    fun `闹钟晚到一点，胶囊上的分钟数不会少一分钟`() {
+        assertEquals("30 min", chipText(now, classStart, punctual = true))
+        assertEquals("30 min", chipText(now.plusNanos(300_000_000), classStart, punctual = true))
+        assertEquals("29 min", chipText(now.plusMinutes(1), classStart, punctual = true))
+        assertEquals("1 min", chipText(classStart.minusSeconds(1), classStart, punctual = true))
+    }
+
+    @Test
+    fun `不能准时刷新时胶囊写上课时间`() {
+        assertEquals("14:30", chipText(now, classStart, punctual = false))
     }
 
     @Test

@@ -13,6 +13,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -62,11 +63,11 @@ private const val MAX_WEEK = 60
 
 private class SessionDraftState {
     var day by mutableStateOf(DayOfWeek.MONDAY)
-    var start by mutableStateOf(1)
-    var end by mutableStateOf(2)
+    var start by mutableIntStateOf(1)
+    var end by mutableIntStateOf(2)
     var mode by mutableStateOf(WeekMode.EVERY)
-    var fromWeek by mutableStateOf(1)
-    var toWeek by mutableStateOf(16)
+    var fromWeek by mutableIntStateOf(1)
+    var toWeek by mutableIntStateOf(16)
     var custom by mutableStateOf("")
     /** 周次选出来是空的。自定义时写在输入框下面，单双周时写在这次上课那张卡下面。 */
     var weeksError by mutableStateOf<String?>(null)

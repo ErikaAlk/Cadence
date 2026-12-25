@@ -4,9 +4,6 @@
     <string name="permission_read_campus_desc">读取校园卡的逐笔交易金额、时间、商户和交易编号，用于自动记账</string>
     <string name="app_name">Cadence</string>
 
-    <string name="tab_timetable">课表</string>
-    <string name="tab_settings">设置</string>
-
     <string name="login_title">登录</string>
 
     <string name="widget_next_class">下一节课</string>
@@ -14,7 +11,7 @@
 
     <string name="widget_preview_course">理论力学</string>
     <string name="widget_preview_when">14:30 · 天山堂 A110</string>
-    <string name="widget_preview_remaining">还有 30 分钟</string>
+    <string name="widget_preview_remaining">还有 30:00</string>
     <string name="widget_preview_day">周三 · 第 3 周</string>
     <string name="widget_preview_row_one">08:30  理论力学  A110</string>
     <string name="widget_preview_row_two">10:30  热力学  A601</string>
