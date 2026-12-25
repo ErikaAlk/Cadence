@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 小组件上的剩余时间由系统走时，不用唤醒 App。颜色和 GlanceTheme 的 onSurfaceVariant 是同一个资源，字号是页脚那一档 -->
+<Chronometer xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_countdown"
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:countDown="true"
+    android:maxLines="1"
+    android:textColor="@color/glance_colorOnSurfaceVariant"
+    android:textSize="12sp" />

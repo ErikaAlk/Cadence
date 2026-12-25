@@ -1,10 +1,17 @@
 package click.erikaalk.cadence.widget
 
+import android.annotation.SuppressLint
 import android.content.Context
+import android.os.SystemClock
+import android.widget.RemoteViews
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
 import androidx.glance.GlanceTheme
 import androidx.glance.action.clickable
+import androidx.glance.appwidget.AndroidRemoteViews
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.GlanceAppWidgetReceiver
 import androidx.glance.action.actionStartActivity
@@ -30,8 +37,11 @@ import click.erikaalk.coloroskit.tokens.CoTokens
 import click.erikaalk.cadence.domain.ActiveSessionResolver
 import click.erikaalk.cadence.domain.ScheduledClass
 import click.erikaalk.cadence.graph
-import click.erikaalk.cadence.reminder.remainingText
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
+import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 private val TIME = DateTimeFormatter.ofPattern("HH:mm")
@@ -43,6 +53,7 @@ private val DAY_NAMES = listOf("周一", "周二", "周三", "周四", "周五",
  * Glance 1.2.0 的 `ColorProvider` 只有「单色」和「资源」两个工厂，没有 day/night 版，
  * 所以走颜色资源，深浅由 `values-night` 切。值是设计库 token 的镜像，改一处要改两处。
  */
+@SuppressLint("RestrictedApi")
 private val accentText = ColorProvider(R.color.widget_accent)
 
 /**
@@ -51,10 +62,41 @@ private val accentText = ColorProvider(R.color.widget_accent)
 private suspend fun resolverOf(context: Context): ActiveSessionResolver =
     context.graph.repository.currentResolver()
 
+// ── 刷新 ────────────────────────────────────────────────────
+
+/** 要求刷新的次数，变一次就重新读一遍课表。 */
+private val refreshRequests = MutableStateFlow(0)
+
+/** 课表、设置或时间变了，在 `updateAll` 之前调，两个小组件都会重新读数据。 */
+fun requestWidgetReload() {
+    refreshRequests.update { it + 1 }
+}
+
+/**
+ * 小组件当前该画的数据。Glance 画完之后会话还会留几十秒，这期间 `updateAll` 只重组、
+ * 不重跑 `provideGlance`，所以数据要在组合里跟着 [refreshRequests] 重新读。
+ * [first] 是会话开始时读的，[firstRequest] 是读它之前的刷新次数。
+ */
+@androidx.compose.runtime.Composable
+private fun <T> latest(first: T, firstRequest: Int, load: suspend () -> T): T {
+    val request by refreshRequests.collectAsState()
+    val data by produceState(first, request) {
+        if (request != firstRequest) value = load()
+    }
+    return data
+}
+
 // ── 下一节课 ────────────────────────────────────────────────
 
+private class NextClassContent(
+    val next: ScheduledClass?,
+    val current: ScheduledClass?,
+    val tomorrow: Boolean,
+    val countdown: RemoteViews?,
+)
+
 class NextClassWidget : GlanceAppWidget() {
-    override suspend fun provideGlance(context: Context, id: GlanceId) {
+    private suspend fun load(context: Context): NextClassContent {
         val resolver = resolverOf(context)
         val now = LocalDateTime.now()
         // 今天的课上完了（或者本来就没课）就看明天
@@ -63,8 +105,21 @@ class NextClassWidget : GlanceAppWidget() {
         val classes = resolver.classesOn(day)
         val next = classes.firstOrNull { it.start.isAfter(now) }
         val current = classes.firstOrNull { it.isRunningAt(now) }
+        // 倒计时走到上课那一刻要换成下一节，靠准点的提醒闹钟来刷新；没有它就只写上课时间
+        val settings = context.graph.settings.current()
+        val countdown = next?.takeIf { !tomorrow && settings.remindersEnabled && settings.punctualReminders }
+            ?.let { countdownViews(context, it.start) }
+        return NextClassContent(next, current, tomorrow, countdown)
+    }
+
+    override suspend fun provideGlance(context: Context, id: GlanceId) {
+        val request = refreshRequests.value
+        val first = load(context)
 
         provideContent {
+            val content = latest(first, request) { load(context) }
+            val next = content.next
+            val current = content.current
             GlanceTheme {
                 Column(
                     GlanceModifier
@@ -75,10 +130,10 @@ class NextClassWidget : GlanceAppWidget() {
                         .clickable(actionStartActivity<MainActivity>()),
                 ) {
                     when {
-                        tomorrow && next != null -> ClassLine(next, now, prefix = "明天")
-                        tomorrow -> Placeholder("明天无课程")
-                        next != null -> ClassLine(next, now, prefix = null)
-                        current != null -> ClassLine(current, now, prefix = "进行中")
+                        content.tomorrow && next != null -> ClassLine(next, prefix = "明天")
+                        content.tomorrow -> Placeholder("明天无课程")
+                        next != null -> ClassLine(next, prefix = null, countdown = content.countdown)
+                        current != null -> ClassLine(current, prefix = "进行中")
                     }
                 }
             }
@@ -86,8 +141,17 @@ class NextClassWidget : GlanceAppWidget() {
     }
 }
 
+/** 到 [start] 的倒计时。系统自己走时，小组件不刷新它也准。 */
+private fun countdownViews(context: Context, start: LocalDateTime): RemoteViews {
+    val startMillis = start.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+    val base = SystemClock.elapsedRealtime() + startMillis - System.currentTimeMillis()
+    return RemoteViews(context.packageName, R.layout.widget_countdown).apply {
+        setChronometer(R.id.widget_countdown, base, "还有 %s", true)
+    }
+}
+
 @androidx.compose.runtime.Composable
-private fun ClassLine(target: ScheduledClass, now: LocalDateTime, prefix: String?) {
+private fun ClassLine(target: ScheduledClass, prefix: String?, countdown: RemoteViews? = null) {
     Column {
         if (prefix != null) {
             Text(
@@ -126,15 +190,7 @@ private fun ClassLine(target: ScheduledClass, now: LocalDateTime, prefix: String
                 )
             }
         }
-        if (prefix == null) {
-            Text(
-                remainingText(now, target.start),
-                style = TextStyle(
-                    color = GlanceTheme.colors.onSurfaceVariant,
-                    fontSize = CadenceType.caption.fontSize,
-                ),
-            )
-        }
+        if (countdown != null) AndroidRemoteViews(countdown)
     }
 }
 
@@ -155,17 +211,30 @@ class NextClassWidgetReceiver : GlanceAppWidgetReceiver() {
 
 // ── 今日课程 ────────────────────────────────────────────────
 
+private class TodayContent(
+    val now: LocalDateTime,
+    val day: LocalDate,
+    val week: Int?,
+    val classes: List<ScheduledClass>,
+) {
+    val tomorrow: Boolean get() = day != now.toLocalDate()
+}
+
 class TodayWidget : GlanceAppWidget() {
-    override suspend fun provideGlance(context: Context, id: GlanceId) {
+    private suspend fun load(context: Context): TodayContent {
         val resolver = resolverOf(context)
         val now = LocalDateTime.now()
         // 今天的课上完了（或者本来就没课）就换成明天的
         val day = resolver.agendaDayAt(now)
-        val tomorrow = day != now.toLocalDate()
-        val week = resolver.teachingWeekOf(day)
-        val classes = resolver.classesOn(day)
+        return TodayContent(now, day, resolver.teachingWeekOf(day), resolver.classesOn(day))
+    }
+
+    override suspend fun provideGlance(context: Context, id: GlanceId) {
+        val request = refreshRequests.value
+        val first = load(context)
 
         provideContent {
+            val content = latest(first, request) { load(context) }
             GlanceTheme {
                 Column(
                     GlanceModifier
@@ -177,9 +246,9 @@ class TodayWidget : GlanceAppWidget() {
                 ) {
                     Text(
                         buildString {
-                            if (tomorrow) append("明天 · ")
-                            append(DAY_NAMES[day.dayOfWeek.value - 1])
-                            if (week != null) append(" · 第 ").append(week).append(" 周")
+                            if (content.tomorrow) append("明天 · ")
+                            append(DAY_NAMES[content.day.dayOfWeek.value - 1])
+                            content.week?.let { append(" · 第 ").append(it).append(" 周") }
                         },
                         style = TextStyle(
                             color = GlanceTheme.colors.onSurfaceVariant,
@@ -187,10 +256,10 @@ class TodayWidget : GlanceAppWidget() {
                         ),
                     )
                     Spacer(GlanceModifier.height(6.dp()))
-                    if (classes.isEmpty()) {
+                    if (content.classes.isEmpty()) {
                         Placeholder("无课程")
                     } else {
-                        classes.take(MAX_ROWS).forEach { item ->
+                        content.classes.take(MAX_ROWS).forEach { item ->
                             Row(
                                 GlanceModifier.padding(bottom = 4.dp()),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -199,7 +268,7 @@ class TodayWidget : GlanceAppWidget() {
                                     item.start.format(TIME),
                                     style = TextStyle(
                                         // 上过的课退到次级灰，不是只靠颜色——它同时排在更早的位置
-                                        color = if (item.end.isBefore(now)) {
+                                        color = if (item.end.isBefore(content.now)) {
                                             GlanceTheme.colors.onSurfaceVariant
                                         } else {
                                             accentText

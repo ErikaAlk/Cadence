@@ -304,8 +304,9 @@ BroadcastReceiver 都能直接 `applicationContext.graph` 拿到，够用且没�
 4. **ColorOS 会给第三方的 `setExactAndAllowWhileIdle` 加窗口**：约等于剩余时间的 75%，
    打盹时每应用约 9 分钟只放行一次。2026-09-02 真机上的表现：胶囊 15 分钟不刷、
    进度条不动、上课了还挂着「0 min」。所以提醒的**每一次唤醒**（出现、刷新、消失）
-   都走 `setAlarmClock`，刷新间隔 5 分钟；只有用户关了「准点提醒」才退回
-   `setExactAndAllowWhileIdle`，那条路 `REFRESH_IDLE_MINUTES = 10`，**别调小**。
+   都走 `setAlarmClock`，每到整分钟刷一次（胶囊里的 `setShortCriticalText` 是固定文字，系统不替它走时）；
+   只有用户关了「准点提醒」才退回 `setExactAndAllowWhileIdle`，那条路 `REFRESH_IDLE_MINUTES = 10`，**别调小**，
+   胶囊也改写上课时间（`chipText`）。通知必须带 `setOnlyAlertOnce`，否则每分钟响一次。
    另外通知带 `setTimeoutAfter` 到上课那一刻，由系统撤——App 醒不过来也不会挂着。
    精确闹钟靠 `USE_EXACT_ALARM`（13+ 自动授予），不是 `SCHEDULE_EXACT_ALARM`。
 5. **没放开自启动的 App，进程被清掉之后闹钟叫不醒它**。表现是「只有 App 在后台

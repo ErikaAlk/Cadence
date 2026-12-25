@@ -25,7 +25,8 @@ interface ReminderPresenter {
     /** 这台设备/当前设置下能不能用。 */
     fun isAvailable(): Boolean
 
-    fun show(plan: ReminderPlan, now: LocalDateTime)
+    /** [punctual] = 能按分钟准时刷新。做不到时只显示不会过期的内容。 */
+    fun show(plan: ReminderPlan, now: LocalDateTime, punctual: Boolean)
 
     fun clear()
 }
@@ -34,15 +35,15 @@ private val TIME = DateTimeFormatter.ofPattern("HH:mm")
 
 internal const val REMINDER_NOTIFICATION_ID = 1001
 
-internal fun remainingText(now: LocalDateTime, start: LocalDateTime): String {
-    val minutes = Duration.between(now, start).toMinutes().coerceAtLeast(0)
-    return if (minutes >= 60) {
-        val h = minutes / 60
-        val m = minutes % 60
-        if (m == 0L) "还有 ${h}h" else "还有 ${h}h${m}m"
-    } else {
-        "还有 $minutes 分钟"
-    }
+/**
+ * 胶囊里那段固定文字。系统不会替它走时，两次刷新之间一直是同一段字，所以：
+ * - 每分钟准时刷新时写剩余分钟；
+ * - 刷新可能被系统拖后时写上课时间，什么时候看都是对的。
+ */
+internal fun chipText(now: LocalDateTime, start: LocalDateTime, punctual: Boolean): String {
+    if (!punctual) return start.format(TIME)
+    // 不足一分钟按一分钟算：闹钟总会晚到几十毫秒，向下取整的话刚到 14:00 就少算一分钟
+    return Duration.between(now, start).plusMinutes(1).minusNanos(1).toMinutes().toString() + " min"
 }
 
 /**
@@ -84,11 +85,10 @@ class LiveUpdatePresenter(private val context: Context) : ReminderPresenter {
         return manager.canPostPromotedNotifications()
     }
 
-    override fun show(plan: ReminderPlan, now: LocalDateTime) {
+    override fun show(plan: ReminderPlan, now: LocalDateTime, punctual: Boolean) {
         if (Build.VERSION.SDK_INT < LIVE_UPDATE_SDK) return
         val target = plan.target
         val startMillis = target.start.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
-        val minutesLeft = Duration.between(now, target.start).toMinutes().coerceAtLeast(0)
 
         val extras = Bundle().apply { putBoolean(EXTRA_REQUEST_PROMOTED_ONGOING, true) }
 
@@ -102,9 +102,9 @@ class LiveUpdatePresenter(private val context: Context) : ReminderPresenter {
             .setShowWhen(true)
             .setUsesChronometer(true)
             .setChronometerCountDown(true)
-            // 胶囊里只放"图标 + 剩余分钟"。这是个静态字串，靠 ReminderScheduler 每 5 分钟刷一次；
-            // 不设它的话 AOSP 会在胶囊里画 when 的倒计时，ColorOS 认不认还没在真机上验过。
-            .setShortCriticalText(minutesLeft.toString() + " min")
+            // 每分钟更新同一条通知，只在第一次出现时响
+            .setOnlyAlertOnce(true)
+            .setShortCriticalText(chipText(now, target.start, punctual))
             // 流体云要在锁屏上也能看见，所以必须 PUBLIC
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setContentIntent(contentIntent(context))
@@ -148,15 +148,17 @@ class StandardNotificationPresenter(private val context: Context) : ReminderPres
 
     override fun isAvailable(): Boolean = true
 
-    override fun show(plan: ReminderPlan, now: LocalDateTime) {
+    override fun show(plan: ReminderPlan, now: LocalDateTime, punctual: Boolean) {
         val target = plan.target
         val startMillis = target.start.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
 
         val notification = NotificationCompat.Builder(context, CadenceApp.CHANNEL_REMINDER)
             .setSmallIcon(R.drawable.ic_stat_cadence)
             .setContentTitle(reminderTitle(target.course.shownName, target.session.location))
-            .setContentText(target.start.format(TIME) + " · " + remainingText(now, target.start))
+            // 剩余时间由下面的系统倒计时来画，正文只写不会过期的上课时间
+            .setContentText(target.start.format(TIME))
             .setOngoing(true)
+            .setOnlyAlertOnce(true)
             .setWhen(startMillis)
             .setShowWhen(true)
             .setUsesChronometer(true)
