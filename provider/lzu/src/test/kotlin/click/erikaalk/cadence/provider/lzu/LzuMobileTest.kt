@@ -7,6 +7,17 @@ import org.junit.Test
 import kotlin.test.*
 
 class LzuMobileTest {
+    @Test fun `登录结果拒绝非文本令牌和无效请求头`() {
+        for (data in listOf(
+            """{"login_token":false,"gateway_token":"ok"}""",
+            """{"login_token":"ok","gateway_token":"abc\n"}""",
+            """{"login_token":"ok","gateway_token":"null"}""",
+        )) {
+            val result = LzuMobile.loginResponse(Json.parseToJsonElement("""{"code":1,"data":$data}""").jsonObject)
+            assertIs<click.erikaalk.cadence.provider.ProviderResult.Failure>(result)
+        }
+    }
+
     @Test fun `同一课程分教室连排时每间教室各自合并`() {
         val rows = listOf("10000000000000", "01000000000000").flatMap { mask ->
             listOf("A101", "B202").map { room ->

@@ -17,8 +17,9 @@ class LzuMobileLiveTest {
             put("app_os", 2); put("name", ""); put("pwd", "")
         })
         val result = assertIs<ProviderResult.Success<*>>(response).value as kotlinx.serialization.json.JsonObject
-        assertEquals(0, result.int("code"))
-        assertTrue(result.text("message").contains("账号不能为空"))
-        assertTrue(result.text("message").contains("密码不能为空"))
+        assertEquals(0, result.intOrNull("code"))
+        val message = checkNotNull(result.requiredText("message"))
+        assertTrue(message.contains("账号不能为空"))
+        assertTrue(message.contains("密码不能为空"))
     }
 }

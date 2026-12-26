@@ -27,7 +27,7 @@ class LzuCampusCard(private val mobile: LzuMobile) : CampusCardAdapter {
     private val transport = MobileTransport(client)
     private val paymentTransport = MobileTransport(client.newBuilder().retryOnConnectionFailure(false).build())
 
-    private class CardSession(val account: String, val token: String, val source: ProviderSession, val generation: Long) {
+    internal class CardSession(val account: String, val token: String, val source: ProviderSession, val generation: Long) {
         val createdAt = System.nanoTime()
         val accountLock = Mutex()
         var epid: String? = null
@@ -60,16 +60,16 @@ class LzuCampusCard(private val mobile: LzuMobile) : CampusCardAdapter {
 
     private suspend fun exchange(session: ProviderSession, version: Long): ProviderResult<CardSession> {
         if (!LzuMobile.hasSession(session)) return ProviderResult.Failure(ProviderError.AuthExpired)
+        val login = session.extras[LzuMobile.LOGIN]?.takeIf { it.isUsableToken() }
+            ?: return ProviderResult.Failure(ProviderError.AuthExpired)
         val ticket = mobile.request("/api/eusp-unify-terminal/app-user/getSt", session,
-            query = mapOf("loginToken" to session.extras.getValue(LzuMobile.LOGIN), "serviceId" to "", "service" to ""))
+            query = mapOf("loginToken" to login, "serviceId" to "", "service" to ""))
         if (ticket is ProviderResult.Failure) return ticket
-        val root = (ticket as ProviderResult.Success).value
-        if (root.int("code") != 1) return ProviderResult.Failure(ProviderError.AuthExpired)
-        val response = post("ExchangeEtToken", mapOf("Time" to now(), "St" to root.text("data"), "ContentType" to "application/json"))
+        val credential = parseTicket((ticket as ProviderResult.Success).value)
+        if (credential is ProviderResult.Failure) return credential
+        val response = post("ExchangeEtToken", mapOf("Time" to now(), "St" to (credential as ProviderResult.Success).value, "ContentType" to "application/json"))
         if (response is ProviderResult.Failure) return response
-        val value = Json.parseToJsonElement((response as ProviderResult.Success).value).jsonObject
-        if (value.int("code") != 1) return ProviderResult.Failure(ProviderError.AuthExpired)
-        return ProviderResult.Success(CardSession(value.text("accNum"), value.text("token"), session, version))
+        return parseCardSession((response as ProviderResult.Success).value, session, version)
     }
 
     private suspend fun <T> withCard(session: ProviderSession, block: suspend (CardSession) -> ProviderResult<T>): ProviderResult<T> {
@@ -245,8 +245,23 @@ class LzuCampusCard(private val mobile: LzuMobile) : CampusCardAdapter {
     companion object {
         private fun xml(value: String) = Jsoup.parse(value, "", Parser.xmlParser())
 
-        private fun JsonObject.requiredText(key: String) =
-            (get(key) as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() && it != "null" }
+        internal fun parseTicket(root: JsonObject): ProviderResult<String> {
+            val status = root.intOrNull("code") ?: return mobileParseFailure("校园卡票据响应缺少状态码")
+            if (status != 1) return ProviderResult.Failure(ProviderError.AuthExpired)
+            val ticket = root.requiredText("data") ?: return mobileParseFailure("学校未返回有效校园卡票据")
+            return ProviderResult.Success(ticket)
+        }
+
+        internal fun parseCardSession(body: String, session: ProviderSession, version: Long): ProviderResult<CardSession> {
+            if (!body.trimStart().startsWith("{")) return mobileParseFailure("校园卡认证响应格式无效")
+            val value = Json.parseToJsonElement(body).jsonObject
+            val status = value.intOrNull("code") ?: return mobileParseFailure("校园卡认证响应缺少状态码")
+            if (status != 1) return ProviderResult.Failure(ProviderError.AuthExpired)
+            val account = value.requiredText("accNum") ?: return mobileParseFailure("学校未返回校园卡账户")
+            val token = value.requiredText("token")?.takeIf { it.isUsableToken() }
+                ?: return mobileParseFailure("学校未返回有效校园卡凭据")
+            return ProviderResult.Success(CardSession(account, token, session, version))
+        }
 
         internal fun parsePaymentCode(body: String): ProviderResult<CampusPaymentCode> {
             if (!body.trimStart().startsWith("{")) return mobileParseFailure("付款码响应格式无效")

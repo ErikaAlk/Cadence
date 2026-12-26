@@ -28,6 +28,23 @@ class LzuCampusTransactionsTest {
 
     private fun response(body: String) = Jsoup.parse("<EasyTong>$body</EasyTong>", "", Parser.xmlParser())
 
+    @Test fun `兑换前校验校园卡票据和状态`() {
+        fun ticket(body: String) = LzuCampusCard.parseTicket(kotlinx.serialization.json.Json.parseToJsonElement(body) as kotlinx.serialization.json.JsonObject)
+        assertIs<ProviderResult.Success<*>>(ticket("""{"code":1,"data":"abc"}"""))
+        for (body in listOf("""{"code":1,"data":true}""", """{"code":1}""", """{"code":1,"data":" "}""", "{}")) {
+            assertIs<ProviderError.ParseFailed>(assertIs<ProviderResult.Failure>(ticket(body)).error)
+        }
+    }
+
+    @Test fun `校园卡会话必须有账户和可用于请求头的令牌`() {
+        fun parseSession(body: String) = LzuCampusCard.parseCardSession(body, ProviderSession(emptyMap()), 1)
+        assertIs<ProviderResult.Success<*>>(parseSession("""{"code":1,"accNum":"001","token":"abc"}"""))
+        for (body in listOf(
+            """{"code":1,"accNum":"","token":"abc"}""", """{"code":1,"accNum":"a","token":[]}""",
+            """{"code":1,"accNum":"a","token":"abc\r\n"}""", """{"code":1,"accNum":"a"}""", "[]",
+        )) assertIs<ProviderError.ParseFailed>(assertIs<ProviderResult.Failure>(parseSession(body)).error)
+    }
+
     @Test fun `付款码只接受非空字符串且保留开头的零`() {
         val valid = LzuCampusCard.parsePaymentCode("""{"code":1,"qRCode":"00123"}""")
         assertEquals("00123", assertIs<ProviderResult.Success<CampusPaymentCode>>(valid).value.value)

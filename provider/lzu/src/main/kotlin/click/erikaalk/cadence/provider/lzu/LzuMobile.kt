@@ -72,7 +72,7 @@ class LzuMobile : AccountAdapter {
         val builder = Request.Builder().url(url.build()).header("Transfer-Encrypt", "true")
             .header("User-Agent", USER_AGENT)
         if (session != null) {
-            val token = session.extras[GATEWAY]?.takeIf { it.isNotBlank() }
+            val token = session.extras[GATEWAY]?.takeIf { it.isUsableToken() }
                 ?: return ProviderResult.Failure(ProviderError.AuthExpired)
             builder.header("Authorization", token)
         }
@@ -103,8 +103,8 @@ class LzuMobile : AccountAdapter {
             val code = root.intOrNull("code") ?: return mobileParseFailure("登录响应缺少状态码")
             if (code != 1) return ProviderResult.Failure(ProviderError.AuthExpired)
             val data = root["data"] as? JsonObject ?: return mobileParseFailure("登录响应缺少认证信息")
-            val login = data.nonBlankText("login_token")
-            val gateway = data.nonBlankText("gateway_token")
+            val login = data.requiredText("login_token")?.takeIf { it.isUsableToken() }
+            val gateway = data.requiredText("gateway_token")?.takeIf { it.isUsableToken() }
             if (login == null || gateway == null) return mobileParseFailure("学校未返回完整登录凭据，请检查账号是否需要进一步验证")
             return ProviderResult.Success(ProviderSession(emptyMap(), mapOf(LOGIN to login, GATEWAY to gateway)))
         }
@@ -154,9 +154,9 @@ class LzuMobile : AccountAdapter {
     }
 }
 
-internal fun JsonObject.text(key: String): String = getValue(key).jsonPrimitive.content.also { require(it != "null") }
-internal fun JsonObject.int(key: String): Int = getValue(key).jsonPrimitive.int
-internal fun JsonObject.optionalText(key: String): String? = get(key)?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+internal fun String.isUsableToken() = isNotBlank() && this != "null" && all { it in ' '..'~' }
+internal fun JsonObject.requiredText(key: String) =
+    (get(key) as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() && it != "null" }
 internal fun JsonObject.nonBlankText(key: String): String? = (get(key) as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
 internal fun JsonObject.intOrNull(key: String): Int? = (get(key) as? JsonPrimitive)?.intOrNull
 internal fun mobileParseFailure(detail: String) = ProviderResult.Failure(ProviderError.ParseFailed(detail))
