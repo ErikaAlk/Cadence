@@ -129,6 +129,14 @@ class ScheduleBackupTest {
     """.trimIndent()
 
     @Test
+    fun `旧活动编号与来源应用不一致时拒绝恢复`() = runTest {
+        val json = JSONObject(file())
+        json.getJSONArray("courses").getJSONObject(0).put("id", week7).put("sourceCourseId", "other.app:task-1")
+        json.getJSONArray("sessions").getJSONObject(0).put("id", week7).put("courseId", week7)
+        assertRejectedAndUntouched<IllegalArgumentException>(json.toString())
+    }
+
+    @Test
     fun `旧活动与教务课程的目标编号冲突时保留原有课表`() = runTest {
         val json = JSONObject(file())
         val courses = json.getJSONArray("courses")

@@ -342,15 +342,19 @@ class ScheduleRepository(
             val page = db.courses().legacyEvents(Course.SOURCE_MANUAL, EXTERNAL_PREFIX, preserved)
             if (page.isEmpty()) return changed
             val groups = page.groupBy { it.id.removePrefix(EXTERNAL_PREFIX).substringBefore(':') to it.officialName }
-            for ((key, members) in groups) {
+            for ((key, candidates) in groups) {
                 val (app, title) = key
                 val courseId = externalCourseId(app, title)
                 val existing = db.courses().byId(courseId)
-                if (existing != null && !existing.belongsToApp(app)) {
-                    // 已有数据库中无法归属的组保持原状，下一页只跳过仍留在表中的旧记录。
+                val members = if (existing != null && !existing.belongsToApp(app)) emptyList() else {
+                    // 旧版来源编号为「包名:外部编号」，部分旧文件缺少该字段。
+                    candidates.filter { it.sourceCourseId == null || it.sourceCourseId.startsWith("$app:") }
+                }
+                if (members.size != candidates.size) {
+                    // 下一页只跳过仍留在表中的旧记录。
                     require(!rejectConflicts) { "备份中的活动编号与原有课程来源不一致" }
-                    preserved += members.size
-                    continue
+                    preserved += candidates.size - members.size
+                    if (members.isEmpty()) continue
                 }
                 if (existing == null || merging == courseId) {
                     val group = (existing ?: members.first()).copy(

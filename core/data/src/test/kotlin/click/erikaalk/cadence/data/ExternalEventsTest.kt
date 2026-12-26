@@ -354,6 +354,23 @@ class ExternalEventsTest {
     }
 
     @Test
+    fun `旧活动的来源应用与编号冲突时单独保留并保护其他活动`() = runTest {
+        seedOldFormat()
+        val original = checkNotNull(db.courses().byId(week7)).copy(sourceCourseId = "other.app:task-1")
+        db.courses().update(original)
+        assertTrue(repo.mergeExternalEvents())
+        assertEquals(original, db.courses().byId(week7))
+        assertEquals(week7, db.sessions().byId(week7)?.courseId)
+        assertEquals(listOf(week8), sessionsOf(group).map { it.id })
+        assertEquals(7, course(group).colorIndex)
+        assertTrue(course(group).hidden)
+        assertNull(course(group).note)
+        assertFalse(repo.mergeExternalEvents())
+        assertFailsWith<IllegalArgumentException> { repo.deleteExternalEvent(app, "task-1") }
+        assertEquals(original, db.courses().byId(week7))
+    }
+
+    @Test
     fun `导入的文件里旧课没写 sourceCourseId，照样按 ID 认出应用并起来`() = runTest {
         val old = Course(id = week7, sourceId = Course.SOURCE_MANUAL, sourceCourseId = null, officialName = "晚自习")
         db.courses().insert(listOf(old.toEntity()))
