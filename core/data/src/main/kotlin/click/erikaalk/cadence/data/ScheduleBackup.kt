@@ -224,6 +224,17 @@ class ScheduleBackup(private val db: CadenceDatabase, private val repo: Schedule
                 OverrideConflicts.stamp(null, override, sessionsById.getValue(override.sessionId))
             }
         }
+        val sources = parsedCourses.associate { it.id to it.sourceId }
+        val overridesById = parsedOverrides.associateBy { it.sessionId }
+        for (session in parsedSessions) {
+            val source = sources[session.courseId] ?: continue // 缺少课程由数据库外键拒绝
+            val local = overridesById[session.id]
+            if (!repo.supportsPeriods(source, session.startPeriod, session.endPeriod) ||
+                (local != null && !repo.supportsPeriods(
+                    source, local.startPeriod ?: session.startPeriod, local.endPeriod ?: session.endPeriod,
+                ))
+            ) throw JSONException("备份中的上课节次与当前作息不符")
+        }
         // 导出时没有学期就不写这一项，导入时也就不动本地的
         val parsedSemester = if (root.has("semester")) {
             val sem = root.getJSONObject("semester")

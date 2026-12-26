@@ -160,6 +160,13 @@ class ScheduleRepository(
 
     // ── 手动课程 ────────────────────────────────────────────
 
+    internal fun supportsPeriods(sourceId: String, start: Int, end: Int): Boolean {
+        val periods = periodsBySource[sourceId] ?: defaultPeriods
+        return start > 0 && start <= end &&
+            (periods.startOf(start) ?: defaultPeriods.startOf(start)) != null &&
+            (periods.endOf(end) ?: defaultPeriods.endOf(end)) != null
+    }
+
     suspend fun addManualCourse(
         officialName: String,
         displayName: String? = null,
@@ -167,6 +174,9 @@ class ScheduleRepository(
         sessions: List<ManualSessionDraft>,
     ): String = db.withTransaction {
         require(sessions.isNotEmpty()) { "请至少添加一次上课安排" }
+        require(sessions.all { supportsPeriods(Course.SOURCE_MANUAL, it.startPeriod, it.endPeriod) }) {
+            "上课节次超出作息范围"
+        }
         val id = UUID.randomUUID().toString()
         val now = Instant.now()
         val course = Course(

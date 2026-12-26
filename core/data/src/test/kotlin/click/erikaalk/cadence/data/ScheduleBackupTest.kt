@@ -130,6 +130,14 @@ class ScheduleBackupTest {
     private fun allPlans() = PlanRepository(db).observeAll()
 
     @Test
+    fun `超出作息的节次不能覆盖原课表`() = runTest {
+        val root = JSONObject(file())
+        root.getJSONArray("sessions").getJSONObject(0).put("startPeriod", 999).put("endPeriod", 999)
+        assertRejectedAndUntouched<JSONException>(root.toString())
+        assertRejectedAndUntouched<JSONException>(file(overrides = """[{"sessionId":"s2","startPeriod":4,"endPeriod":3}]"""))
+    }
+
+    @Test
     fun `超出周次和时间戳范围的学期不能替换课表`() = runTest {
         for ((key, value) in listOf("totalWeeks" to Int.MAX_VALUE, "startEpochDay" to LocalDate.MAX.toEpochDay())) {
             val root = JSONObject(file())
