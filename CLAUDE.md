@@ -27,9 +27,8 @@ Cadence = 极简、无广告、local-first 的大学课表 App。教务系统只
    user-owned（displayName / color / note / hidden / override）**任何同步路径都不许覆盖**。
    这条**只有一处实现**：`core/domain` 的 `RemoteMerge`，也只有那一处测试。
    任何"把远端值写进本地"的代码都必须过它，不要在 DAO 里另写 UPDATE 语句绕过去。
-   落库改已有的 course / session 一律用 DAO 的 `update`（原地改），`upsert` 只写新行：
-   它是 REPLACE，先删后插，本地覆盖会被 ON DELETE CASCADE 一起删掉（改 course 时连上课安排一起），
-   编译和 `RemoteMergeTest` 都拦不住，只有 `RemoteScheduleWriterTest` 这种真数据库的测试看得见。
+   落库修改已有的 course / session 一律用 DAO 的 `update` 原地更新。新增用 `insert`，编号冲突时终止事务。
+   保留外键关系及用户覆盖，使用 `RemoteScheduleWriterTest` 在真实数据库中检查。
    教务改了用户覆盖过的那一项时覆盖不动，冲突**不另存**，从覆盖里记下的教务值（`OverrideSeen`：用户就那一项拿主意时
    教务是什么）推出来，只有 `core/domain` 的 `OverrideConflicts` 一处。所以写覆盖走 `ScheduleRepository.setOverride`
    （改了的项顺手记下教务现在的值），别直接 `overrides().upsert` 一个没带 `seen` 的覆盖：覆盖了星期、节次、周次却没记，
@@ -441,12 +440,11 @@ export JAVA_TOOL_OPTIONS='-Djdk.net.unixdomain.tmpdir=C:\Windows\Temp'   # Claud
   覆盖层吃掉没人要的手势（`SubPageLayer`）。
 - **隐藏的课只能从“设置 → 隐藏课程”恢复**：它不画在网格上，详情面板点不到。隐藏 / 恢复一律走
   `CadenceGraph.setCourseHidden`（App 级作用域 + 后处理链），别在页面里直接调 `repository.setHidden`。
-   课程详情面板只记 session id、每次从最新课表取内容，别改回存 `EffectiveSession` 对象——
+  课程详情面板只记 session id、每次从最新课表取内容，别改回存 `EffectiveSession` 对象——
   那样面板里改的东西不刷新，拨了隐藏开关仍显示关。
 - **别的应用加的活动按应用和名字并成一门课**（`ScheduleRepository.putExternalEvent`，测试在 `ExternalEventsTest`）：
   一次活动的 session ID 固定是 `ext:<包名>:<外部 ID>`，对外接口的 `class_id` 由它拼成，别改；
-  课程 ID 是 `ext:<包名>#<名字>`。把 session 挪到别的课用 `SessionDao.update`——`upsert` 是 REPLACE，
-  先删后插，会把这次的本地覆盖级联删掉。
+  课程 ID 是 `ext:<包名>#<名字>`。把 session 挪到别的课用 `SessionDao.update` 保留本地覆盖。
 - **库组件之外自己画的可点元素走 `Modifier.cadenceClickable`**，别裸用 `clickable`：
   它给按压 12% 和焦点描边，而且按压反馈是第一次被按到才创建的 `Modifier.Node`——一页上百个课程块，
   翻周时每块现做，不能每块先挂一个协程。

@@ -227,8 +227,8 @@ class ExternalEventsTest {
         val second = old("task-2", color = 7, created = 2_000, hidden = true, displayName = "自习")
         val first = old("task-1", color = 3, created = 1_000, note = "带教材")
         val manual = Course(id = "m1", sourceId = Course.SOURCE_MANUAL, sourceCourseId = null, officialName = "晚自习")
-        db.courses().upsert(listOf(second, first, manual).map { it.toEntity() })
-        db.sessions().upsert(listOf(first, second, manual).mapIndexed { i, c ->
+        db.courses().insert(listOf(second, first, manual).map { it.toEntity() })
+        db.sessions().insert(listOf(first, second, manual).mapIndexed { i, c ->
             CourseSession(c.id, c.id, null, DayOfWeek.THURSDAY, 9, 11, WeekSet.of(7 + i)).toEntity()
         })
         db.overrides().upsert(SessionOverride(week8, location = "A101").toEntity())
@@ -253,8 +253,8 @@ class ExternalEventsTest {
                 hidden = true, displayName = null, note = null,
             )
         }
-        db.courses().upsert(records)
-        db.sessions().upsert(records.map { session.copy(id = it.id, courseId = it.id) })
+        db.courses().insert(records)
+        db.sessions().insert(records.map { session.copy(id = it.id, courseId = it.id) })
         assertTrue(repo.mergeExternalEvents())
         assertMergedSettings()
         assertEquals(1052, sessionsOf(group).size)
@@ -281,8 +281,8 @@ class ExternalEventsTest {
     @Test
     fun `导入的文件里旧课没写 sourceCourseId，照样按 ID 认出应用并起来`() = runTest {
         val old = Course(id = week7, sourceId = Course.SOURCE_MANUAL, sourceCourseId = null, officialName = "晚自习")
-        db.courses().upsert(listOf(old.toEntity()))
-        db.sessions().upsert(listOf(CourseSession(week7, week7, null, DayOfWeek.THURSDAY, 9, 11, WeekSet.of(7)).toEntity()))
+        db.courses().insert(listOf(old.toEntity()))
+        db.sessions().insert(listOf(CourseSession(week7, week7, null, DayOfWeek.THURSDAY, 9, 11, WeekSet.of(7)).toEntity()))
 
         assertTrue(repo.mergeExternalEvents())
 

@@ -62,8 +62,8 @@ class RemoteScheduleWriter(private val db: CadenceDatabase, private val repo: Sc
             val courses = diff.addedCourses.map { remoteCourse ->
                 newCourse(diff.sourceId, remoteCourse, used).also { used += it.colorIndex }
             }
-            db.courses().upsert(courses.map { it.toEntity() })
-            db.sessions().upsert(courses.flatMapIndexed { index, course ->
+            db.courses().insert(courses.map { it.toEntity() })
+            db.sessions().insert(courses.flatMapIndexed { index, course ->
                 diff.addedCourses[index].sessions.map { newSession(course.id, it).toEntity() }
             })
         }
@@ -102,7 +102,7 @@ class RemoteScheduleWriter(private val db: CadenceDatabase, private val repo: Sc
             db.sessions().deleteByIds(change.removedSessions.map { it.id })
         }
         if (change.addedSessions.isNotEmpty()) {
-            db.sessions().upsert(change.addedSessions.map { newSession(change.local.id, it).toEntity() })
+            db.sessions().insert(change.addedSessions.map { newSession(change.local.id, it).toEntity() })
         }
 
         for ((local, remote) in change.sessionIdsChanged) {
@@ -110,7 +110,6 @@ class RemoteScheduleWriter(private val db: CadenceDatabase, private val repo: Sc
         }
         return change.changedSessions.flatMap { sc ->
             // 远端原始值原地改，override 叠在它上面，两者互不吞噬。
-            // upsert 是 REPLACE（先删后插），会把这节课的 override 级联删掉
             val merged = RemoteMerge.mergeSession(sc.local, sc.remote)
             db.sessions().update(merged.toEntity())
             // 教务改了用户覆盖过的同一项：覆盖不动，冲突从覆盖里记下的教务值推出来（不另存），等用户自己定

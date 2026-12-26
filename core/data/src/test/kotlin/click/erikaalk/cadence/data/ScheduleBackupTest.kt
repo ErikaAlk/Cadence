@@ -74,7 +74,7 @@ class ScheduleBackupTest {
 
     /** 本地已有一门教务课、一节课、这节课的本地覆盖和当前学期。 */
     private suspend fun seedLocal() {
-        db.courses().upsert(listOf(Course(
+        db.courses().insert(listOf(Course(
             id = "c1",
             sourceId = "school",
             sourceCourseId = "k1",
@@ -84,7 +84,7 @@ class ScheduleBackupTest {
             createdAt = Instant.ofEpochMilli(1_000),
             updatedAt = Instant.ofEpochMilli(1_000),
         ).toEntity()))
-        db.sessions().upsert(listOf(
+        db.sessions().insert(listOf(
             CourseSession("s1", "c1", "r1", DayOfWeek.MONDAY, 3, 4, WeekSet.range(1, 16), "张老师", "天山堂A503").toEntity(),
         ))
         repo.setOverride(SessionOverride("s1", location = "A101"))
@@ -93,7 +93,7 @@ class ScheduleBackupTest {
 
     /** 导入 [json] 抛出 [T]，之后本地课程、上课安排、本地覆盖、学期都和导入前一样。 */
     private suspend inline fun <reified T : Throwable> assertRejectedAndUntouched(json: String) {
-        seedLocal()
+        if (db.courses().byId("c1") == null) seedLocal()
         val courses = db.courses().getAll()
         val sessions = db.sessions().getAll()
         val overrides = db.overrides().getAll()
@@ -188,8 +188,8 @@ class ScheduleBackupTest {
         val session = db.sessions().byId("s1")!!
         val local = db.overrides().bySession("s1")!!
         val range = 2..140
-        db.courses().upsert(range.map { course.copy(id = "c$it") })
-        db.sessions().upsert(range.map { session.copy(id = "s$it", courseId = "c$it", note = "备注$it") })
+        db.courses().insert(range.map { course.copy(id = "c$it") })
+        db.sessions().insert(range.map { session.copy(id = "s$it", courseId = "c$it", note = "备注$it") })
         range.forEach { db.overrides().upsert(local.copy(sessionId = "s$it")) }
         PlanRepository(db).add(PlanDraft("计划", null, monday))
         val plan = db.plans().getAll().single()
@@ -596,8 +596,8 @@ class ScheduleBackupTest {
 
     @Test
     fun `周次是空集合的也能原样导出再导入，不当成没有`() = runTest {
-        db.courses().upsert(listOf(Course("c1", "school", "k1", "数据结构").toEntity()))
-        db.sessions().upsert(listOf(CourseSession("s1", "c1", "r1", DayOfWeek.MONDAY, 3, 4, WeekSet.EMPTY, "张老师", "天山堂B202").toEntity()))
+        db.courses().insert(listOf(Course("c1", "school", "k1", "数据结构").toEntity()))
+        db.sessions().insert(listOf(CourseSession("s1", "c1", "r1", DayOfWeek.MONDAY, 3, 4, WeekSet.EMPTY, "张老师", "天山堂B202").toEntity()))
         val override = SessionOverride("s1", weeks = WeekSet.EMPTY, location = "A101", seen = OverrideSeen(weeks = WeekSet.EMPTY, location = "天山堂A503"))
         db.overrides().upsert(override.toEntity())
 

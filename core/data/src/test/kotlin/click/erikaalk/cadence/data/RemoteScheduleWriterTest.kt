@@ -210,6 +210,20 @@ class RemoteScheduleWriterTest {
     }
 
     @Test
+    fun `重复使用手动排课编号不会移走原课程或清除本地修改`() = runTest {
+        val draft = ManualSessionDraft(dayOfWeek = DayOfWeek.MONDAY, startPeriod = 3, endPeriod = 4, weeks = WeekSet.of(7))
+        val original = repo.addManualCourse("原课程", sessions = listOf(draft))
+        repo.setOverride(SessionOverride(draft.id, location = "A101"))
+        val before = repo.currentSchedule()
+        assertFailsWith<SQLiteConstraintException> {
+            repo.addManualCourse("新课程", sessions = listOf(draft.copy(id = "new"), draft))
+        }
+        assertEquals(listOf(original), db.courses().getAll().map { it.id })
+        assertEquals(before.sessions, repo.currentSchedule().sessions)
+        assertEquals("A101", override(draft.id)?.location)
+    }
+
+    @Test
     fun `手动课程及本地周次调整扩展学期且不缩短`() = runTest {
         val semester = Semester("term", "school", null, "秋季", LocalDate.of(2026, 9, 7), 16, true)
         repo.setActiveSemester(semester)
