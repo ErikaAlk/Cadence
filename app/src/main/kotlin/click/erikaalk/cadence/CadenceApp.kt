@@ -31,6 +31,8 @@ import click.erikaalk.cadence.sync.ForegroundSync
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.LocalTime
@@ -76,6 +78,11 @@ class CadenceGraph(private val app: Application) {
     }
 
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    // 叠在一起的页面共用一次 Room 订阅。最后一个页面离开后释放课表，后台任务仍直接读库。
+    private val whileVisible = SharingStarted.WhileSubscribed(replayExpirationMillis = 0)
+    val uiSchedule by lazy { repository.observeSchedule().stateIn(scope, whileVisible, null) }
+    val uiSources by lazy { repository.observeSources().stateIn(scope, whileVisible, emptyList()) }
 
     /**
      * 隐藏或恢复一门课。隐藏的课不进小组件和提醒（不变量 6），所以改完要走后处理链（不变量 10）：

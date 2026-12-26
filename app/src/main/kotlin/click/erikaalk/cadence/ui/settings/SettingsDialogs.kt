@@ -166,7 +166,7 @@ fun SemesterSheet(onDismiss: () -> Unit) {
 fun CurrentWeekDialog(onDismiss: () -> Unit, onPickDate: () -> Unit) {
     val graph = LocalContext.current.graph
 
-    val schedule by graph.repository.observeSchedule().collectAsStateWithLifecycle(initialValue = null)
+    val schedule by graph.uiSchedule.collectAsStateWithLifecycle()
     val current = schedule ?: return
     val semester = current.semester
     val today = LocalToday.current

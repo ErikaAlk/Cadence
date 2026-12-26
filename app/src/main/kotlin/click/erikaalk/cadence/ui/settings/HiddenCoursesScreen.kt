@@ -34,7 +34,7 @@ private val DAY_NAMES = listOf("周一", "周二", "周三", "周四", "周五",
 @Composable
 fun HiddenCoursesScreen(onBack: () -> Unit) {
     val graph = LocalContext.current.graph
-    val schedule by graph.repository.observeSchedule().collectAsStateWithLifecycle(initialValue = null)
+    val schedule by graph.uiSchedule.collectAsStateWithLifecycle()
     // 列出来过的课在这一页上一直留着：恢复之后那一行原地变成关，拨错了还能拨回去，离开这一页再进来才不见
     val listed = remember { mutableSetOf<String>() }
     val rows = remember(schedule) {

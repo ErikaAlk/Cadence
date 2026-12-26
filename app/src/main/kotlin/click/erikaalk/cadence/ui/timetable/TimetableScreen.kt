@@ -158,7 +158,7 @@ fun TimetableScreen(
     val scope = rememberCoroutineScope()
     val colors = cadenceColors
 
-    val schedule by graph.repository.observeSchedule().collectAsStateWithLifecycle(initialValue = null)
+    val schedule by graph.uiSchedule.collectAsStateWithLifecycle()
     val settings by graph.settings.settings
         .collectAsStateWithLifecycle(initialValue = CadenceSettings())
     val partner by graph.couple.partner.collectAsStateWithLifecycle()

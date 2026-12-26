@@ -118,7 +118,7 @@ private enum class RootDialog { CurrentWeek, Semester }
 private fun CadenceRoot() {
     val context = LocalContext.current
     val graph = context.graph
-    val sources by graph.repository.observeSources().collectAsStateWithLifecycle(initialValue = emptyList())
+    val sources by graph.uiSources.collectAsStateWithLifecycle()
     val cardSource = sources.firstOrNull { graph.registry[it.providerId]?.campusCard != null }
     var tab by rememberSaveable { mutableStateOf(Tab.Timetable) }
     var page by viewModel<NavigationViewModel>().page

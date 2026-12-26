@@ -78,8 +78,8 @@ fun SettingsScreen(
     val snackBar = LocalSnackBar.current
 
     val settings by graph.settings.settings.collectAsStateWithLifecycle(initialValue = CadenceSettings())
-    val sources by graph.repository.observeSources().collectAsStateWithLifecycle(initialValue = emptyList())
-    val schedule by graph.repository.observeSchedule().collectAsStateWithLifecycle(initialValue = null)
+    val sources by graph.uiSources.collectAsStateWithLifecycle()
+    val schedule by graph.uiSchedule.collectAsStateWithLifecycle()
     val partner by graph.couple.partner.collectAsStateWithLifecycle()
     val access by graph.reminders.notificationAccess.collectAsStateWithLifecycle()
 
