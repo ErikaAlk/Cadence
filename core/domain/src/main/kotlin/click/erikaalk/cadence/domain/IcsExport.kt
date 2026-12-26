@@ -2,8 +2,8 @@ package click.erikaalk.cadence.domain
 
 import click.erikaalk.cadence.model.Schedule
 import java.time.Instant
-import java.time.LocalDateTime
 import java.time.ZoneId
+import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 
@@ -34,7 +34,7 @@ object IcsExport {
     /** RFC 5545 要求 CRLF，不是 LF。 */
     private const val CRLF = "\r\n"
 
-    private val STAMP: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss'Z'")
+    private val STAMP: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss'Z'").withZone(ZoneOffset.UTC)
 
     fun build(
         schedule: Schedule,
@@ -52,36 +52,26 @@ object IcsExport {
         out.fold("METHOD:PUBLISH")
         out.fold("X-WR-CALNAME:" + escape(semester?.name ?: "课表"))
 
-        val stamp = STAMP.format(now.atZone(ZoneId.of("UTC")))
-
-        // 按日期问 resolver 要课，周次判断不在这里重写一遍
-        val occurrences = mutableListOf<ScheduledClass>()
-        if (semester != null) {
-            var date = semester.firstMonday
-            while (!date.isAfter(semester.lastDay)) {
-                occurrences += resolver.classesOn(date)
-                date = date.plusDays(1)
-            }
-        }
-
-        // 按日期升序收集的，所以每组天然按日期递增，不用再排
-        for ((_, group) in occurrences.groupBy { it.session.id }) {
-            for (run in runsOf(group, zone)) {
-                val first = run.first()
+        val stamp = STAMP.format(now)
+        // 与对外查询共用实际起止时刻，classesBetween 会把范围限制在当前学期。
+        val occurrences = resolver.classesBetween(Instant.MIN, Instant.MAX, zone)
+        for (group in occurrences.groupBy { it.lesson.session.id }.values) {
+            for (run in runsOf(group)) {
+                val first = run.first().lesson
                 // 平常的课 UID 照旧按周次，重新导入时日历认得出是同一条；
                 // 调休那天的课带实际日期——它的周次是被换过来那天的，会和原位那节撞
                 val key = if (resolver.adjustmentOn(first.date) == null) "-w" + first.week else "-" + first.date
                 out.fold("BEGIN:VEVENT")
                 out.fold("UID:" + escape(first.session.id) + key + "@cadence.erikaalk.click")
                 out.fold("DTSTAMP:" + stamp)
-                out.fold("DTSTART:" + utc(first.start, zone))
-                out.fold("DTEND:" + utc(first.end, zone))
+                out.fold("DTSTART:" + STAMP.format(run.first().start))
+                out.fold("DTEND:" + STAMP.format(run.first().end))
                 if (run.size > 1) {
-                    val interval = ChronoUnit.WEEKS.between(first.date, run[1].date)
+                    val interval = ChronoUnit.WEEKS.between(first.date, run[1].lesson.date)
                     // UNTIL 取最后一次的开始时刻，RFC 里是闭区间，正好落在最后一次上
                     out.fold(
                         "RRULE:FREQ=WEEKLY;INTERVAL=" + interval +
-                            ";UNTIL=" + utc(run.last().start, zone),
+                            ";UNTIL=" + STAMP.format(run.last().start),
                     )
                 }
                 out.fold("SUMMARY:" + escape(first.course.shownName))
@@ -119,12 +109,12 @@ object IcsExport {
      * 公差按**实际日期**算，不按 `week`：调休那天上的是别的星期的课，`week` 是被换过来那天的周次，
      * 拿它算会把周六补的课并进周三的 RRULE，放假那天的课又冒出来。
      */
-    private fun runsOf(sorted: List<ScheduledClass>, zone: ZoneId): List<List<ScheduledClass>> {
-        val runs = mutableListOf<MutableList<ScheduledClass>>()
+    private fun runsOf(sorted: List<ClassInterval>): List<List<ClassInterval>> {
+        val runs = mutableListOf<MutableList<ClassInterval>>()
         var step = 0
         for (c in sorted) {
             val run = runs.lastOrNull()
-            val gap = if (run == null) 0 else weeksBetween(run.last(), c, zone) ?: 0
+            val gap = if (run == null) 0 else weeksBetween(run.last(), c) ?: 0
             val extend = when {
                 run == null -> false
                 run.size == 1 -> gap == 1 || gap == 2
@@ -142,17 +132,12 @@ object IcsExport {
     }
 
     /** UTC 重复事件的开始和结束都必须相隔整周，夏令时切换时分段。 */
-    private fun weeksBetween(a: ScheduledClass, b: ScheduledClass, zone: ZoneId): Int? {
-        val days = ChronoUnit.DAYS.between(a.date, b.date)
+    private fun weeksBetween(a: ClassInterval, b: ClassInterval): Int? {
+        val days = ChronoUnit.DAYS.between(a.lesson.date, b.lesson.date)
         if (days != 7L && days != 14L) return null
-        if (a.start.atZone(zone).toInstant().plus(days, ChronoUnit.DAYS) != b.start.atZone(zone).toInstant() ||
-            a.end.atZone(zone).toInstant().plus(days, ChronoUnit.DAYS) != b.end.atZone(zone).toInstant()
-        ) return null
+        if (a.start.plus(days, ChronoUnit.DAYS) != b.start || a.end.plus(days, ChronoUnit.DAYS) != b.end) return null
         return (days / 7).toInt()
     }
-
-    private fun utc(at: LocalDateTime, zone: ZoneId): String =
-        STAMP.format(at.atZone(zone).withZoneSameInstant(ZoneId.of("UTC")))
 
     /** TEXT 字段的转义。反斜杠必须**先**换，否则会把后面补出来的反斜杠再转一次。 */
     private fun escape(raw: String): String = raw

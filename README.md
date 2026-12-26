@@ -243,8 +243,9 @@ class MyUniversityProvider : SchoolProvider {
 教务课表按「第几周星期几」排，调休不会跟着改，所以校历要单独维护：
 兰大的在 `provider/lzu/LzuCalendar.kt`，照教务处每年 7 月发的校历「节假日安排」抄。
 放假那天的课不上；调休那天上被换过来那天的课，周次也按那天算。
-课表、小组件、提醒、ICS、对外接口全经 `ActiveSessionResolver.classesOn` 取数，自动跟着走；
+课表、小组件、提醒、ICS 和对外接口通过 `ActiveSessionResolver.classesOn` 读取当天课程。
 情侣课表叠加上来的 TA 的课走同一张校历（`partnerGrid`）。
+日历导出与对外查询使用相同的实际起止时间，跳过当地不存在的日期和时长无效的排课。
 
 **每年要补一次**：2026-2027 学年校历只写了第一学期的中秋和国庆；
 元旦 1/1 按法定假日先放上，第二学期要等国务院 2027 年放假安排（往年 11 月前后）出来再补。

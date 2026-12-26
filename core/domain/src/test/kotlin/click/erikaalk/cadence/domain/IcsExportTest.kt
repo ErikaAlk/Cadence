@@ -1,6 +1,7 @@
 package click.erikaalk.cadence.domain
 
 import click.erikaalk.cadence.model.DayAdjustment
+import click.erikaalk.cadence.model.PeriodDefinition
 import click.erikaalk.cadence.model.WeekSet
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -8,6 +9,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.DayOfWeek
 import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalTime
 import java.time.ZoneId
 
 /**
@@ -30,6 +33,30 @@ class IcsExportTest {
         assertEquals(listOf("RRULE:FREQ=WEEKLY;INTERVAL=1;UNTIL=20261026T123000Z",
             "RRULE:FREQ=WEEKLY;INTERVAL=1;UNTIL=20261109T133000Z"),
             lines.filter { it.startsWith("RRULE:") })
+    }
+
+    @Test
+    fun `当地跳过一整天时不在次日补出日历事件`() {
+        val session = TestSchedule.session("fri", math, DayOfWeek.FRIDAY, 1, 2, weeks = WeekSet.of(1))
+        val schedule = TestSchedule.schedule(session).copy(
+            semester = TestSchedule.semester(1).copy(startDate = LocalDate.of(2011, 12, 26)),
+        )
+        assertEquals(0, eventCount(IcsExport.build(schedule, now, ZoneId.of("Pacific/Apia"))))
+    }
+
+    @Test
+    fun `调快时钟导致节次结束早于开始时只保留其他有效周的事件`() {
+        val session = TestSchedule.session("sun", math, DayOfWeek.SUNDAY, 1, 1, weeks = WeekSet.of(1, 2))
+        val schedule = TestSchedule.schedule(session).copy(
+            semester = TestSchedule.semester(2).copy(startDate = LocalDate.of(2026, 3, 2)),
+            defaultPeriods = TestSchedule.periods.copy(periods = listOf(
+                PeriodDefinition(1, LocalTime.of(2, 30), LocalTime.of(3, 15)),
+            )),
+        )
+        val calendar = IcsExport.build(schedule, now, ZoneId.of("America/New_York"))
+        assertEquals(1, eventCount(calendar))
+        assertEquals("20260315T063000Z", field(calendar, "DTSTART"))
+        assertEquals("20260315T071500Z", field(calendar, "DTEND"))
     }
 
     @Test
