@@ -91,6 +91,29 @@ class DiffEngineTest {
     }
 
     @Test
+    fun `新增无编号同名课程排在前面时仍优先匹配已有排课`() {
+        val prior = local("c1", "实验", remoteId = null, sessions = listOf(localSession("a", "c1", remoteId = null)))
+        val extra = NormalizedCourse(null, "实验", listOf(remoteSession(day = DayOfWeek.FRIDAY, start = 7, end = 8)))
+        val existing = NormalizedCourse(null, "实验", listOf(remoteSession()))
+        val diff = DiffEngine.diff(listOf(prior), remote(extra, existing))
+        assertEquals(listOf(extra), diff.addedCourses)
+        assertTrue(diff.changedCourses.isEmpty())
+        assertEquals(1, diff.unchangedCourseCount)
+    }
+
+    @Test
+    fun `同名同时间课程仍按各自的排课编号匹配`() {
+        val originals = listOf("a", "b").map { id ->
+            local(id, "实验", remoteId = null, sessions = listOf(localSession(id, id)))
+        }
+        val first = NormalizedCourse(null, "实验", listOf(remoteSession(remoteId = "a")))
+        val second = NormalizedCourse(null, "实验", listOf(remoteSession(remoteId = "b")))
+        val diff = DiffEngine.diff(originals, remote(second, first))
+        assertFalse(diff.hasChanges)
+        assertTrue(diff.identityUpdates.isEmpty())
+    }
+
+    @Test
     fun `多门同名课程先保留编号再依次匹配未编号课程`() {
         val records = listOf(
             local("local1", " 实验 ", remoteId = null),

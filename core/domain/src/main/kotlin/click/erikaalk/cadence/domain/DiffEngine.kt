@@ -99,36 +99,20 @@ object DiffEngine {
         val sourceId = remote.sourceId
         val localOfSource = local.filter { it.course.sourceId == sourceId }
 
-        val byRemoteId = HashMap<String, ArrayDeque<CourseWithSessions>>()
-        for (item in localOfSource) {
-            val id = item.course.sourceCourseId?.takeIf(String::isNotBlank) ?: continue
-            byRemoteId.getOrPut(id) { ArrayDeque(1) }.addLast(item)
-        }
-        // 先为整张课表保留编号匹配的课程。新出现的同名课程可能排在原课之前。
-        val usedLocal = mutableSetOf<String>()
-        val idMatches = remote.courses.map { rc ->
-            val id = rc.sourceCourseId?.takeIf { it.isNotBlank() } ?: return@map null
-            byRemoteId[id]?.removeFirstOrNull()?.also { usedLocal += it.course.id }
-        }
-        val byName = HashMap<String, ArrayDeque<CourseWithSessions>>()
-        for (item in localOfSource) {
-            if (item.course.id in usedLocal) continue
-            byName.getOrPut(item.course.officialName.trim()) { ArrayDeque(1) }.addLast(item)
-        }
+        val usedLocal = BooleanArray(localOfSource.size)
+        val matches = matchCourses(localOfSource, remote.courses, usedLocal)
         val added = mutableListOf<NormalizedCourse>()
         val changed = mutableListOf<CourseDiff>()
         val identityUpdates = mutableListOf<CourseDiff>()
         var unchanged = 0
 
         for ((index, rc) in remote.courses.withIndex()) {
-            val match = idMatches[index]
-                ?: byName[rc.officialName.trim()]?.removeFirstOrNull()
+            val match = matches[index]
 
             if (match == null) {
                 added += rc
                 continue
             }
-            usedLocal += match.course.id
             val d = diffCourse(match, rc)
             if (d.hasChanges) changed += d else {
                 unchanged++
@@ -137,10 +121,75 @@ object DiffEngine {
         }
 
         val removed = localOfSource
-            .filter { it.course.id !in usedLocal }
+            .filterIndexed { index, _ -> !usedLocal[index] }
             .map { it.course }
 
         return ScheduleDiff(sourceId, added, removed, changed, unchanged, identityUpdates)
+    }
+
+    /** 先给整张课表保留课程编号，再处理同名课。每组内用原始排课区分班次。 */
+    private fun matchCourses(
+        local: List<CourseWithSessions>,
+        remote: List<NormalizedCourse>,
+        used: BooleanArray,
+    ): Array<CourseWithSessions?> {
+        val matches = arrayOfNulls<CourseWithSessions>(remote.size)
+        fun take(li: Int, ri: Int) {
+            used[li] = true
+            matches[ri] = local[li]
+        }
+        fun matchGroup(left: List<Int>, right: List<Int>) {
+            if (left.size == 1 && right.size == 1) {
+                take(left.single(), right.single())
+                return
+            }
+            // 有些来源会在每门课程内重新编号，只有能唯一确定班次的整组排课编号才可单独使用。
+            fun <K> reserve(
+                localKey: (CourseWithSessions) -> K?,
+                remoteKey: (NormalizedCourse) -> K?,
+                unique: Boolean = false,
+            ) {
+                val available = left.filterNot { used[it] }.groupBy { localKey(local[it]) }
+                if (available.isEmpty()) return
+                val pending = right.filter { matches[it] == null }.groupBy { remoteKey(remote[it]) }
+                for ((key, incoming) in pending) {
+                    val existing = available[key ?: continue] ?: continue
+                    if (unique && (existing.size != 1 || incoming.size != 1)) continue
+                    for (i in 0 until minOf(existing.size, incoming.size)) take(existing[i], incoming[i])
+                }
+            }
+            fun ids(values: List<String?>) = values.takeIf { list ->
+                list.isNotEmpty() && list.none { it.isNullOrBlank() }
+            }?.groupingBy { it }?.eachCount()
+            reserve(
+                { item -> ids(item.sessions.map { it.sourceSessionId }) },
+                { item -> ids(item.sessions.map { it.sourceSessionId }) },
+                unique = true,
+            )
+            // 先比较完整排课，再处理仅调换教师或教室的班次。计数保留重复排课且不依赖返回顺序。
+            fun layout(key: (SessionKey) -> SessionKey) = reserve(
+                { item -> item.course.officialName.trim() to item.sessions.groupingBy { key(it.key()) }.eachCount() },
+                { item -> item.officialName.trim() to item.sessions.groupingBy { key(it.key()) }.eachCount() },
+            )
+            layout { it }
+            layout { it.copy(teacher = "", location = "") }
+            val remaining = left.asSequence().filterNot { used[it] }.iterator()
+            for (ri in right) {
+                if (!remaining.hasNext()) break
+                if (matches[ri] == null) take(remaining.next(), ri)
+            }
+        }
+        fun matchBy(localKey: (CourseWithSessions) -> String?, remoteKey: (NormalizedCourse) -> String?) {
+            val available = local.indices.filterNot { used[it] }.groupBy { localKey(local[it]) }
+            val pending = remote.indices.filter { matches[it] == null }.groupBy { remoteKey(remote[it]) }
+            for ((key, group) in pending) {
+                if (key == null) continue
+                matchGroup(available[key] ?: continue, group)
+            }
+        }
+        matchBy({ it.course.sourceCourseId?.takeIf(String::isNotBlank) }, { it.sourceCourseId?.takeIf(String::isNotBlank) })
+        matchBy({ it.course.officialName.trim() }, { it.officialName.trim() })
+        return matches
     }
 
     private fun diffCourse(local: CourseWithSessions, remote: NormalizedCourse): CourseDiff {

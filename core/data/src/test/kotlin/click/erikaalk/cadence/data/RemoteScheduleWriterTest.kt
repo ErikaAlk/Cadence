@@ -146,6 +146,30 @@ class RemoteScheduleWriterTest {
     }
 
     @Test
+    fun `无编号同名课程换序后仍保留两门课的备注和覆盖`() = runTest {
+        val first = monday.copy(sourceSessionId = null)
+        val second = first.copy(dayOfWeek = DayOfWeek.FRIDAY, startPeriod = 7, endPeriod = 8, location = "B", teacher = "李老师")
+        fun schedule(vararg sessions: NormalizedSession) =
+            NormalizedSchedule("school", null, sessions.map { NormalizedCourse(null, "实验", listOf(it)) })
+        writer.commit(schedule(first, second))
+        val records = repo.currentSchedule().sessions
+        for (entry in records) {
+            repo.setNote(entry.course.id, "原课程 ${entry.startPeriod}")
+            repo.setOverride(SessionOverride(entry.id, location = "自选${entry.startPeriod}"))
+        }
+        val saved = repo.currentSchedule().sessions.associateBy { it.startPeriod }
+        assertEquals(SyncOutcome.NoChanges, writer.commit(schedule(second, first)))
+        assertEquals(saved, repo.currentSchedule().sessions.associateBy { it.startPeriod })
+        writer.commit(schedule(second.copy(location = "C"), first.copy(location = "D")))
+        for (entry in repo.currentSchedule().sessions) {
+            val old = saved.getValue(entry.startPeriod)
+            assertEquals(old.course, entry.course)
+            assertEquals(old.id, entry.id)
+            assertEquals(old.override, entry.override)
+        }
+    }
+
+    @Test
     fun `两次无编号排课同时调课时保留各自的覆盖`() = runTest {
         val first = monday.copy(sourceSessionId = null, dayOfWeek = DayOfWeek.TUESDAY,
             startPeriod = 1, endPeriod = 2, location = "A")
