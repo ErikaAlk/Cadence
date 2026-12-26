@@ -310,7 +310,7 @@ class ScheduleBackup(
                     check(db.plans().byId(id) == entity)
                 }
             }
-            repo.mergeExternalEvents()
+            repo.mergeExternalEvents(rejectConflicts = true)
         }
     }
 

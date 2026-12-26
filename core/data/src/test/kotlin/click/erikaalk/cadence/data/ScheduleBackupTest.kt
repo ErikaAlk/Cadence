@@ -129,6 +129,17 @@ class ScheduleBackupTest {
     """.trimIndent()
 
     @Test
+    fun `旧活动与教务课程的目标编号冲突时保留原有课表`() = runTest {
+        val json = JSONObject(file())
+        val courses = json.getJSONArray("courses")
+        val original = courses.getJSONObject(0).put("id", week7)
+        courses.put(JSONObject(original.toString())
+            .put("id", externalCourseId(app, "线性代数")).put("sourceId", "school"))
+        json.getJSONArray("sessions").getJSONObject(0).put("id", week7).put("courseId", week7)
+        assertRejectedAndUntouched<IllegalArgumentException>(json.toString())
+    }
+
+    @Test
     fun `恢复不同开学周后需要重新核对日期`() = runTest {
         seedLocal()
         val settings = SettingsStore(ApplicationProvider.getApplicationContext())

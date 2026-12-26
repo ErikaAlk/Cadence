@@ -240,10 +240,30 @@ class ExternalEventsTest {
         db.courses().insert(listOf(school.toEntity()))
         assertFailsWith<IllegalArgumentException> { repo.putExternalEvent(app, "task-1", "晚自习", null, thursday) }
         seedOldFormat()
-        assertFailsWith<IllegalArgumentException> { repo.mergeExternalEvents() }
+        assertFailsWith<IllegalArgumentException> { repo.mergeExternalEvents(rejectConflicts = true) }
         assertEquals(school, course(group))
         assertEquals(week7, db.sessions().byId(week7)?.courseId)
         assertTrue(sessionsOf(group).isEmpty())
+    }
+
+    @Test
+    fun `启动合并保留整页编号冲突的旧活动并继续处理下一组`() = runTest {
+        val school = Course(group, "school", "101", "高等数学")
+        val conflicted = (1..130).map { index ->
+            val id = externalSessionId(app, "clash$index")
+            Course(id, Course.SOURCE_MANUAL, "$app:clash$index", "晚自习")
+        }
+        val other = Course(externalSessionId("z.app", "1"), Course.SOURCE_MANUAL, "z.app:1", "讲座")
+        db.courses().insert((conflicted + other + school).map { it.toEntity() })
+        db.sessions().insert((conflicted + other).map {
+            CourseSession(it.id, it.id, null, DayOfWeek.THURSDAY, 9, 11, WeekSet.of(7)).toEntity()
+        })
+        assertTrue(repo.mergeExternalEvents())
+        assertEquals(school, course(group))
+        assertTrue(sessionsOf(group).isEmpty())
+        assertEquals(other.id, sessionsOf(externalCourseId("z.app", "讲座")).single().id)
+        assertEquals(130, db.sessions().getAll().count { it.id == it.courseId })
+        assertFalse(repo.mergeExternalEvents())
     }
 
     @Test

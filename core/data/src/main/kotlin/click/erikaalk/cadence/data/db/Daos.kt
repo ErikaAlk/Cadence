@@ -45,9 +45,9 @@ interface CourseDao {
           AND instr(substr(c.id, length(:prefix) + 1), ':') > 1
         ORDER BY substr(c.id, length(:prefix) + 1, instr(substr(c.id, length(:prefix) + 1), ':') - 1),
                  c.officialName, c.createdAt, c.id
-        LIMIT 128
+        LIMIT 128 OFFSET :preserved
     """)
-    suspend fun legacyEvents(sourceId: String, prefix: String): List<CourseEntity>
+    suspend fun legacyEvents(sourceId: String, prefix: String, preserved: Int): List<CourseEntity>
 
     /** 新课程编号冲突时终止事务，修改已有课程用 [update]。 */
     @Insert

@@ -1,6 +1,7 @@
 package click.erikaalk.cadence.data
 
 import click.erikaalk.cadence.data.db.CadenceDatabase
+import click.erikaalk.cadence.data.db.CourseEntity
 import click.erikaalk.cadence.data.db.toEntity
 import click.erikaalk.cadence.data.db.toModel
 import click.erikaalk.cadence.domain.ActiveSessionResolver
@@ -313,11 +314,12 @@ class ScheduleRepository(
 
     /** 备份中的排课编号可以和外部活动相同，写入前核对所属课程。旧文件可能缺少 sourceCourseId。 */
     private suspend fun externalCourse(app: String, id: String) = db.courses().byId(id)?.also { course ->
-        require(
-            course.sourceId == Course.SOURCE_MANUAL && id.startsWith(externalCourseId(app, "")) &&
-                (course.sourceCourseId == null || course.sourceCourseId == id.removePrefix(EXTERNAL_PREFIX))
-        ) { "活动编号与原有课程的来源不一致" }
+        require(course.belongsToApp(app)) { "活动编号与原有课程的来源不一致" }
     }
+
+    private fun CourseEntity.belongsToApp(app: String): Boolean =
+        sourceId == Course.SOURCE_MANUAL && id.startsWith(externalCourseId(app, "")) &&
+            (sourceCourseId == null || sourceCourseId == id.removePrefix(EXTERNAL_PREFIX))
 
     /**
      * v0.2.3 之前一次活动存成一门课（课程 ID 和那次上课安排的 ID 相同）。按应用和名字并进 [putExternalEvent]
@@ -327,21 +329,29 @@ class ScheduleRepository(
      * 几门旧课的用户设置合成一份：颜色、创建时间取最早加进来的那门，显示名、备注取最早写过的，
      * 全部隐藏了才隐藏（只隐藏过其中一周的，合起来不该把整门课藏掉）。上课安排原地挪过去，本地覆盖留着。
      */
-    suspend fun mergeExternalEvents(): Boolean = db.withTransaction { mergePerEventCourses() }
+    suspend fun mergeExternalEvents(rejectConflicts: Boolean = false): Boolean =
+        db.withTransaction { mergePerEventCourses(rejectConflicts) }
 
     /** [mergeExternalEvents] 的本体，在调用方的事务里跑。 */
-    private suspend fun mergePerEventCourses(): Boolean {
+    private suspend fun mergePerEventCourses(rejectConflicts: Boolean = false): Boolean {
         var changed = false
         var merging: String? = null
+        var preserved = 0
         while (true) {
             // 查询已按应用、课程名、创建时间、ID 排序。同一组跨页时，接着补全本次新建的课程。
-            val page = db.courses().legacyEvents(Course.SOURCE_MANUAL, EXTERNAL_PREFIX)
+            val page = db.courses().legacyEvents(Course.SOURCE_MANUAL, EXTERNAL_PREFIX, preserved)
             if (page.isEmpty()) return changed
             val groups = page.groupBy { it.id.removePrefix(EXTERNAL_PREFIX).substringBefore(':') to it.officialName }
             for ((key, members) in groups) {
                 val (app, title) = key
                 val courseId = externalCourseId(app, title)
-                val existing = externalCourse(app, courseId)
+                val existing = db.courses().byId(courseId)
+                if (existing != null && !existing.belongsToApp(app)) {
+                    // 已有数据库中无法归属的组保持原状，下一页只跳过仍留在表中的旧记录。
+                    require(!rejectConflicts) { "备份中的活动编号与原有课程来源不一致" }
+                    preserved += members.size
+                    continue
+                }
                 if (existing == null || merging == courseId) {
                     val group = (existing ?: members.first()).copy(
                         id = courseId,
