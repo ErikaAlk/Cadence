@@ -43,7 +43,7 @@ class DeviceAcceptanceTest {
             // 未安装适配器的来源会返回 NotConnected，借此区分是否已经进入同步流程。
             val school = ScheduleSource("archived", "archived", "旧学校", SourceType.SCHOOL, authState = AuthState.CONNECTED)
             repo.upsertSource(school)
-            val opened = checkNotNull(repo.source(school.id))
+            val opened = repo.currentSources().single()
             assertEquals(SyncOutcome.NotConnected, sync.syncOnOpen(opened))
             db.sources().updateLastSync(school.id, Instant.now().toEpochMilli())
             assertEquals(SyncOutcome.NoChanges, sync.syncOnOpen(opened))

@@ -97,6 +97,8 @@ class ScheduleRepository(
 
     fun observeSources(): Flow<List<ScheduleSource>> = sources
 
+    suspend fun currentSources(): List<ScheduleSource> = db.sources().getAll().map { it.toModel() }
+
     suspend fun source(id: String): ScheduleSource? = db.sources().byId(id)?.toModel()
 
     suspend fun upsertSource(source: ScheduleSource) = db.sources().upsert(source.toEntity())

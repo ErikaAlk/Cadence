@@ -6,7 +6,6 @@ import click.erikaalk.cadence.data.SyncOutcome
 import click.erikaalk.cadence.graph
 import click.erikaalk.cadence.model.AuthState
 import click.erikaalk.cadence.provider.ProviderLog
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -26,26 +25,28 @@ object ForegroundSync {
         val graph = app.graph
         graph.scope.launch {
             try {
-                val sources = graph.repository.observeSources().first()
+                val sources = graph.repository.currentSources()
                 // 保活注册和同步分开：同步有 6 小时的节流，而会话每次打开都得重报一遍
                 // ——服务端不落盘，重启即空；同步链路上换发过会话时它也变了。
                 if (graph.settings.current().keepAliveEnabled) {
-                    sources.filter { it.authState == AuthState.CONNECTED }
-                        .forEach { s -> graph.authStore.load(s.id)?.let { KeepAlive.register(it) } }
-                }
-                sources
-                    .forEach { source ->
-                        when (val outcome = graph.sync.syncOnOpen(source)) {
-                            is SyncOutcome.Applied -> ProviderLog.d(
-                                TAG,
-                                "打开同步：" + outcome.diff.changeCount + " 处变化，" + outcome.conflicts.size + " 处和本地覆盖冲突",
-                            )
-
-                            SyncOutcome.AuthExpired -> ProviderLog.d(TAG, "打开同步：会话已失效")
-                            is SyncOutcome.Failed -> ProviderLog.d(TAG, "打开同步失败：" + outcome.error)
-                            SyncOutcome.NoChanges, SyncOutcome.NotConnected -> Unit
+                    for (source in sources) {
+                        if (source.authState == AuthState.CONNECTED) {
+                            graph.authStore.load(source.id)?.let { KeepAlive.register(it) }
                         }
                     }
+                }
+                for (source in sources) {
+                    when (val outcome = graph.sync.syncOnOpen(source)) {
+                        is SyncOutcome.Applied -> ProviderLog.d(
+                            TAG,
+                            "打开同步：" + outcome.diff.changeCount + " 处变化，" + outcome.conflicts.size + " 处和本地覆盖冲突",
+                        )
+
+                        SyncOutcome.AuthExpired -> ProviderLog.d(TAG, "打开同步：会话已失效")
+                        is SyncOutcome.Failed -> ProviderLog.d(TAG, "打开同步失败：" + outcome.error)
+                        SyncOutcome.NoChanges, SyncOutcome.NotConnected -> Unit
+                    }
+                }
                 syncCouple(app)
             } finally {
                 running.set(false)
