@@ -110,12 +110,9 @@ class LzuCampusCard(private val mobile: LzuMobile) : CampusCardAdapter {
 
     override suspend fun paymentCode(session: ProviderSession): ProviderResult<CampusPaymentCode> = withContext(Dispatchers.IO) {
         withCard(session) { card ->
-        val result = signed("getH5QRCode", card)
-        if (result is ProviderResult.Failure) return@withCard result
-        val root = Json.parseToJsonElement((result as ProviderResult.Success).value).jsonObject
-        if (root.int("code") != 1) return@withCard ProviderResult.Failure(ProviderError.AuthExpired)
-        ProviderResult.Success(CampusPaymentCode(root.text("qRCode").also { require(it.isNotBlank()) },
-            System.currentTimeMillis() + DISPLAY_MILLIS))
+            val result = signed("getH5QRCode", card)
+            if (result is ProviderResult.Failure) return@withCard result
+            parsePaymentCode((result as ProviderResult.Success).value)
         }
     }
 
@@ -247,6 +244,18 @@ class LzuCampusCard(private val mobile: LzuMobile) : CampusCardAdapter {
 
     companion object {
         private fun xml(value: String) = Jsoup.parse(value, "", Parser.xmlParser())
+
+        private fun JsonObject.requiredText(key: String) =
+            (get(key) as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() && it != "null" }
+
+        internal fun parsePaymentCode(body: String): ProviderResult<CampusPaymentCode> {
+            if (!body.trimStart().startsWith("{")) return mobileParseFailure("付款码响应格式无效")
+            val root = Json.parseToJsonElement(body).jsonObject
+            val status = root.intOrNull("code") ?: return mobileParseFailure("付款码响应缺少状态码")
+            if (status != 1) return ProviderResult.Failure(ProviderError.AuthExpired)
+            val code = root.requiredText("qRCode") ?: return mobileParseFailure("学校未返回有效付款码")
+            return ProviderResult.Success(CampusPaymentCode(code, System.currentTimeMillis() + DISPLAY_MILLIS))
+        }
 
         internal fun parsePayment(body: String): ProviderResult<CampusRechargePayment> {
             val paymentUrl: String?

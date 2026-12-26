@@ -28,6 +28,23 @@ class LzuCampusTransactionsTest {
 
     private fun response(body: String) = Jsoup.parse("<EasyTong>$body</EasyTong>", "", Parser.xmlParser())
 
+    @Test fun `付款码只接受非空字符串且保留开头的零`() {
+        val valid = LzuCampusCard.parsePaymentCode("""{"code":1,"qRCode":"00123"}""")
+        assertEquals("00123", assertIs<ProviderResult.Success<CampusPaymentCode>>(valid).value.value)
+        for (code in listOf("123", "true", "null", "[]", "{}", "\"  \"", "\"null\"")) {
+            val result = LzuCampusCard.parsePaymentCode("""{"code":1,"qRCode":$code}""")
+            assertIs<ProviderError.ParseFailed>(assertIs<ProviderResult.Failure>(result).error)
+        }
+    }
+
+    @Test fun `付款码缺字段时不触发重新登录`() {
+        for (body in listOf("""{"code":1}""", """{"code":{}}""", "[]", "", "<html></html>")) {
+            assertIs<ProviderError.ParseFailed>(assertIs<ProviderResult.Failure>(LzuCampusCard.parsePaymentCode(body)).error)
+        }
+        val expired = LzuCampusCard.parsePaymentCode("""{"code":40014}""")
+        assertIs<ProviderError.AuthExpired>(assertIs<ProviderResult.Failure>(expired).error)
+    }
+
     @Test fun `支付地址须包含有效主机并原样保留支付参数`() {
         val url = "https://example.org/path?id=a%2Bb&channel=3"
         for (body in listOf(
