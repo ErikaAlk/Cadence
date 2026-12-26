@@ -284,7 +284,10 @@ class ScheduleBackup(
                 val start = LocalDate.ofEpochDay(sem.long("startEpochDay"))
                 val weeks = sem.int("totalWeeks")
                 if (!Semester.supports(start, weeks)) throw JSONException("学期日期或总周数超出范围")
-                db.semesters().activeNow()?.let { current ->
+                val current = db.semesters().activeNow()
+                if (current == null) {
+                    check(repo.saveSemester(null, name, start, weeks))
+                } else {
                     val entity = current.copy(name = name, startEpochDay = start.toEpochDay(), totalWeeks = weeks)
                     db.semesters().setActive(entity)
                     check(db.semesters().activeNow() == entity)

@@ -128,6 +128,14 @@ class ScheduleBackupTest {
         }
     """.trimIndent()
 
+    @Test
+    fun `首次启动前导入也会恢复学期且默认初始化不能覆盖`() = runTest {
+        backup.import(file())
+        assertEquals(20000L, db.semesters().activeNow()?.startEpochDay)
+        assertEquals(false, repo.saveSemester(null, "当前学期", monday, 16))
+        assertEquals("别的学期", repo.activeSemester()?.name)
+    }
+
     private suspend fun pending() = OverrideConflicts.pending(repo.currentSchedule().sessions)
 
     private val monday = LocalDate.of(2026, 11, 9)
