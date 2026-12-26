@@ -291,7 +291,7 @@ class RemoteScheduleWriterTest {
         sync(monday.copy(location = "天山堂B201"))
         assertEquals(1, pending().size)
 
-        repo.useRemote(id, OverrideField.LOCATION)
+        repo.useRemote(pending().single())
 
         assertNull(override(id))
         assertEquals("天山堂B201", shownLocation())
@@ -303,7 +303,7 @@ class RemoteScheduleWriterTest {
         val id = importWithOverride()
         sync(monday.copy(location = "天山堂B201"))
 
-        repo.keepOverride(id, OverrideField.LOCATION)
+        repo.keepOverride(pending().single())
         assertEquals("A101", shownLocation())
         assertEquals(emptyList(), pending())
 
@@ -325,6 +325,19 @@ class RemoteScheduleWriterTest {
     }
 
     @Test
+    fun `旧冲突不能确认新教室或删除后来修改的覆盖`() = runTest {
+        val id = importWithOverride()
+        sync(monday.copy(location = "B201"))
+        val stale = pending().single()
+        sync(monday.copy(location = "C303"))
+        repo.keepOverride(stale)
+        assertEquals("C303", pending().singleOrNull()?.remote)
+        repo.setOverride(override(id)!!.copy(location = "D404"))
+        repo.useRemote(stale)
+        assertEquals("D404", shownLocation())
+    }
+
+    @Test
     fun `同步删掉了那节课，冲突跟着没有；之后再点拿主意什么都不做`() = runTest {
         val id = importWithOverride()
         sync(monday.copy(location = "天山堂B201"))
@@ -334,8 +347,8 @@ class RemoteScheduleWriterTest {
 
         assertNull(db.sessions().byId(id))
         assertEquals(emptyList(), pending())
-        repo.keepOverride(stale.sessionId, stale.field)
-        repo.useRemote(stale.sessionId, stale.field)
+        repo.keepOverride(stale)
+        repo.useRemote(stale)
         repo.setOverride(SessionOverride(id, location = "A101"))
         assertNull(override(id))
     }
