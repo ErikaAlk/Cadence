@@ -86,6 +86,8 @@ class ReminderScheduler(
     suspend fun reschedule(): Boolean = lock.withLock {
         val settings = graph.settings.current()
         val channel = presenter(settings)
+        val permission = readAccess()
+        access.value = permission
         if (!settings.remindersEnabled) {
             channel.clear()
             cancelAlarm()
@@ -98,8 +100,6 @@ class ReminderScheduler(
         val active = ReminderPlanner.activeReminderAt(resolver, now)
         val exact = canScheduleExact()
         val punctual = settings.canRefreshOnTime(exact)
-        val permission = readAccess()
-        access.value = permission
         val showing = active != null && permission == ReminderAccess.ALLOWED
         if (showing) {
             channel.show(active, now, punctual)
@@ -241,6 +241,12 @@ private const val EXTRA_CLASS_STARTS = "classStarts"
 /** 闹钟到点：重新算一遍，该显示显示、该清掉清掉，并排下一次。 */
 class ReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        when (intent.action) {
+            null, NotificationManager.ACTION_APP_BLOCK_STATE_CHANGED -> Unit
+            NotificationManager.ACTION_NOTIFICATION_CHANNEL_BLOCK_STATE_CHANGED ->
+                if (intent.getStringExtra(NotificationManager.EXTRA_NOTIFICATION_CHANNEL_ID) != CadenceApp.CHANNEL_REMINDER) return
+            else -> return
+        }
         val pending = goAsync()
         val graph = context.graph
         CoroutineScope(Dispatchers.Default).launch {
