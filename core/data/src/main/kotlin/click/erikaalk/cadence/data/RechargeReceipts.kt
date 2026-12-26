@@ -70,6 +70,7 @@ class RechargeHistory(
 }
 
 /** 同一请求可能匹配多笔同额到账。仅缓存 Minto 已确认的流水。 */
+@ConsistentCopyVisibility
 data class RechargeReceipts internal constructor(
     val earliestAt: Long,
     internal val recordIds: Set<String>,

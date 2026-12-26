@@ -12,6 +12,9 @@ class CampusRechargeReviews(private val context: Context) {
         recordIds.associateWith { reviewed(sourceId, accountKey, it) }
 
     suspend fun reviewed(sourceId: String, accountKey: String, recordId: String): Review = withContext(Dispatchers.IO) {
+        if (listOf(sourceId, accountKey, recordId).any { it.isBlank() || it.length > 512 }) {
+            return@withContext Review.UNAVAILABLE
+        }
         val authority = "click.erikaalk.minto.campus.reviews"
         // 旧版 Minto 无此接口时继续保留人工核对入口。
         if (context.packageManager.resolveContentProvider(authority, 0)?.packageName != "click.erikaalk.minto") return@withContext Review.UNAVAILABLE

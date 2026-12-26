@@ -28,8 +28,8 @@ import click.erikaalk.cadence.designsystem.component.*
 import click.erikaalk.cadence.designsystem.CadenceType
 import click.erikaalk.cadence.designsystem.cadenceColors
 import click.erikaalk.cadence.graph
-import click.erikaalk.cadence.data.CampusRechargeReviews.Review
 import click.erikaalk.cadence.data.SchoolAccounts.RechargeCheck
+import click.erikaalk.cadence.data.SchoolAccounts.RechargeReview
 import click.erikaalk.cadence.data.RechargeHistory
 import click.erikaalk.cadence.provider.*
 import click.erikaalk.cadence.ui.Format
@@ -54,7 +54,7 @@ fun CampusCardScreen(sourceId: String?, bottomExtra: Dp, onLogin: () -> Unit, on
     var autoCode by remember { mutableStateOf<Boolean?>(null) }
     var showCode by remember(sourceId) { mutableStateOf(false) }
     var refresh by remember(sourceId) { mutableIntStateOf(0) }
-    var showRecharge by remember(sourceId) { mutableStateOf(false) }
+    var rechargeSourceId by rememberSaveable { mutableStateOf<String?>(null) }
 
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { showCode = false }
     LaunchedEffect(sourceId) {
@@ -94,7 +94,7 @@ fun CampusCardScreen(sourceId: String?, bottomExtra: Dp, onLogin: () -> Unit, on
                     walletError?.let { message -> row { p -> CoListItem(message, p) } }
                 }
                 CardGroup {
-                    row { p -> CoListItem("充值", p, trailing = CoTrailing.Arrow, onClick = { showRecharge = true }) }
+                    row { p -> CoListItem("充值", p, trailing = CoTrailing.Arrow, onClick = { rechargeSourceId = sourceId }) }
                     row { p -> CoListItem("交易记录", p, trailing = CoTrailing.Arrow, onClick = { onTransactions(sourceId) }) }
                     row { p -> CoListItem("显示付款码", p, trailing = CoTrailing.Arrow, onClick = { showCode = true }) }
                     row { p -> CoListItem("进入校园卡时显示付款码", p,
@@ -107,11 +107,11 @@ fun CampusCardScreen(sourceId: String?, bottomExtra: Dp, onLogin: () -> Unit, on
         }
     }
     if (showCode && sourceId != null) PaymentCodeDialog(sourceId, onDismiss = { showCode = false })
-    if (showRecharge && sourceId != null) key(sourceId) {
+    if (sourceId != null && rechargeSourceId == sourceId) key(sourceId) {
         RechargeDialog(sourceId, onTransactions = {
-            showRecharge = false
+            rechargeSourceId = null
             onTransactions(sourceId)
-        }) { showRecharge = false }
+        }) { rechargeSourceId = null }
     }
 }
 
@@ -127,6 +127,7 @@ private fun RechargeDialog(sourceId: String, onTransactions: () -> Unit, onDismi
     var amount by rememberSaveable { mutableStateOf("") }
     var submitted by remember { mutableStateOf(false) }
     var checked by remember { mutableStateOf<RechargeCheck?>(null) }
+    var review by remember { mutableStateOf<RechargeReview?>(null) }
     var continueRequest by remember { mutableStateOf<RechargeCheck?>(null) }
     var confirmNew by remember { mutableStateOf(false) }
     var resumed by remember { mutableIntStateOf(0) }
@@ -137,6 +138,7 @@ private fun RechargeDialog(sourceId: String, onTransactions: () -> Unit, onDismi
     var message by remember { mutableStateOf("正在读取充值信息…") }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         checked = null
+        review = null
         continueRequest = null
         confirmNew = false
         resumed++
@@ -166,6 +168,7 @@ private fun RechargeDialog(sourceId: String, onTransactions: () -> Unit, onDismi
         val requested = continueRequest
         continueRequest = null
         checked = null
+        review = null
         checkingReview = true
         message = "正在核对充值记录…"
         val attempt = graph.accounts.rechargeCheck(sourceId, key)
@@ -182,7 +185,7 @@ private fun RechargeDialog(sourceId: String, onTransactions: () -> Unit, onDismi
             checkingReview = false
             return@LaunchedEffect
         }
-        val history = RechargeHistory(key, from, today)
+        val history = RechargeHistory(key, from, today, attempt)
         var resultCheck = attempt
         while (!history.complete) {
             when (val result = graph.accounts.transactions(sourceId, history.start, history.end, history.offset, 100)) {
@@ -213,27 +216,39 @@ private fun RechargeDialog(sourceId: String, onTransactions: () -> Unit, onDismi
             return@LaunchedEffect
         }
         val receipts = resultCheck.receipts
-        val review = receipts?.uniqueId?.let { graph.rechargeReviews.reviewed(sourceId, key, it) }
-        if (review == Review.CONFIRMED) {
-            if (!graph.accounts.clearReviewedRecharge(sourceId, key, resultCheck)) {
+        if (receipts != null) {
+            message = "正在核对 Minto 记账记录…"
+            val status = graph.accounts.reviewRecharge(sourceId, key, resultCheck, history, graph.rechargeReviews)
+            if (status == null) {
                 message = "充值请求已变化，请重新打开充值。"
                 checkingReview = false
+                return@LaunchedEffect
+            }
+            checkingReview = false
+            if (!status.cleared) {
+                checked = status.check
+                review = status
+                val time = Instant.ofEpochMilli(receipts.earliestAt).atZone(zone)
+                    .format(java.time.format.DateTimeFormatter.ofPattern("M月d日 HH:mm:ss"))
+                val money = java.math.BigDecimal.valueOf(attempt.amountMinor, 2).toPlainString()
+                val progress = if (status.incomplete) {
+                    "学校有多笔同额充值，部分历史流水暂时无法核对。"
+                } else if (status.total > 1) {
+                    "学校有 ${status.total} 笔 $money 元充值，Minto 已核对 ${status.confirmed} 笔。"
+                } else {
+                    "学校有一笔同额充值记录，$time 到账 $money 元。"
+                }
+                message = progress + when {
+                    status.unavailable > 0 -> "暂时无法读取 Minto 回执。打开 Minto 后返回，系统会自动重试。"
+                    status.incomplete -> "请查看交易记录，避免重复付款。"
+                    else -> "请在 Minto 核对剩余记录并选择付款账户。"
+                }
                 return@LaunchedEffect
             }
             submitted = false
             confirmNew = false
             amount = ""
-            message = ""
-        } else if (receipts != null) {
-            checked = resultCheck
-            val time = Instant.ofEpochMilli(receipts.earliestAt).atZone(zone).format(java.time.format.DateTimeFormatter.ofPattern("M月d日 HH:mm:ss"))
-            val money = java.math.BigDecimal.valueOf(attempt.amountMinor, 2).toPlainString()
-            message = if (receipts.uniqueId == null) {
-                "学校有多笔 $money 元充值记录，最早一笔于 $time 到账。请查看交易记录，避免重复付款。"
-            } else {
-                "学校有一笔同额充值记录，$time 到账 $money 元。" +
-                    if (review == Review.UNAVAILABLE) "请打开 Minto 核对记账状态。" else "请在 Minto 核对记录并选择付款账户。"
-            }
+            message = "Minto 已核对全部 ${status.confirmed} 笔充值记录。"
         } else {
             checked = resultCheck
             message = "请核对上次支付和到账记录后继续充值。"
@@ -307,7 +322,12 @@ private fun RechargeDialog(sourceId: String, onTransactions: () -> Unit, onDismi
             if (verified?.receipts != null) {
                 add(CoDialogButton("查看交易记录", onClick = onTransactions))
             }
-            add(CoDialogButton(if (verified?.receipts?.uniqueId != null) "选择付款账户" else "同步到 Minto", dismissOnClick = false, onClick = {
+            val mintoAction = when {
+                (review?.unavailable ?: 0) > 0 -> "打开 Minto"
+                verified?.receipts != null -> "选择付款账户"
+                else -> "同步到 Minto"
+            }
+            add(CoDialogButton(mintoAction, dismissOnClick = false, onClick = {
                 val intent = context.packageManager.getLaunchIntentForPackage("click.erikaalk.minto")
                 if (intent == null) message = "请先安装 Minto 并设置校园卡自动记账"
                 else context.startActivity(intent.putExtra("campus_recharge", true)
