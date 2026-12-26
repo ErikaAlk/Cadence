@@ -43,6 +43,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.Instant
 
+internal fun shouldOpenPaymentCode(sourceId: String?, enabled: Boolean, started: Boolean, handled: Boolean) =
+    sourceId != null && enabled && started && !handled
+
 @Composable
 fun CampusCardScreen(sourceId: String?, bottomExtra: Dp, onLogin: () -> Unit, onTransactions: (String) -> Unit) {
     val graph = LocalContext.current.graph
@@ -52,15 +55,22 @@ fun CampusCardScreen(sourceId: String?, bottomExtra: Dp, onLogin: () -> Unit, on
     var walletError by remember(sourceId) { mutableStateOf<String?>(null) }
     var walletBusy by remember(sourceId) { mutableStateOf(false) }
     var autoCode by remember { mutableStateOf<Boolean?>(null) }
+    var autoCodeHandled by rememberSaveable { mutableStateOf(false) }
     var showCode by remember(sourceId) { mutableStateOf(false) }
     var refresh by remember(sourceId) { mutableIntStateOf(0) }
     var rechargeSourceId by rememberSaveable { mutableStateOf<String?>(null) }
 
-    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { showCode = false }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+        autoCodeHandled = true
+        showCode = false
+    }
     LaunchedEffect(sourceId) {
         val enabled = graph.settings.current().campusCardAutoCode
         autoCode = enabled
-        if (sourceId != null && enabled && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) showCode = true
+        if (shouldOpenPaymentCode(sourceId, enabled, lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED), autoCodeHandled)) {
+            showCode = true
+        }
+        if (sourceId != null) autoCodeHandled = true
     }
     LaunchedEffect(sourceId, refresh) {
         val source = sourceId ?: return@LaunchedEffect
