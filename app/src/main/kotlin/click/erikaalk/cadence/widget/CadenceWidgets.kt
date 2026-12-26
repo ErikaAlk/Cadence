@@ -225,7 +225,7 @@ class TodayWidget : GlanceAppWidget() {
         val resolver = resolverOf(context)
         val now = LocalDateTime.now()
         // 今天的课上完了（或者本来就没课）就换成明天的
-        val (day, classes) = resolver.agendaAt(now)
+        val (day, classes) = resolver.agendaAt(now, MAX_ROWS)
         return TodayContent(now, day, resolver.teachingWeekOf(day), classes)
     }
 
@@ -259,7 +259,7 @@ class TodayWidget : GlanceAppWidget() {
                     if (content.classes.isEmpty()) {
                         Placeholder("无课程")
                     } else {
-                        content.classes.take(MAX_ROWS).forEach { item ->
+                        content.classes.forEach { item ->
                             Row(
                                 GlanceModifier.padding(bottom = 4.dp()),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -268,7 +268,7 @@ class TodayWidget : GlanceAppWidget() {
                                     item.start.format(TIME),
                                     style = TextStyle(
                                         // 上过的课退到次级灰，不是只靠颜色——它同时排在更早的位置
-                                        color = if (item.end.isBefore(content.now)) {
+                                        color = if (!item.end.isAfter(content.now)) {
                                             GlanceTheme.colors.onSurfaceVariant
                                         } else {
                                             accentText
