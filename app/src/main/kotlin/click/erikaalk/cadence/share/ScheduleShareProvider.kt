@@ -254,13 +254,16 @@ class ScheduleShareProvider : ContentProvider() {
             start = values.getAsString("start_time")?.let { PlanText.time(it) },
             end = values.getAsString("end_time")?.let { PlanText.time(it) },
         )
-        return PlanWrite.Put(id, draft, updateOnly = values.getAsInteger("update_only") == 1)
+        return PlanWrite.Put(id, draft, updateOnly = values.containsKey("update_only") && values.planFlag("update_only"))
     }
 
-    private fun planMark(uri: Uri, values: ContentValues): PlanWrite.Mark {
-        val done = requireNotNull(values.getAsInteger("done")) { "update 只能改 done" }
-        require(done == 0 || done == 1) { "done 要是 0 或 1" }
-        return PlanWrite.Mark(planIdOf(uri), done == 1)
+    private fun planMark(uri: Uri, values: ContentValues) = PlanWrite.Mark(planIdOf(uri), values.planFlag("done"))
+
+    // getAsInteger 会截断小数和超出 Int 范围的整数。
+    private fun ContentValues.planFlag(key: String): Boolean = when (getAsString(key)) {
+        "0" -> false
+        "1" -> true
+        else -> throw IllegalArgumentException("$key 必须是 0 或 1")
     }
 
     private fun planIdOf(uri: Uri): String {
