@@ -31,6 +31,7 @@ import click.erikaalk.cadence.sync.ForegroundSync
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -119,11 +120,16 @@ class CadenceGraph(private val app: Application) {
         }
     }
 
+    private val initialization by lazy { scope.async { initializeSchedule() } }
+
+    /** 系统广播冷启动进程时与 Application 共用同一次初始化。 */
+    suspend fun bootstrap() = initialization.await()
+
     /**
      * 首次启动：建好来源，并给一个默认学期，让用户打开就能看到课表。
      * 开学日期默认取本周一——不对的话在设置里改，页头的日期范围一眼能看出来。
      */
-    suspend fun bootstrap() {
+    private suspend fun initializeSchedule() {
         registry.all.forEach { provider ->
             repository.ensureSource(
                 ScheduleSource(
