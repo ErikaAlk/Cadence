@@ -81,6 +81,7 @@ class CadenceGraph(private val app: Application) {
     // 叠在一起的页面共用一次 Room 订阅。最后一个页面离开后释放课表，后台任务仍直接读库。
     private val whileVisible = SharingStarted.WhileSubscribed(replayExpirationMillis = 0)
     val uiSchedule by lazy { repository.observeSchedule().stateIn(scope, whileVisible, null) }
+    val uiPlans by lazy { plans.observeAll().stateIn(scope, whileVisible, null) }
     val uiSources by lazy { repository.observeSources().stateIn(scope, whileVisible, emptyList()) }
 
     /**

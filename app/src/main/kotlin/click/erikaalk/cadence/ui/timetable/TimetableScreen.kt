@@ -164,7 +164,7 @@ fun TimetableScreen(
         .collectAsStateWithLifecycle(initialValue = CadenceSettings())
     val partner by graph.couple.partner.collectAsStateWithLifecycle()
     // 别的应用写进来的计划也从这里到：它和课表同一个进程，写库之后这里自己就更新了
-    val plans by graph.plans.observeAll().collectAsStateWithLifecycle(initialValue = null)
+    val plans by graph.uiPlans.collectAsStateWithLifecycle()
 
     // 翻到第几周由分页器说了算，但顶栏要显示它，所以状态提到这一层。
     // 提上来的只有三个数，不提 lambda——把回调塞进 state 才是真的绕。
