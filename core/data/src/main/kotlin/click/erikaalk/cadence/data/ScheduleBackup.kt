@@ -12,6 +12,7 @@ import click.erikaalk.cadence.model.OverrideSeen
 import click.erikaalk.cadence.model.PlanDraft
 import click.erikaalk.cadence.model.PlanItem
 import click.erikaalk.cadence.model.SessionOverride
+import click.erikaalk.cadence.model.Semester
 import click.erikaalk.cadence.model.WeekSet
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -187,7 +188,7 @@ class ScheduleBackup(private val db: CadenceDatabase, private val repo: Schedule
                 dayOfWeek = DayOfWeek.of(o.field<Int>("dayOfWeek")),
                 startPeriod = o.field<Int>("startPeriod"),
                 endPeriod = o.field<Int>("endPeriod"),
-                weeks = WeekSet.parse(o.field<String>("weeks")),
+                weeks = o.weeks("weeks"),
                 teacher = o.optStringOrNull("teacher"),
                 location = o.optStringOrNull("location"),
             )
@@ -230,7 +231,9 @@ class ScheduleBackup(private val db: CadenceDatabase, private val repo: Schedule
                 name = sem.field<String>("name"),
                 startDate = LocalDate.ofEpochDay(sem.integer("startEpochDay")),
                 totalWeeks = sem.field<Int>("totalWeeks"),
-            )
+            ).also {
+                if (!Semester.supports(it.startDate, it.totalWeeks)) throw JSONException("学期日期或总周数超出范围")
+            }
         } else null
         // v0.3.0 之前导出的文件没有计划：这一项不写就不动本地的（同上面的学期）
         val parsedPlans = if (root.has("plans")) {
@@ -310,7 +313,14 @@ class ScheduleBackup(private val db: CadenceDatabase, private val repo: Schedule
     private fun JSONObject.optIntOrNull(key: String): Int? = if (isNull(key)) null else field<Int>(key)
 
     /** 周次。空集合导出成空串，读回来仍是空集合：只有没这个键、或者是 null 才算没有。 */
-    private fun JSONObject.optWeeksOrNull(key: String): WeekSet? = if (isNull(key)) null else WeekSet.parse(field<String>(key))
+    private fun JSONObject.optWeeksOrNull(key: String): WeekSet? = if (isNull(key)) null else weeks(key)
+
+    private fun JSONObject.weeks(key: String): WeekSet {
+        val text = field<String>(key)
+        val weeks = WeekSet.parse(text)
+        if (weeks.format() != text) throw JSONException("备份中的周次格式无效")
+        return weeks
+    }
 
     private fun JSONObject.optDayOrNull(key: String): DayOfWeek? = optIntOrNull(key)?.let { DayOfWeek.of(it) }
 

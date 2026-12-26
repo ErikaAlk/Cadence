@@ -291,7 +291,7 @@ fun CoupleScreen(onBack: () -> Unit) {
         CoAlertDialog(
             onDismissRequest = { confirmForget = false },
             title = "要解除绑定吗？",
-            message = "TA 的课表会从这台手机上删除，坚果云连接保留",
+            message = "删除本机上的 TA 的课表并暂停自动拉取。坚果云保持连接，你的课表仍会上传。手动拉取或导入后恢复自动拉取。",
             buttons = listOf(
                 CoDialogButton("取消") {},
                 CoDialogButton("解除绑定", CoDialogButtonRole.Danger) {

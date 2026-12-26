@@ -130,6 +130,24 @@ class ScheduleBackupTest {
     private fun allPlans() = PlanRepository(db).observeAll()
 
     @Test
+    fun `超出周次和时间戳范围的学期不能替换课表`() = runTest {
+        for ((key, value) in listOf("totalWeeks" to Int.MAX_VALUE, "startEpochDay" to LocalDate.MAX.toEpochDay())) {
+            val root = JSONObject(file())
+            root.getJSONObject("semester").put(key, value)
+            assertRejectedAndUntouched<JSONException>(root.toString())
+        }
+    }
+
+    @Test
+    fun `损坏的周次不能让课程从课表中消失`() = runTest {
+        for (weeks in listOf("bad", "1-16,无效", "1-2147483647")) {
+            val root = JSONObject(file())
+            root.getJSONArray("sessions").getJSONObject(0).put("weeks", weeks)
+            assertRejectedAndUntouched<JSONException>(root.toString())
+        }
+    }
+
+    @Test
     fun `无关文件或结构错误不能覆盖本地课表`() = runTest {
         assertRejectedAndUntouched<JSONException>("{}")
         for (key in listOf("version", "courses", "sessions", "overrides", "plans", "semester")) {

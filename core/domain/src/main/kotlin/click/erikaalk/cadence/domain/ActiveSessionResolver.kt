@@ -263,9 +263,14 @@ class ActiveSessionResolver(val schedule: Schedule) {
     /**
      * 小组件该显示哪天：今天还有没下课的就是今天；今天的课上完了（或者本来就没课）就是明天。
      */
-    fun agendaDayAt(at: LocalDateTime): LocalDate {
+    fun agendaDayAt(at: LocalDateTime): LocalDate = agendaAt(at).first
+
+    fun agendaAt(at: LocalDateTime): Pair<LocalDate, List<ScheduledClass>> {
         val today = at.toLocalDate()
-        return if (classesOn(today).any { it.end.isAfter(at) }) today else today.plusDays(1)
+        val classes = classesOn(today)
+        if (classes.any { it.end.isAfter(at) }) return today to classes
+        val tomorrow = today.plusDays(1)
+        return tomorrow to classesOn(tomorrow)
     }
 
     private fun toScheduledClass(session: EffectiveSession, date: LocalDate, week: Int): ScheduledClass? {

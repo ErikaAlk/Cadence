@@ -74,6 +74,7 @@ data class CoupleSettings(
     val weekOffset: Int = 0,
     /** 上次拿到 TA 的课表的时刻（epoch millis），0 = 还没拿到过。 */
     val updatedAt: Long = 0,
+    val autoPull: Boolean = true,
 ) {
     val connected: Boolean get() = webdavUser.isNotBlank()
 
@@ -104,6 +105,7 @@ class SettingsStore(private val context: Context) {
                 sharedColor = p[KEY_COUPLE_SHARED_COLOR] ?: 8,
                 weekOffset = p[KEY_COUPLE_WEEK_OFFSET] ?: 0,
                 updatedAt = p[KEY_COUPLE_UPDATED_AT] ?: 0,
+                autoPull = p[KEY_COUPLE_AUTO_PULL] ?: true,
             ),
         )
     }
@@ -134,6 +136,7 @@ class SettingsStore(private val context: Context) {
         it[KEY_COUPLE_USER] = user
         it[KEY_COUPLE_SLOT] = if (slot == 2) 2 else 1
         it[KEY_COUPLE_MY_NAME] = myName
+        it[KEY_COUPLE_AUTO_PULL] = true
     }
 
     suspend fun setCoupleShown(shown: Boolean) = edit { it[KEY_COUPLE_SHOW] = shown }
@@ -149,7 +152,10 @@ class SettingsStore(private val context: Context) {
         it[KEY_COUPLE_WEEK_OFFSET] = weeks.coerceIn(-10, 10)
     }
 
-    suspend fun setCoupleUpdatedAt(millis: Long) = edit { it[KEY_COUPLE_UPDATED_AT] = millis }
+    suspend fun setCoupleUpdatedAt(millis: Long) = edit {
+        it[KEY_COUPLE_UPDATED_AT] = millis
+        it[KEY_COUPLE_AUTO_PULL] = millis > 0
+    }
 
     /** 只断网盘，TA 的课表还留着——那两件事在界面上也是两个按钮。 */
     suspend fun clearCouple() = edit {
@@ -179,5 +185,6 @@ class SettingsStore(private val context: Context) {
         val KEY_COUPLE_SHARED_COLOR = intPreferencesKey("couple_shared_color")
         val KEY_COUPLE_WEEK_OFFSET = intPreferencesKey("couple_week_offset")
         val KEY_COUPLE_UPDATED_AT = longPreferencesKey("couple_updated_at")
+        val KEY_COUPLE_AUTO_PULL = booleanPreferencesKey("couple_auto_pull")
     }
 }

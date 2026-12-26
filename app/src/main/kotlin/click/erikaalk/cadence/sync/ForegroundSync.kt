@@ -84,7 +84,7 @@ object ForegroundSync {
         if (!graph.settings.current().couple.connected) return
         graph.couple.push(graph.repository.currentSchedule())
             ?.let { ProviderLog.d(TAG, "情侣课表上传：$it") }
-        graph.couple.pull()?.let { ProviderLog.d(TAG, "情侣课表拉取：$it") }
+        graph.couple.pull(automatic = true)?.let { ProviderLog.d(TAG, "情侣课表拉取：$it") }
     }
 
     private fun ScheduleSource.shouldSyncOnOpen(): Boolean {

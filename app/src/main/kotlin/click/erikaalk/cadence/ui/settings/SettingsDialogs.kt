@@ -99,6 +99,10 @@ fun SemesterSheet(onDismiss: () -> Unit) {
                 dateError = "格式如 2026-09-07".takeIf { date == null }
                 weeksError = "请输入 1～60".takeIf { weeks == null || weeks !in 1..60 }
                 if (date == null || weeks == null || weeksError != null) return@CoBarAction
+                if (!Semester.supports(date, weeks)) {
+                    dateError = "学期超出系统日期范围"
+                    return@CoBarAction
+                }
                 scope.launch {
                     val current = graph.repository.activeSemester()
                     graph.repository.setActiveSemester(

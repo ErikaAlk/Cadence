@@ -100,9 +100,8 @@ class NextClassWidget : GlanceAppWidget() {
         val resolver = resolverOf(context)
         val now = LocalDateTime.now()
         // 今天的课上完了（或者本来就没课）就看明天
-        val day = resolver.agendaDayAt(now)
+        val (day, classes) = resolver.agendaAt(now)
         val tomorrow = day != now.toLocalDate()
-        val classes = resolver.classesOn(day)
         val next = classes.firstOrNull { it.start.isAfter(now) }
         val current = classes.firstOrNull { it.isRunningAt(now) }
         // 倒计时走到上课那一刻要换成下一节，靠准点的提醒闹钟来刷新；没有它就只写上课时间
@@ -225,8 +224,8 @@ class TodayWidget : GlanceAppWidget() {
         val resolver = resolverOf(context)
         val now = LocalDateTime.now()
         // 今天的课上完了（或者本来就没课）就换成明天的
-        val day = resolver.agendaDayAt(now)
-        return TodayContent(now, day, resolver.teachingWeekOf(day), resolver.classesOn(day))
+        val (day, classes) = resolver.agendaAt(now)
+        return TodayContent(now, day, resolver.teachingWeekOf(day), classes)
     }
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {

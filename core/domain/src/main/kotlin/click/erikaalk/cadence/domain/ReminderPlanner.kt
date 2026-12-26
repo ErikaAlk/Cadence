@@ -1,5 +1,6 @@
 package click.erikaalk.cadence.domain
 
+import click.erikaalk.cadence.model.Semester
 import java.time.Duration
 import java.time.LocalDateTime
 
@@ -80,10 +81,25 @@ object ReminderPlanner {
         resolver: ActiveSessionResolver,
         now: LocalDateTime,
         horizonDays: Int = 2,
-    ): ReminderPlan? =
-        plan(resolver, now.minusHours(12), horizonDays)
-            .filter { !now.isBefore(it.showAt) && now.isBefore(it.hideAt) }
-            .minByOrNull { it.target.start }
+    ): ReminderPlan? {
+        // 提醒最早提前 35 分钟，只有临近午夜才需要查询明天的课。
+        val latest = now.plus(NORMAL_LEAD).plus(BEFORE_CLASS_ENDS)
+        var date = now.toLocalDate()
+        val last = minOf(latest.toLocalDate(), date.plusDays(horizonDays.toLong()))
+        while (date <= last) {
+            val classes = resolver.classesOn(date)
+            val previous by lazy { resolver.classesOn(date.minusDays(1)) }
+            for (target in classes) {
+                if (target.start <= now) continue
+                if (target.start > latest) return null
+                val candidates = if (target.start.minus(NORMAL_LEAD).toLocalDate() < date) previous + classes else classes
+                val plan = showTimeFor(target, candidates)
+                if (plan.showAt <= now) return plan
+            }
+            date = date.plusDays(1)
+        }
+        return null
+    }
 
     /** 默认查到学期末，避免隔周课或长假让提醒中断。 */
     fun nextWakeUp(
@@ -92,8 +108,10 @@ object ReminderPlanner {
         horizonDays: Int? = null,
     ): ReminderPlan? {
         val today = now.toLocalDate()
-        val first = resolver.mondayOfWeek(1) ?: return null
-        val end = resolver.datesOfWeek(resolver.totalWeeks).last()
+        val semester = resolver.schedule.semester ?: return null
+        if (!Semester.supports(semester.startDate, semester.totalWeeks)) return null
+        val first = semester.firstMonday
+        val end = semester.lastDay
         val last = horizonDays?.let { minOf(end, today.plusDays(it.toLong())) } ?: end
         var date = maxOf(today, first)
         var previous = emptyList<ScheduledClass>()

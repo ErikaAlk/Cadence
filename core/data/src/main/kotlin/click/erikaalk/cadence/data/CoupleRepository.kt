@@ -47,6 +47,7 @@ class CoupleRepository(
 
     private val cacheFile = File(context.filesDir, PARTNER_FILE)
     private val cacheMutex = Mutex()
+    private var revision = 0L
 
     private val http = OkHttpClient.Builder()
         .connectTimeout(Duration.ofSeconds(15))
@@ -94,13 +95,17 @@ class CoupleRepository(
                 probe >= 400 -> return@withContext "坚果云返回 $probe"
             }
 
-            authStore.putSecret(SECRET_KEY, password)
-            settings.setCoupleAccount(user.trim(), slot, myName.trim())
+            cacheMutex.withLock {
+                revision++
+                authStore.putSecret(SECRET_KEY, password)
+                settings.setCoupleAccount(user.trim(), slot, myName.trim())
+            }
             null
         }
 
     /** 只断网盘。TA 的课表留着——课表页上那些块不该因为换个网盘账号就消失。 */
-    suspend fun disconnect() {
+    suspend fun disconnect() = cacheMutex.withLock {
+        revision++
         authStore.clearSecret(SECRET_KEY)
         settings.clearCouple()
     }
@@ -109,6 +114,7 @@ class CoupleRepository(
     suspend fun forgetPartner() = withContext(Dispatchers.IO + NonCancellable) {
         cacheMutex.withLock {
             Files.deleteIfExists(cacheFile.toPath())
+            revision++
             settings.setCoupleUpdatedAt(0)
             _partner.value = null
         }
@@ -133,8 +139,9 @@ class CoupleRepository(
         savePartner(text, parsed)
     }
 
-    private suspend fun savePartner(text: String, parsed: PartnerSchedule): String? =
+    private suspend fun savePartner(text: String, parsed: PartnerSchedule, expected: Long? = null): String? =
         cacheMutex.withLock {
+            if (expected != null && expected != revision) return@withLock "绑定或课表已更改，本次拉取已取消"
             withContext(NonCancellable) {
                 // 临时文件和缓存位于同一目录，写入中断时保留原来的课表。
                 val result = runCatching {
@@ -153,6 +160,7 @@ class CoupleRepository(
                     if (it !is IOException) throw it
                     return@withContext "无法保存 TA 的课表，请检查存储空间"
                 }
+                revision++
                 settings.setCoupleUpdatedAt(System.currentTimeMillis())
                 _partner.value = parsed
                 null
@@ -190,9 +198,12 @@ class CoupleRepository(
     }
 
     /** 拉对方的槽位。成功时刷新 [partner]。 */
-    suspend fun pull(): String? = withContext(Dispatchers.IO) {
-        val config = settings.current().couple
-        val auth = auth(config) ?: return@withContext NOT_CONNECTED
+    suspend fun pull(automatic: Boolean = false): String? = withContext(Dispatchers.IO) {
+        val (config, auth, expected) = cacheMutex.withLock {
+            val current = settings.current().couple
+            if (automatic && !current.autoPull) return@withContext null
+            Triple(current, auth(current) ?: return@withContext NOT_CONNECTED, revision)
+        }
         val text = runCatching {
             http.newCall(
                 Request.Builder()
@@ -214,7 +225,7 @@ class CoupleRepository(
         val parsed = runCatching { MikcbFormat.decode(text) }
             .getOrElse { return@withContext it.message ?: "TA 的课表读不懂" }
 
-        savePartner(text, parsed)
+        savePartner(text, parsed, expected)
     }
 
     // ── WebDAV ──────────────────────────────────────────────

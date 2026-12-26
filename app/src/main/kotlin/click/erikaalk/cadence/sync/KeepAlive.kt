@@ -31,6 +31,7 @@ object KeepAlive {
             val conn = URL(ENDPOINT).openConnection() as HttpURLConnection
             try {
                 conn.requestMethod = "POST"
+                conn.instanceFollowRedirects = false
                 conn.doOutput = true
                 conn.connectTimeout = 10_000
                 conn.readTimeout = 30_000   // 服务端要先去教务验一次，慢
