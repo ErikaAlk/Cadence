@@ -41,6 +41,7 @@ import click.erikaalk.cadence.graph
 import click.erikaalk.cadence.model.PlanDraft
 import click.erikaalk.cadence.model.PlanItem
 import click.erikaalk.cadence.ui.Format
+import click.erikaalk.cadence.ui.LocalToday
 import click.erikaalk.coloroskit.components.CoAlertDialog
 import click.erikaalk.coloroskit.components.CoBarAction
 import click.erikaalk.coloroskit.components.CoBottomSheet
@@ -117,7 +118,7 @@ fun PlanRow(plan: PlanItem, position: CoCardPosition, state: PlanSheetState, sho
     CoListItem(
         plan.title,
         position,
-        summary = listOfNotNull(Format.date(plan.date).takeIf { showDate }, Format.planSummary(plan))
+        summary = listOfNotNull(if (showDate) Format.date(plan.date, LocalToday.current) else null, Format.planSummary(plan))
             .joinToString(" ｜ ")
             .takeIf { it.isNotEmpty() },
         leading = {
@@ -137,7 +138,7 @@ private fun PlanDaySheet(day: LocalDate, items: List<PlanItem>, state: PlanSheet
     CoBottomSheet(onDismissRequest = onDismiss, grouped = true) {
         val close = LocalCoBottomSheetClose.current
         CoPanelTitleBar(
-            Format.planDay(day),
+            Format.planDay(day, LocalToday.current),
             dismiss = CoBarAction("关闭", onClick = close, text = "关闭"),
             confirm = CoBarAction("添加计划", text = "添加", onClick = { state.add(day) }),
         )
@@ -154,6 +155,7 @@ private fun PlanDaySheet(day: LocalDate, items: List<PlanItem>, state: PlanSheet
 private fun PlanDetailSheet(plan: PlanItem, state: PlanSheetState, onDismiss: () -> Unit) {
     val graph = LocalContext.current.graph
     var confirmDelete by remember { mutableStateOf(false) }
+    val today = LocalToday.current
 
     CoBottomSheet(onDismissRequest = onDismiss, grouped = true) {
         val close = LocalCoBottomSheetClose.current
@@ -177,7 +179,7 @@ private fun PlanDetailSheet(plan: PlanItem, state: PlanSheetState, onDismiss: ()
                         trailing = CoTrailing.Switch(plan.done) { done -> graph.scope.launch { graph.plans.setDone(plan.id, done) } },
                     )
                 }
-                value("日期", Format.planDay(plan.date))
+                value("日期", Format.planDay(plan.date, today))
                 value("时间", Format.planTime(plan) ?: "未定")
                 plan.sourceName?.let { value("安排者", it) }
             }
@@ -264,7 +266,7 @@ private fun PlanEditorSheet(plan: PlanItem?, date: LocalDate, onDismiss: () -> U
             }
             CardGroup {
                 row { p ->
-                    CoListItem("日期", p, trailing = CoTrailing.Status(Format.planDay(day)), onClick = { picking = PickerTarget.DATE })
+                    CoListItem("日期", p, trailing = CoTrailing.Status(Format.planDay(day, LocalToday.current)), onClick = { picking = PickerTarget.DATE })
                 }
                 row { p ->
                     CoListItem("定时间", p, trailing = CoTrailing.Switch(timed) { timed = it; timeError = null })
@@ -301,18 +303,20 @@ private fun PlanEditorSheet(plan: PlanItem?, date: LocalDate, onDismiss: () -> U
 /** 选日期：一个滚轮滚日子，从 [DATE_BEFORE] 天前到 [DATE_AFTER] 天后，已经排在更远的日子上也滚得到。 */
 @Composable
 private fun DatePickerDialog(current: LocalDate, onPick: (LocalDate) -> Unit, onDismiss: () -> Unit) {
-    val today = remember { LocalDate.now() }
+    val today = LocalToday.current
+    // 日期变化时更新“今天”等文字，保持滚轮选中的实际日期。
+    val anchor = remember { today }
     val range = remember(current) {
-        val offset = (current.toEpochDay() - today.toEpochDay()).toInt()
+        val offset = (current.toEpochDay() - anchor.toEpochDay()).toInt()
         minOf(-DATE_BEFORE, offset)..maxOf(DATE_AFTER, offset)
     }
-    var offset by remember { mutableIntStateOf((current.toEpochDay() - today.toEpochDay()).toInt()) }
+    var offset by remember { mutableIntStateOf((current.toEpochDay() - anchor.toEpochDay()).toInt()) }
     CoAlertDialog(
         onDismissRequest = onDismiss,
         title = "日期",
         buttons = listOf(
             CoDialogButton("取消") {},
-            CoDialogButton("完成", CoDialogButtonRole.Recommended) { onPick(today.plusDays(offset.toLong())) },
+            CoDialogButton("完成", CoDialogButtonRole.Recommended) { onPick(anchor.plusDays(offset.toLong())) },
         ),
     ) {
         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -320,7 +324,7 @@ private fun DatePickerDialog(current: LocalDate, onPick: (LocalDate) -> Unit, on
                 value = offset,
                 onValueChange = { offset = it },
                 range = range,
-                format = { Format.planDay(today.plusDays(it.toLong()), today) },
+                format = { Format.planDay(anchor.plusDays(it.toLong()), today) },
                 modifier = Modifier.width(DATE_PICKER_WIDTH),
             )
         }

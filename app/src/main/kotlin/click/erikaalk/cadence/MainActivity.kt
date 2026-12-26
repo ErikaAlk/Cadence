@@ -35,6 +35,8 @@ import click.erikaalk.cadence.designsystem.cadenceColors
 import click.erikaalk.cadence.designsystem.component.CadenceIcon
 import click.erikaalk.cadence.sync.ForegroundSync
 import click.erikaalk.cadence.ui.LocalSnackBar
+import click.erikaalk.cadence.ui.LocalToday
+import click.erikaalk.cadence.ui.rememberToday
 import click.erikaalk.cadence.ui.SnackBar
 import click.erikaalk.cadence.ui.SubPage
 import click.erikaalk.cadence.ui.SubPageLayer
@@ -118,7 +120,7 @@ private fun CadenceRoot() {
 
     BackHandler(enabled = page != null) { page = null }
 
-    CompositionLocalProvider(LocalSnackBar provides snackBar) {
+    CompositionLocalProvider(LocalSnackBar provides snackBar, LocalToday provides rememberToday()) {
         Box(Modifier.fillMaxSize().background(cadenceColors.page)) {
             // 被二级页盖住时，读屏和键盘焦点都不该走到底下这一层
             Box(if (page != null) Modifier.clearAndSetSemantics { } else Modifier) {
