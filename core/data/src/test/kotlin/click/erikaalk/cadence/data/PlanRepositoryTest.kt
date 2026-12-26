@@ -99,6 +99,19 @@ class PlanRepositoryTest {
     }
 
     @Test
+    fun `本人和应用同时改到同一天时保留本人的修改决定`() = runTest {
+        write(PlanWrite.Put("p1", evening))
+        val opened = item()
+        val rescheduled = evening.copy(date = monday.plusDays(2))
+        write(PlanWrite.Put("p1", rescheduled))
+        plans.edit(opened, rescheduled)
+
+        assertTrue(item().edited)
+        assertEquals(listOf(PlanWriteOutcome.KEPT_BY_USER), write(PlanWrite.Remove("p1")))
+        assertEquals(rescheduled, item().draft)
+    }
+
+    @Test
     fun `计划改期后过期的删除确认无效`() = runTest {
         write(PlanWrite.Put("p1", evening))
         val opened = item()

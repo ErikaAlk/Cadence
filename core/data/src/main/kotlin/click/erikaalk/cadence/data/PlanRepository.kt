@@ -81,6 +81,8 @@ class PlanRepository(private val db: CadenceDatabase) {
      * 打开面板什么都没改就保存不算改过，不然这一项就白白冻结了。
      */
     suspend fun edit(original: PlanItem, draft: PlanDraft) = db.withTransaction {
+        // 是否亲自修改以打开时的内容为准。待确认的时间在保存时必定经过本人选择。
+        if (original.unconfirmedTime == null && draft == original.draft) return@withTransaction
         val current = currentItem(original) ?: return@withTransaction
         val timeChanged = original.unconfirmedTime != null || draft.start != original.start || draft.end != original.end
         val merged = PlanDraft(
@@ -90,9 +92,9 @@ class PlanRepository(private val db: CadenceDatabase) {
             start = if (timeChanged) draft.start else current.start,
             end = if (timeChanged) draft.end else current.end,
         )
-        val changed = current.with(merged)
+        val changed = current.with(merged).copy(edited = current.isFromApp)
         if (current == changed) return@withTransaction
-        db.plans().upsert(listOf(changed.copy(edited = current.isFromApp, updatedAt = maxOf(current.createdAt, Instant.now())).toEntity()))
+        db.plans().upsert(listOf(changed.copy(updatedAt = maxOf(current.createdAt, Instant.now())).toEntity()))
     }
 
     suspend fun setDone(original: PlanItem, done: Boolean) {
