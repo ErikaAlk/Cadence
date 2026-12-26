@@ -29,6 +29,9 @@ interface CourseDao {
     @Query("SELECT * FROM course WHERE id = :id")
     suspend fun byId(id: String): CourseEntity?
 
+    @Query("SELECT sourceId FROM course WHERE id = :id")
+    suspend fun sourceIdOf(id: String): String?
+
     /** 旧版外部活动的课程和上课安排共用同一个 ID。 */
     @Query("""
         SELECT c.* FROM course c JOIN session s ON s.id = c.id AND s.courseId = c.id

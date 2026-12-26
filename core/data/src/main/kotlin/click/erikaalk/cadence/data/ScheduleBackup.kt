@@ -364,7 +364,7 @@ class ScheduleBackup(
     }
 
     private suspend fun checkPeriods(session: CourseSession, local: SessionOverride?) {
-        val source = db.courses().byId(session.courseId)?.sourceId ?: return // 外键约束检查缺失课程
+        val source = db.courses().sourceIdOf(session.courseId) ?: return // 外键约束检查缺失课程
         val start = local?.startPeriod ?: session.startPeriod
         val end = local?.endPeriod ?: session.endPeriod
         // 旧版编辑器允许手动课排到第 20 节。
