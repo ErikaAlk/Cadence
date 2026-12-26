@@ -29,6 +29,14 @@ class ReminderWakeTest {
     }
 
     @Test
+    fun `通知被系统关闭时只保留上课时刻的刷新`() {
+        for (access in listOf(ReminderAccess.APP_BLOCKED, ReminderAccess.CHANNEL_BLOCKED)) {
+            val wake = nextWake(now, classStart, null, punctual = true, liveUpdate = true, access = access)
+            assertEquals(access.name, Wake(classStart, true), wake)
+        }
+    }
+
+    @Test
     fun `普通通知由系统倒计时直到上课才唤醒`() {
         for (punctual in listOf(true, false)) {
             val wake = nextWake(now, classStart, null, punctual, liveUpdate = false)

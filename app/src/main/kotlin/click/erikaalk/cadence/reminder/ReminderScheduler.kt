@@ -98,7 +98,10 @@ class ReminderScheduler(
         val active = ReminderPlanner.activeReminderAt(resolver, now)
         val exact = canScheduleExact()
         val punctual = settings.canRefreshOnTime(exact)
-        if (active != null) {
+        val permission = readAccess()
+        access.value = permission
+        val showing = active != null && permission == ReminderAccess.ALLOWED
+        if (showing) {
             channel.show(active, now, punctual)
         } else {
             channel.clear()
@@ -112,13 +115,14 @@ class ReminderScheduler(
             upcomingShowAt = if (active == null) ReminderPlanner.nextWakeUp(resolver, now)?.showAt else null,
             punctual = punctual,
             liveUpdate = channel is LiveUpdatePresenter,
+            access = permission,
         )
         if (wake != null) {
             scheduleAlarm(wake.at, punctual = wake.punctual, exact = exact, classStarts = wake.at == active?.hideAt)
         } else {
             cancelAlarm()
         }
-        active != null
+        showing
     }
 
     /**
@@ -215,9 +219,10 @@ internal fun nextWake(
     upcomingShowAt: LocalDateTime?,
     punctual: Boolean,
     liveUpdate: Boolean = true,
+    access: ReminderAccess = ReminderAccess.ALLOWED,
 ): Wake? {
     val at = when {
-        activeHideAt != null && !liveUpdate -> activeHideAt
+        activeHideAt != null && (!liveUpdate || access != ReminderAccess.ALLOWED) -> activeHideAt
         activeHideAt != null -> {
             val refreshAt = if (punctual) {
                 now.truncatedTo(ChronoUnit.MINUTES).plusMinutes(REFRESH_PUNCTUAL_MINUTES)
