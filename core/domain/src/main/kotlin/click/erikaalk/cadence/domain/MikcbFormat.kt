@@ -145,17 +145,18 @@ object MikcbFormat {
         // 整包备份里有多份课表，取哪一份都是猜——轻屿课表自己也拒收
         require(root.str("backupType") != "full") { "这是整包备份，请让 TA 分享单份课表" }
 
-        val settings = root["settings"] as? JsonObject
-        val firstMonday = settings?.long("semesterStartDate")
+        val settings = root["settings"] as? JsonObject ?: throw IllegalArgumentException("课表设置缺失或损坏")
+        val firstMonday = settings.long("semesterStartDate")
             ?.let { TeachingWeeks.mondayOf(Instant.ofEpochMilli(it).atZone(zone).toLocalDate()) }
 
-        val sessions = (root["courses"] as? JsonArray).orEmpty()
-            .mapNotNull { (it as? JsonObject)?.toPartnerSession() }
+        val courses = root["courses"] as? JsonArray ?: throw IllegalArgumentException("课程列表缺失或损坏")
+        val sessions = courses.mapNotNull { (it as? JsonObject)?.toPartnerSession() }
+        require(courses.isEmpty() || sessions.isNotEmpty()) { "文件中的课程都无法读取" }
 
         return PartnerSchedule(
             name = root.str("profileName")?.trim()?.takeIf { it.isNotEmpty() } ?: DEFAULT_PARTNER_NAME,
             firstMonday = firstMonday,
-            totalWeeks = settings?.int("semesterWeekCount") ?: DEFAULT_TOTAL_WEEKS,
+            totalWeeks = settings.int("semesterWeekCount") ?: DEFAULT_TOTAL_WEEKS,
             sessions = sessions,
         )
     }
@@ -170,6 +171,7 @@ object MikcbFormat {
         val start = parseTime(str("startTime")) ?: return null
         val end = parseTime(str("endTime")) ?: return null
         val day = int("dayOfWeek")?.takeIf { it in 1..7 } ?: return null
+        if (!end.isAfter(start)) return null
         return PartnerSession(
             id = str("id")?.takeIf { it.isNotBlank() } ?: (name + "@" + day + "@" + start),
             name = name,
@@ -177,8 +179,7 @@ object MikcbFormat {
             location = str("location")?.trim()?.takeIf { it.isNotEmpty() },
             dayOfWeek = DayOfWeek.of(day),
             startTime = start,
-            // 防脏数据：结束早于开始时至少给一分钟，别画出负长度的块
-            endTime = if (end.isAfter(start)) end else start.plusMinutes(1),
+            endTime = end,
             weeks = weeks(),
         )
     }

@@ -63,7 +63,7 @@ class CoupleRepository(
     /** 启动时把上次拉到的读回来，别等这次同步成功才有得看。 */
     suspend fun restore() = withContext(Dispatchers.IO) {
         cacheMutex.withLock {
-            val text = runCatching { cacheFile.takeIf { it.exists() }?.readText() }.getOrNull()
+            val text = runCatching { cacheFile.takeIf { it.exists() }?.reader()?.use { it.readPartnerText() } }.getOrNull()
                 ?: return@withLock
             _partner.value = runCatching { MikcbFormat.decode(text) }.getOrNull()
         }
@@ -215,7 +215,7 @@ class CoupleRepository(
                 when {
                     response.code == 404 -> return@withContext PARTNER_MISSING
                     !response.isSuccessful -> return@withContext "拉取失败：坚果云返回 " + response.code
-                    else -> response.body?.byteStream()?.reader()?.use { it.readText(MAX_CHARS) }
+                    else -> response.body?.byteStream()?.reader()?.use { it.readPartnerText() }
                 }
             }
         }.getOrElse { return@withContext networkMessage(it) }
@@ -287,19 +287,16 @@ class CoupleRepository(
 
         private val JSON = "application/json; charset=utf-8".toMediaType()
 
-        /** 别让一个畸形的大文件把内存吃光。一份课表几十 KB，4 MB 已经很宽了。 */
-        private const val MAX_CHARS = 4 * 1024 * 1024
     }
 }
 
-/** [readText] 没有带上限的重载，自己截。超出上限的部分直接丢，解析会失败并给出提示。 */
-private fun java.io.Reader.readText(limit: Int): String {
-    val buffer = CharArray(limit)
-    var total = 0
-    while (total < limit) {
-        val read = read(buffer, total, limit - total)
-        if (read < 0) break
-        total += read
+/** 本地文件、缓存和网盘共用相同上限，超限时整份拒收。 */
+fun java.io.Reader.readPartnerText(): String = buildString {
+    val buffer = CharArray(DEFAULT_BUFFER_SIZE)
+    while (true) {
+        val count = this@readPartnerText.read(buffer)
+        if (count < 0) break
+        if (length + count > 4 * 1024 * 1024) throw IOException("情侣课表文件过大")
+        appendRange(buffer, 0, count)
     }
-    return String(buffer, 0, total)
 }

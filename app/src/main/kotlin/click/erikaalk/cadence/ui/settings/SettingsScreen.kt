@@ -88,8 +88,7 @@ fun SettingsScreen(
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
             val ok = runCatching {
-                val json = graph.backup.export()
-                context.contentResolver.openOutputStream(uri)?.use { it.write(json.toByteArray()) }
+                context.contentResolver.exportDocument(uri) { graph.backup.export() }
             }.isSuccess
             snackBar.show(if (ok) "已导出" else "导出失败，请稍后重试")
         }
@@ -99,8 +98,7 @@ fun SettingsScreen(
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
             val ok = runCatching {
-                val ics = IcsExport.build(graph.repository.currentSchedule())
-                context.contentResolver.openOutputStream(uri)?.use { it.write(ics.toByteArray()) }
+                context.contentResolver.exportDocument(uri) { IcsExport.build(graph.repository.currentSchedule()) }
             }.isSuccess
             snackBar.show(if (ok) "已导出日历文件" else "导出失败，请稍后重试")
         }
@@ -114,8 +112,7 @@ fun SettingsScreen(
             val ok = withContext(NonCancellable) {
                 // 导入失败时本地课表一点没动（整份解析完才在一个事务里写库），提示只看这一步
                 val imported = runCatching {
-                    val json = context.contentResolver.openInputStream(uri)?.bufferedReader()?.readText()
-                        ?: error("读不到文件")
+                    val json = context.contentResolver.readDocument(uri) { it.readText() }
                     graph.backup.import(json)
                 }.isSuccess
                 if (imported) graph.postCommit.onScheduleChanged()
@@ -290,7 +287,7 @@ fun SettingsScreen(
         CoAlertDialog(
             onDismissRequest = { confirmImport = false },
             title = "要从文件导入课表吗？",
-            message = "当前的全部课程会被文件里的课程替换，无法撤销",
+            message = "文件将替换全部课程和课程修改记录。如果文件包含计划或学期设置，也会替换本机对应的数据。导入后无法撤销。",
             buttons = listOf(
                 CoDialogButton("取消") {},
                 CoDialogButton("导入", CoDialogButtonRole.Danger) { importLauncher.launch(arrayOf("application/json")) },

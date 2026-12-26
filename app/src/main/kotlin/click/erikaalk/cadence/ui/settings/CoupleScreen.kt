@@ -23,6 +23,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import click.erikaalk.cadence.data.CadenceSettings
 import click.erikaalk.cadence.data.CoupleSettings
+import click.erikaalk.cadence.data.readPartnerText
 import click.erikaalk.cadence.designsystem.CadenceGap
 import click.erikaalk.cadence.designsystem.CadenceType
 import click.erikaalk.cadence.designsystem.cadenceColors
@@ -76,6 +77,7 @@ fun CoupleScreen(onBack: () -> Unit) {
     var busy by remember { mutableStateOf(false) }
     var confirmDisconnect by remember { mutableStateOf(false) }
     var confirmForget by remember { mutableStateOf(false) }
+    var confirmImport by remember { mutableStateOf(false) }
     var picking by remember { mutableStateOf<CoupleColor?>(null) }
 
     fun run(block: suspend () -> String?, success: String) {
@@ -91,8 +93,9 @@ fun CoupleScreen(onBack: () -> Unit) {
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
             val ok = runCatching {
-                val body = graph.couple.exportForPartner(graph.repository.currentSchedule())
-                context.contentResolver.openOutputStream(uri)?.use { it.write(body.toByteArray()) }
+                context.contentResolver.exportDocument(uri) {
+                    graph.couple.exportForPartner(graph.repository.currentSchedule())
+                }
             }.isSuccess
             snackBar.show(if (ok) "已导出，把文件发给 TA 导入" else "导出失败，请稍后重试")
         }
@@ -102,7 +105,7 @@ fun CoupleScreen(onBack: () -> Unit) {
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
-            val text = runCatching { context.contentResolver.openInputStream(uri)?.bufferedReader()?.readText() }.getOrNull()
+            val text = runCatching { context.contentResolver.readDocument(uri) { it.readPartnerText() } }.getOrNull()
             snackBar.show(if (text == null) "无法读取这个文件" else graph.couple.importFromText(text) ?: "已导入 TA 的课表")
         }
     }
@@ -185,7 +188,11 @@ fun CoupleScreen(onBack: () -> Unit) {
 
             CardGroup(title = "课表文件") {
                 row { p -> CoListItem("导出我的课表给 TA", p, onClick = { exportLauncher.launch("cadence-课表.mikcb") }) }
-                row { p -> CoListItem("导入 TA 的课表", p, onClick = { importLauncher.launch(arrayOf("*/*")) }) }
+                row { p ->
+                    CoListItem("导入 TA 的课表", p, enabled = !busy, onClick = {
+                        if (bound == null) importLauncher.launch(arrayOf("*/*")) else confirmImport = true
+                    })
+                }
             }
 
             if (bound != null) {
@@ -270,6 +277,17 @@ fun CoupleScreen(onBack: () -> Unit) {
                 modifier = Modifier.padding(horizontal = CoTokens.Dialog.paddingH),
             )
         }
+    }
+    if (confirmImport) {
+        CoAlertDialog(
+            onDismissRequest = { confirmImport = false },
+            title = "要替换 TA 的课表吗？",
+            message = "导入后，文件将替换本机保存的 TA 的课表，无法撤销。你的课表保持不变。",
+            buttons = listOf(
+                CoDialogButton("取消") {},
+                CoDialogButton("选择文件", CoDialogButtonRole.Danger) { importLauncher.launch(arrayOf("*/*")) },
+            ),
+        )
     }
     if (confirmDisconnect) {
         CoAlertDialog(

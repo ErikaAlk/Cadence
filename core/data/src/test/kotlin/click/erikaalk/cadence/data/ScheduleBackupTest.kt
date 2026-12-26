@@ -192,6 +192,13 @@ class ScheduleBackupTest {
     }
 
     @Test
+    fun `情侣课表读取到上限时检查后面是否还有内容`() {
+        val content = "课".repeat(4 * 1024 * 1024)
+        assertEquals(content, content.reader().use { it.readPartnerText() })
+        assertFailsWith<java.io.IOException> { (content + "表").reader().use { it.readPartnerText() } }
+    }
+
+    @Test
     fun `情侣课表缓存无法写入时保留原有状态`() = runTest {
         seedLocal()
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
@@ -208,6 +215,11 @@ class ScheduleBackupTest {
             check(path.delete())
         }
         assertEquals(null, couple.importFromText(text))
+        val saved = assertNotNull(couple.partner.value)
+        val updatedAt = settings.current().couple.updatedAt
+        assertNotNull(couple.importFromText("""{"app":"mikcb","schemaVersion":1,"settings":{}}"""))
+        assertEquals(saved, couple.partner.value)
+        assertEquals(updatedAt, settings.current().couple.updatedAt)
         val reopened = CoupleRepository(context, settings, AuthStore(context))
         reopened.restore()
         assertEquals(assertNotNull(couple.partner.value), reopened.partner.value)
