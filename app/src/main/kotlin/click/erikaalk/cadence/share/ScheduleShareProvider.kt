@@ -71,14 +71,15 @@ class ScheduleShareProvider : ContentProvider() {
         val repository = graph().repository
         val resolver = if (path == PATH_DAYS) repository.calendarResolver(null)
             else runBlocking { repository.currentResolver() }
-        val start = LocalDateTime.ofInstant(Instant.ofEpochMilli(from), zone)
-        val end = LocalDateTime.ofInstant(Instant.ofEpochMilli(to), zone)
-        return if (path == PATH_DAYS) days(resolver, start, end) else classes(resolver, start, end, zone)
+        val start = Instant.ofEpochMilli(from)
+        val end = Instant.ofEpochMilli(to)
+        if (path == PATH_DAYS) return days(resolver, start, end, zone)
+        return classes(resolver, LocalDateTime.ofInstant(start, zone), LocalDateTime.ofInstant(end, zone), zone)
     }
 
-    private fun days(resolver: ActiveSessionResolver, start: LocalDateTime, end: LocalDateTime): Cursor {
+    private fun days(resolver: ActiveSessionResolver, start: Instant, end: Instant, zone: ZoneId): Cursor {
         val cursor = MatrixCursor(DAY_COLUMNS)
-        for (d in resolver.calendarDaysBetween(start, end)) {
+        for (d in resolver.calendarDaysBetween(start, end, zone)) {
             cursor.addRow(arrayOf<Any?>(d.date.toString(), if (d.workday) 1 else 0, d.label))
         }
         return cursor

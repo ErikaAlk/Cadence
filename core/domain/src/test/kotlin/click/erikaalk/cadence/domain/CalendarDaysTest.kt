@@ -10,8 +10,11 @@ import java.time.DayOfWeek.MONDAY
 import java.time.DayOfWeek.SATURDAY
 import java.time.DayOfWeek.SUNDAY
 import java.time.DayOfWeek.TUESDAY
+import java.time.Instant
+import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
+import java.time.ZoneId
 
 /**
  * 校历上的上班日，照兰大 2026 国庆的样子搭：第 2 周周日补班（上第 5 周周二的课），第 5 周周二放假。
@@ -63,6 +66,27 @@ class CalendarDaysTest {
             ),
             days,
         )
+    }
+
+    @Test
+    fun `时钟回拨导致结束钟点更早时仍能读取当天`() {
+        val zone = ZoneId.of("America/New_York")
+        val start = Instant.parse("2026-11-01T05:45:00Z")
+        val end = Instant.parse("2026-11-01T06:15:00Z")
+        val days = resolver.calendarDaysBetween(start, end, zone)
+        assertEquals(listOf(LocalDate.of(2026, 11, 1)), days.map { it.date })
+    }
+
+    @Test
+    fun `跨过当地被跳过的日期时只返回真实经过的两天`() {
+        val zone = ZoneId.of("Pacific/Apia")
+        val start = Instant.parse("2011-12-30T09:00:00Z")
+        val end = Instant.parse("2011-12-30T11:00:00Z")
+        val days = resolver.calendarDaysBetween(start, end, zone)
+        assertEquals(listOf(LocalDate.of(2011, 12, 29), LocalDate.of(2011, 12, 31)), days.map { it.date })
+        val change = Instant.parse("2011-12-30T10:00:00Z")
+        assertEquals(LocalDate.of(2011, 12, 29), resolver.calendarDaysBetween(start, change, zone).single().date)
+        assertEquals(LocalDate.of(2011, 12, 31), resolver.calendarDaysBetween(change, end, zone).single().date)
     }
 
     @Test
