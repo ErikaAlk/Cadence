@@ -13,6 +13,12 @@ import java.time.LocalTime
 
 class ActiveSessionResolverTest {
 
+    @Test
+    fun `远离学期的日期不能因周数溢出变成第一周`() {
+        val date = TestSchedule.semesterStart.plusWeeks(1L shl 32)
+        assertNull(TestSchedule.resolver().teachingWeekOf(date))
+    }
+
     private val math = TestSchedule.course("math", "高等数学")
     private val physics = TestSchedule.course("phys", "大学物理")
 
