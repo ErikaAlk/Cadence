@@ -519,12 +519,24 @@ class ScheduleBackupTest {
     }
 
     @Test
-    fun `待确认时间不能与正常起止时间并存`() = runTest {
+    fun `直接恢复旧版同分钟备份并按原格式再次导出`() = runTest {
         val item = JSONObject().put("id", "p").put("source", "user").put("title", "早读").put("date", "2026-09-10")
-            .put("start", "09:30").put("end", "10:00").put("unconfirmedTime", "09:30")
+            .put("start", "09:30").put("end", "09:30")
             .put("done", false).put("edited", false).put("createdAt", 0).put("updatedAt", 0)
         val json = JSONObject(file()).put("plans", JSONArray().put(item)).toString()
-        assertRejectedAndUntouched<IllegalArgumentException>(json)
+        backup.import(json)
+        assertEquals(LocalTime.of(9, 30), allPlans().first().single().unconfirmedTime)
+        val saved = JSONObject(backup.export()).getJSONArray("plans").getJSONObject(0)
+        assertEquals("09:30", saved.getString("start"))
+        assertEquals("09:30", saved.getString("end"))
+    }
+
+    @Test
+    fun `起止相等但包含秒数仍拒绝导入`() = runTest {
+        val item = JSONObject().put("id", "p").put("source", "user").put("title", "早读").put("date", "2026-09-10")
+            .put("start", "09:30:01").put("end", "09:30:01")
+            .put("done", false).put("edited", false).put("createdAt", 0).put("updatedAt", 0)
+        assertRejectedAndUntouched<IllegalArgumentException>(JSONObject(file()).put("plans", JSONArray().put(item)).toString())
     }
 
     @Test
