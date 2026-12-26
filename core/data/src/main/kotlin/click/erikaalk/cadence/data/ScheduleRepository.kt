@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.map
 import java.time.Instant
+import java.time.LocalDate
 import java.util.UUID
 
 /**
@@ -327,6 +328,37 @@ class ScheduleRepository(
     suspend fun setActiveSemester(semester: Semester) = db.semesters().setActive(semester.toEntity())
 
     suspend fun activeSemester(): Semester? = db.semesters().activeNow()?.toModel()
+
+    /** 面板打开期间可能发生同步。只把相对初始表单改过的字段写入最新学期。 */
+    suspend fun saveSemester(
+        original: Semester?,
+        name: String,
+        startDate: LocalDate,
+        totalWeeks: Int,
+    ): Boolean = editSemester(original?.id) { latest ->
+        if (original == null) {
+            Semester(UUID.randomUUID().toString(), "local", null, name, startDate, totalWeeks, true)
+        } else {
+            checkNotNull(latest).copy(
+                name = if (name == original.name) latest.name else name,
+                // 面板显示第一周的周一，数据库里的原始日期也可能是这周的其他日期。
+                startDate = if (startDate == original.firstMonday) latest.startDate else startDate,
+                totalWeeks = if (totalWeeks == original.totalWeeks) latest.totalWeeks else totalWeeks,
+            )
+        }
+    }
+
+    suspend fun setSemesterStart(id: String, startDate: LocalDate): Boolean =
+        editSemester(id) { checkNotNull(it).copy(startDate = startDate) }
+
+    private suspend fun editSemester(expectedId: String?, edit: (Semester?) -> Semester): Boolean = db.withTransaction {
+        val latest = activeSemester()
+        if (latest?.id != expectedId) return@withTransaction false
+        val updated = edit(latest)
+        if (!Semester.supports(updated.startDate, updated.totalWeeks)) return@withTransaction false
+        if (updated != latest) setActiveSemester(updated)
+        true
+    }
 
     /** 在写入上课安排的同一个事务里扩展学期，保留开学日期和用户已设的总周数下限。 */
     internal suspend fun growTotalWeeks(maxWeek: Int): Boolean {

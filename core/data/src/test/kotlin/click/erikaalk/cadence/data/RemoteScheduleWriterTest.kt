@@ -112,6 +112,33 @@ class RemoteScheduleWriterTest {
     private suspend fun shownLocation() = repo.currentSchedule().sessions.single().location
 
     @Test
+    fun `打开学期面板后同步延长学期再改名时保留新周数和原始开学日期`() = runTest {
+        val initial = Semester("term", "school", null, "秋季", LocalDate.of(2026, 9, 9), 16, true)
+        repo.setActiveSemester(initial)
+        writer.commitSync(initial.sourceId, remote(monday.copy(weeks = WeekSet.of(19))))
+        assertEquals(true, repo.saveSemester(initial, "秋季学期", initial.firstMonday, initial.totalWeeks))
+        val renamed = initial.copy(name = "秋季学期", totalWeeks = 19)
+        assertEquals(renamed, repo.activeSemester())
+
+        val date = initial.firstMonday.minusWeeks(1)
+        assertEquals(true, repo.setSemesterStart(initial.id, date))
+        assertEquals(renamed.copy(startDate = date), repo.activeSemester())
+        assertEquals(true, repo.saveSemester(initial, initial.name, initial.firstMonday, 20))
+        assertEquals(renamed.copy(startDate = date, totalWeeks = 20), repo.activeSemester())
+    }
+
+    @Test
+    fun `切换学期后旧面板不能覆盖新学期`() = runTest {
+        val initial = Semester("term", "school", null, "秋季", LocalDate.of(2026, 9, 7), 16, true)
+        repo.setActiveSemester(initial)
+        val next = initial.copy(id = "next", name = "春季", startDate = LocalDate.of(2027, 3, 1))
+        repo.setActiveSemester(next)
+        assertEquals(false, repo.saveSemester(initial, "上学期", initial.firstMonday, 19))
+        assertEquals(false, repo.setSemesterStart(initial.id, initial.firstMonday))
+        assertEquals(next, repo.activeSemester())
+    }
+
+    @Test
     fun `不同来源的同步结果不能写入本地课表`() = runTest {
         val id = importWithOverride()
         assertFailsWith<IllegalArgumentException> { writer.commitSync("other", remote()) }

@@ -58,7 +58,6 @@ import click.erikaalk.coloroskit.components.LocalCoBottomSheetClose
 import click.erikaalk.coloroskit.tokens.CoTokens
 import java.io.File
 import java.time.LocalDate
-import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
@@ -74,6 +73,7 @@ fun SemesterSheet(onDismiss: () -> Unit) {
     val scope = rememberCoroutineScope()
 
     var loaded by remember { mutableStateOf(false) }
+    var original by remember { mutableStateOf<Semester?>(null) }
     var saving by remember { mutableStateOf(false) }
     var startDate by remember { mutableStateOf("") }
     var totalWeeks by remember { mutableStateOf("") }
@@ -84,6 +84,7 @@ fun SemesterSheet(onDismiss: () -> Unit) {
     // 每次打开都重读一遍：上一次关掉之后用户可能同步过，界面上的值不该是旧的
     LaunchedEffect(Unit) {
         val current = graph.repository.activeSemester()
+        original = current
         startDate = current?.firstMonday?.toString() ?: LocalDate.now().toString()
         totalWeeks = current?.totalWeeks?.toString() ?: CadenceGraph.DEFAULT_TOTAL_WEEKS.toString()
         name = current?.name ?: "当前学期"
@@ -107,25 +108,21 @@ fun SemesterSheet(onDismiss: () -> Unit) {
                     return@CoBarAction
                 }
                 saving = true
-                val semesterName = name.trim().ifBlank { "当前学期" }
+                val initial = original
+                val semesterName = if (name == initial?.name) name else name.trim().ifBlank { "当前学期" }
                 scope.launch {
-                    withContext(NonCancellable) {
-                        val current = graph.repository.activeSemester()
-                        graph.repository.setActiveSemester(
-                            Semester(
-                                id = current?.id ?: UUID.randomUUID().toString(),
-                                sourceId = current?.sourceId ?: "local",
-                                remoteTermId = current?.remoteTermId,
-                                name = semesterName,
-                                startDate = date,
-                                totalWeeks = weeks,
-                                active = true,
-                            ),
-                        )
-                        graph.settings.setSemesterConfirmed(true)
+                    val saved = withContext(NonCancellable) {
+                        if (!graph.repository.saveSemester(initial, semesterName, date, weeks)) return@withContext false
+                        if (date != initial?.firstMonday) graph.settings.setSemesterConfirmed(true)
                         graph.postCommit.onScheduleChanged()
+                        true
                     }
-                    close()
+                    if (saved) {
+                        close()
+                    } else {
+                        dateError = "学期已变更，请重新打开设置"
+                        saving = false
+                    }
                 }
             }),
         )
@@ -188,8 +185,9 @@ fun CurrentWeekDialog(onDismiss: () -> Unit, onPickDate: () -> Unit) {
             CoDialogButton("完成", CoDialogButtonRole.Recommended) {
                 // 点完库会接着调 onDismissRequest，这个弹窗随即离开组合、自己的作用域被取消；
                 // 改开学日期和后处理链（不变量 10）不能跟着断，所以放在 App 级的作用域里
+                val date = TeachingWeeks.firstMondayFor(today, week)
                 graph.scope.launch {
-                    graph.repository.setActiveSemester(semester.copy(startDate = TeachingWeeks.firstMondayFor(today, week)))
+                    if (!graph.repository.setSemesterStart(semester.id, date)) return@launch
                     graph.settings.setSemesterConfirmed(true)
                     graph.postCommit.onScheduleChanged()
                 }
