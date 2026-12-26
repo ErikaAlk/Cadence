@@ -12,7 +12,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -65,7 +64,6 @@ fun CourseDetailSheet(
     onDismiss: () -> Unit,
 ) {
     val graph = LocalContext.current.graph
-    val scope = rememberCoroutineScope()
     val colors = cadenceColors
 
     var editing by remember { mutableStateOf<EditTarget?>(null) }
@@ -189,7 +187,7 @@ fun CourseDetailSheet(
         ) {
             ColorSwatches(
                 selected = course.colorIndex,
-                onPick = { index -> scope.launch { graph.repository.setColor(course.id, index) } },
+                onPick = { index -> graph.scope.launch { graph.repository.setColor(course.id, index) } },
                 modifier = Modifier.padding(horizontal = CoTokens.Dialog.paddingH),
             )
         }
@@ -200,18 +198,16 @@ fun CourseDetailSheet(
             label = target.label,
             onDismiss = { editing = null },
             onSave = { value ->
-                scope.launch {
-                    when (target) {
-                        EditTarget.DisplayName -> graph.repository.setDisplayName(course.id, value)
-                        EditTarget.Note -> graph.repository.setNote(course.id, value)
-                        EditTarget.OverrideLocation -> graph.setOverride(
-                            (session.override ?: SessionOverride(session.id)).copy(location = value.takeIf { it.isNotBlank() }),
-                        )
-                        EditTarget.OverrideTeacher -> graph.setOverride(
-                            (session.override ?: SessionOverride(session.id)).copy(teacher = value.takeIf { it.isNotBlank() }),
-                        )
-                        EditTarget.Color -> Unit
-                    }
+                when (target) {
+                    EditTarget.DisplayName -> graph.setCourseDisplayName(course.id, value)
+                    EditTarget.Note -> graph.scope.launch { graph.repository.setNote(course.id, value) }
+                    EditTarget.OverrideLocation -> graph.setOverride(
+                        (session.override ?: SessionOverride(session.id)).copy(location = value.takeIf { it.isNotBlank() }),
+                    )
+                    EditTarget.OverrideTeacher -> graph.setOverride(
+                        (session.override ?: SessionOverride(session.id)).copy(teacher = value.takeIf { it.isNotBlank() }),
+                    )
+                    EditTarget.Color -> Unit
                 }
             },
         )

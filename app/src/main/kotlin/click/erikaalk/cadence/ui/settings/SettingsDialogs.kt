@@ -60,6 +60,7 @@ import java.io.File
 import java.time.LocalDate
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -73,6 +74,7 @@ fun SemesterSheet(onDismiss: () -> Unit) {
     val scope = rememberCoroutineScope()
 
     var loaded by remember { mutableStateOf(false) }
+    var saving by remember { mutableStateOf(false) }
     var startDate by remember { mutableStateOf("") }
     var totalWeeks by remember { mutableStateOf("") }
     var name by remember { mutableStateOf("") }
@@ -92,8 +94,9 @@ fun SemesterSheet(onDismiss: () -> Unit) {
         val close = LocalCoBottomSheetClose.current
         CoPanelTitleBar(
             "学期",
-            dismiss = CoBarAction("取消", onClick = close, text = "取消"),
-            confirm = CoBarAction("完成", text = "完成", enabled = loaded, onClick = {
+            dismiss = CoBarAction("取消", onClick = close, text = "取消", enabled = !saving),
+            confirm = CoBarAction("完成", text = "完成", enabled = loaded && !saving, onClick = {
+                if (saving) return@CoBarAction
                 val date = runCatching { LocalDate.parse(startDate.trim()) }.getOrNull()
                 val weeks = totalWeeks.trim().toIntOrNull()
                 dateError = "格式如 2026-09-07".takeIf { date == null }
@@ -103,26 +106,31 @@ fun SemesterSheet(onDismiss: () -> Unit) {
                     dateError = "学期超出系统日期范围"
                     return@CoBarAction
                 }
+                saving = true
+                val semesterName = name.trim().ifBlank { "当前学期" }
                 scope.launch {
-                    val current = graph.repository.activeSemester()
-                    graph.repository.setActiveSemester(
-                        Semester(
-                            id = current?.id ?: UUID.randomUUID().toString(),
-                            sourceId = current?.sourceId ?: "local",
-                            remoteTermId = current?.remoteTermId,
-                            name = name.trim().ifBlank { "当前学期" },
-                            startDate = date,
-                            totalWeeks = weeks,
-                            active = true,
-                        ),
-                    )
-                    graph.settings.setSemesterConfirmed(true)
-                    graph.postCommit.onScheduleChanged()
+                    withContext(NonCancellable) {
+                        val current = graph.repository.activeSemester()
+                        graph.repository.setActiveSemester(
+                            Semester(
+                                id = current?.id ?: UUID.randomUUID().toString(),
+                                sourceId = current?.sourceId ?: "local",
+                                remoteTermId = current?.remoteTermId,
+                                name = semesterName,
+                                startDate = date,
+                                totalWeeks = weeks,
+                                active = true,
+                            ),
+                        )
+                        graph.settings.setSemesterConfirmed(true)
+                        graph.postCommit.onScheduleChanged()
+                    }
                     close()
                 }
             }),
         )
-        Column(Modifier.imePadding().padding(bottom = CadencePadding.listBottom)) {
+        if (!loaded) return@CoBottomSheet
+        Column(Modifier.imePadding().verticalScroll(rememberScrollState()).padding(bottom = CadencePadding.listBottom)) {
             CoCard(contentPadding = PaddingValues(horizontal = CoTokens.List.paddingH)) {
                 CoTextField(name, { name = it }, label = "名称")
                 CoTextField(
@@ -130,7 +138,7 @@ fun SemesterSheet(onDismiss: () -> Unit) {
                     { startDate = it; dateError = null },
                     label = "开学日期",
                     error = dateError,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Next),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii, imeAction = ImeAction.Next),
                 )
                 CoTextField(
                     totalWeeks,

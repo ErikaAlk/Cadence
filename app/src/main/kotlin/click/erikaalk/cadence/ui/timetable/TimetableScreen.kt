@@ -179,7 +179,10 @@ fun TimetableScreen(
     val couple = settings.couple
     val coupleOn = couple.showOnTimetable
     val shownPartner = partner?.takeIf { coupleOn }
-    val shown = week
+    val hasContent = current != null && currentPlans != null &&
+        (current.sessions.isNotEmpty() || currentPlans.isNotEmpty() ||
+            (shownPartner?.firstMonday != null && shownPartner.sessions.isNotEmpty()))
+    val shown = week.takeIf { hasContent }
     val today = todayWeek
 
     val actions = buildList {
@@ -230,7 +233,7 @@ fun TimetableScreen(
                 // Loading：先把结构撑起来，数据到了不跳位、不闪。计划也要等到：只有计划没有课的人，不该先闪一下“暂无课程”
                 current == null || currentPlans == null -> TimetableSkeleton(bottomInset)
 
-                current.sessions.isEmpty() && currentPlans.isEmpty() -> CoEmptyState(
+                !hasContent -> CoEmptyState(
                     title = "暂无课程",
                     subtitle = "登录教务系统同步课表，或者手动添加",
                     actionText = "去设置",
@@ -298,7 +301,7 @@ private fun TimetableContent(
 
     val pager = rememberPagerState(initialPage = (todayWeek - 1).coerceIn(0, totalWeeks - 1)) { totalWeeks }
     // 跨周时只跟随原本停在本周的页面，保留正在翻阅的其他周。
-    var previousWeek by remember(schedule.semester) { mutableStateOf(todayWeek) }
+    var previousWeek by remember(pager) { mutableStateOf(todayWeek) }
     LaunchedEffect(todayWeek) {
         val follow = pager.currentPage == previousWeek - 1 && !pager.isScrollInProgress
         previousWeek = todayWeek
@@ -330,8 +333,12 @@ private fun TimetableContent(
 
     LaunchedEffect(jumpTo) {
         val target = jumpTo ?: return@LaunchedEffect
-        pager.animateScrollToPage((target - 1).coerceIn(0, totalWeeks - 1))
-        onJumped()
+        try {
+            pager.animateScrollToPage((target - 1).coerceIn(0, totalWeeks - 1))
+        } finally {
+            // 手势中断翻页后，下次点击同一周仍能再次跳转。
+            onJumped()
+        }
     }
 
     // 一周网格在 debug 包里现做一次要二三十毫秒（120Hz 一帧只有 8.3），所以**只在停着的时候做**：
