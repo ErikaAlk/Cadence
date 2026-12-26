@@ -346,7 +346,8 @@ class LzuCampusCard(private val mobile: LzuMobile) : CampusCardAdapter {
                     if (!Regex("([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]").matches(timeText)) return mobileParseFailure("校园卡交易时间无效")
                     val time = LocalTime.parse(timeText)
                     val date = ym.atDay(day)
-                    val fee = row.selectFirst("FeeCategory")?.text().orEmpty()
+                    val fee = row.selectFirst("FeeCategory")?.text()?.takeIf { it.isNotBlank() }
+                        ?: return mobileParseFailure("校园卡交易缺少类别")
                     records += CampusTransaction(id, date.atTime(time).atZone(ZoneId.of("Asia/Shanghai")).toInstant().toEpochMilli(),
                         amount.movePointRight(2).longValueExact(), when (fee) { "1" -> "CONSUMPTION"; "2" -> "RECHARGE"; "3" -> "SUBSIDY"; "4" -> "TRANSFER"; else -> "OTHER" },
                         row.selectFirst("TypeName")?.text().orEmpty(), row.selectFirst("UploadTime")?.text().orEmpty(),

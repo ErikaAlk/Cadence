@@ -45,6 +45,11 @@ class LzuCampusTransactionsTest {
         assertEquals("CONSUMPTION", page.records.single().kind)
         assertEquals(1, page.nextOffset)
     }
+    @Test fun `正额流水缺少交易类别时不能判定充值核对完成`() {
+        val xml = """<EasyTong><AllRecSum>1</AllRecSum><Row><Month>202611</Month><Table><Day>17日</Day><Time>12:19:28</Time><Money>20.00元</Money><PayRecNum>credit</PayRecNum><Unit>元</Unit></Table></Row></EasyTong>"""
+        val doc = Jsoup.parse(xml, "", Parser.xmlParser())
+        assertIs<ProviderResult.Failure>(LzuCampusCard.parseTransactions(doc, "account", 0))
+    }
     @Test fun `金额多余有效小数与溢出明确失败`() {
         assertIs<ProviderResult.Failure>(parse("-1.239元"))
         assertIs<ProviderResult.Failure>(parse("-92233720368547758.09元"))
