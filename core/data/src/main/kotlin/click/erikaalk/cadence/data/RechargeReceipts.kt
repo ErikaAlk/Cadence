@@ -2,10 +2,20 @@ package click.erikaalk.cadence.data
 
 import click.erikaalk.cadence.provider.CampusTransaction
 import click.erikaalk.cadence.provider.CampusTransactionPage
+import click.erikaalk.cadence.data.CampusRechargeReviews.Review
+import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
+import org.json.JSONArray
+import org.json.JSONObject
 
 /** 按学校接口的日期范围逐段核对。分页途中新增流水会使偏移失效，需要重新查询。 */
-class RechargeHistory(private val accountKey: String, from: LocalDate, private val today: LocalDate) {
+class RechargeHistory(
+    private val accountKey: String,
+    private val from: LocalDate,
+    private val today: LocalDate,
+    private val request: SchoolAccounts.RechargeCheck,
+) {
     var start = from
         private set
     var end = minOf(from.plusDays(30), today)
@@ -16,6 +26,22 @@ class RechargeHistory(private val accountKey: String, from: LocalDate, private v
         private set
     private var total: Int? = null
     private val seen = mutableSetOf<String>()
+    private val matches = mutableMapOf<String, Long>()
+
+    internal fun validFor(source: String, account: String, expected: SchoolAccounts.RechargeCheck): Boolean {
+        val zone = ZoneId.of("Asia/Shanghai")
+        return complete && account == accountKey && request.belongsTo(source, account) && request.sameRequest(expected) &&
+            from == Instant.ofEpochMilli(request.createdAt).atZone(zone).toLocalDate() && today == LocalDate.now(zone) &&
+            expected.receipts?.recordIds.orEmpty().containsAll(matches.keys)
+    }
+
+    /** 旧版只保存多笔中最早的到账时间。必须在本次完整历史中找回该笔及至少另一笔。 */
+    internal fun rebuild(receipts: RechargeReceipts): RechargeReceipts {
+        val legacy = receipts.legacyEarliestAt ?: return receipts
+        return if (complete && matches.size >= 2 && legacy in matches.values && matches.keys == receipts.recordIds) {
+            receipts.copy(legacyEarliestAt = null)
+        } else receipts
+    }
 
     fun accept(page: CampusTransactionPage): Boolean {
         if (complete || page.accountKey != accountKey || (total != null && total != page.total)) return false
@@ -36,26 +62,71 @@ class RechargeHistory(private val accountKey: String, from: LocalDate, private v
                 offset = 0
             }
         }
+        for (record in page.records) {
+            if (request.attempt.matches(record)) matches[record.id] = record.occurredAt
+        }
         return true
     }
 }
 
-/** 学校流水精确到秒。多笔同额充值只用于阻止重复付款，不自动选定记账流水。 */
-data class RechargeReceipts(val earliestAt: Long, val uniqueId: String?) {
-    fun merge(other: RechargeReceipts) = RechargeReceipts(
-        minOf(earliestAt, other.earliestAt),
-        uniqueId?.takeIf { it == other.uniqueId },
-    )
+/** 同一请求可能匹配多笔同额到账。仅缓存 Minto 已确认的流水。 */
+@ConsistentCopyVisibility
+data class RechargeReceipts internal constructor(
+    val earliestAt: Long,
+    internal val recordIds: Set<String>,
+    internal val confirmedIds: Set<String> = emptySet(),
+    internal val legacyEarliestAt: Long? = null,
+) {
+    init {
+        require(recordIds.isNotEmpty() || legacyEarliestAt != null)
+        require(recordIds.none { it.isBlank() } && recordIds.containsAll(confirmedIds))
+    }
+
+    val uniqueId get() = recordIds.singleOrNull()?.takeIf { legacyEarliestAt == null }
+    internal val pending get() = recordIds - confirmedIds
+    internal val allConfirmed get() = legacyEarliestAt == null && confirmedIds == recordIds
+
+    override fun toString() = "RechargeReceipts(redacted)"
+
+    internal fun reviewed(results: Map<String, Review>) =
+        copy(confirmedIds = confirmedIds + recordIds.filter { results[it] == Review.CONFIRMED })
+
+    internal fun writeTo(json: JSONObject) {
+        json.put("receivedAt", earliestAt)
+        uniqueId?.let { json.put("recordId", it) }
+        json.put("recordIds", JSONArray(recordIds))
+        json.put("confirmedIds", JSONArray(confirmedIds))
+        legacyEarliestAt?.let { json.put("legacyEarliestAt", it) }
+    }
+
+    internal companion object {
+        fun readFrom(json: JSONObject): RechargeReceipts? {
+            if (!json.has("receivedAt")) return null
+            val earliest = json.getLong("receivedAt")
+            if (!json.has("recordIds")) {
+                val id = json.optString("recordId").takeIf { it.isNotBlank() }
+                return RechargeReceipts(earliest, setOfNotNull(id), legacyEarliestAt = earliest.takeIf { id == null })
+            }
+            return RechargeReceipts(
+                earliest, json.getJSONArray("recordIds").ids(), json.getJSONArray("confirmedIds").ids(),
+                if (json.has("legacyEarliestAt")) json.getLong("legacyEarliestAt") else null,
+            )
+        }
+
+        private fun JSONArray.ids() = (0 until length()).mapTo(linkedSetOf()) { getString(it) }
+    }
 }
 
+/** 学校流水精确到秒。 */
+private fun AuthStore.RechargeAttempt.matches(record: CampusTransaction) =
+    record.kind == "RECHARGE" && record.amountMinor == amountMinor && record.occurredAt >= createdAt / 1000 * 1000
+
 internal fun AuthStore.RechargeAttempt.withRecords(records: List<CampusTransaction>): AuthStore.RechargeAttempt {
-    var seen = receipts
-    for (record in records) {
-        if (record.kind != "RECHARGE" || record.amountMinor != amountMinor ||
-            record.occurredAt < createdAt / 1000 * 1000
-        ) continue
-        val match = RechargeReceipts(record.occurredAt, record.id)
-        seen = seen?.merge(match) ?: match
-    }
-    return if (seen == receipts) this else AuthStore.RechargeAttempt(amountMinor, createdAt, url, seen)
+    val matching = records.filter { matches(it) }
+    if (matching.isEmpty()) return this
+    val ids = matching.mapTo(linkedSetOf()) { it.id }
+    val earliest = matching.minOf { it.occurredAt }
+    val updated = receipts?.copy(earliestAt = minOf(earliest, receipts.earliestAt), recordIds = receipts.recordIds + ids)
+        ?: RechargeReceipts(earliest, ids)
+    return if (updated == receipts) this else AuthStore.RechargeAttempt(amountMinor, createdAt, url, updated)
 }

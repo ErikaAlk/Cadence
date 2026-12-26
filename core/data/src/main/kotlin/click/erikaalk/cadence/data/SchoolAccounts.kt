@@ -138,11 +138,50 @@ class SchoolAccounts(
         }
     }
 
+    class RechargeReview internal constructor(
+        val check: RechargeCheck,
+        val unavailable: Int,
+    ) {
+        val total = check.receipts?.recordIds.orEmpty().size
+        val confirmed = check.receipts?.confirmedIds.orEmpty().size
+        val incomplete = check.receipts?.legacyEarliestAt != null
+        val cleared = check.receipts?.allConfirmed == true
+    }
+
+    /** 完整分页后逐笔查询。跨应用查询期间释放来源锁，写入前重新核对账号、订单和到账集合。 */
+    suspend fun reviewRecharge(
+        sourceId: String, accountKey: String, expected: RechargeCheck,
+        history: RechargeHistory, reviews: CampusRechargeReviews,
+    ): RechargeReview? = withContext(Dispatchers.IO) {
+        suspend fun current(): AuthStore.RechargeAttempt? {
+            if (!history.validFor(sourceId, accountKey, expected)) return null
+            return currentAttempt(sourceId, accountKey, expected)?.takeIf { it.receipts == expected.receipts }
+        }
+        val attempt = withSourceLock(sourceId) { current() } ?: return@withContext null
+        val receipts = attempt.receipts?.let(history::rebuild) ?: return@withContext RechargeReview(expected, 0)
+        val results = reviews.reviewAll(sourceId, accountKey, receipts.pending)
+        val updated = receipts.reviewed(results)
+        val checked = AuthStore.RechargeAttempt(attempt.amountMinor, attempt.createdAt, attempt.url, updated)
+        val review = RechargeReview(
+            RechargeCheck(checked, sourceId, accountKey, expected.revision),
+            results.values.count { it == CampusRechargeReviews.Review.UNAVAILABLE },
+        )
+        withSourceLock(sourceId) {
+            if (current() == null) return@withSourceLock null
+            if (review.cleared) authStore.clearRechargeAttempt(sourceId, accountKey)
+            else if (updated != attempt.receipts) authStore.saveRechargeAttempt(sourceId, accountKey, checked)
+            review
+        }
+    }
+
+    /** 仅供用户核对旧订单后明确选择开始新充值。 */
     suspend fun clearReviewedRecharge(sourceId: String, accountKey: String, expected: RechargeCheck): Boolean = withSourceLock(sourceId) {
-        val current = currentAttempt(sourceId, accountKey, expected) ?: return@withSourceLock false
-        if (current.receipts != expected.receipts) return@withSourceLock false
-        authStore.clearRechargeAttempt(sourceId, accountKey)
-        true
+        withContext(Dispatchers.IO) {
+            val current = currentAttempt(sourceId, accountKey, expected) ?: return@withContext false
+            if (current.receipts != expected.receipts) return@withContext false
+            authStore.clearRechargeAttempt(sourceId, accountKey)
+            true
+        }
     }
 
     suspend fun createRecharge(sourceId: String, accountKey: String, walletId: String, channelId: String, amountMinor: Long): ProviderResult<CampusRechargePayment> =
