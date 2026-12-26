@@ -129,6 +129,17 @@ class ScheduleBackupTest {
     """.trimIndent()
 
     @Test
+    fun `恢复不同开学周后需要重新核对日期`() = runTest {
+        seedLocal()
+        val settings = SettingsStore(ApplicationProvider.getApplicationContext())
+        val original = checkNotNull(repo.activeSemester()).firstMonday
+        settings.confirmSemester(original.plusDays(2))
+        assertEquals(true, settings.current().semesterConfirmed(original))
+        backup.import(file())
+        assertEquals(false, settings.current().semesterConfirmed(checkNotNull(repo.activeSemester()).firstMonday))
+    }
+
+    @Test
     fun `首次启动前导入也会恢复学期且默认初始化不能覆盖`() = runTest {
         backup.import(file())
         assertEquals(20000L, db.semesters().activeNow()?.startEpochDay)

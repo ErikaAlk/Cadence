@@ -218,7 +218,7 @@ fun TimetableScreen(
         bottomExtra = bottomExtra,
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(top = padding.calculateTopPadding())) {
-            if (current != null && !settings.semesterConfirmed) {
+            if (current != null && !settings.semesterConfirmed(current.semester?.firstMonday)) {
                 // 开学日期还没核对过。猜错的后果不是少一节课，是**整张表偏一周**——
                 // 课程、教室、节次全对，只有周次错，自己很难发现。别为了"干净"把它去掉（不变量 10b）。
                 ContextTip("开学日期还没核对，周次可能整体偏一周", "去核对", onCheckCurrentWeek)

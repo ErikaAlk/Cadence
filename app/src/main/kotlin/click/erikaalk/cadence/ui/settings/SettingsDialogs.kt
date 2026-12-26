@@ -113,7 +113,7 @@ fun SemesterSheet(onDismiss: () -> Unit) {
                 scope.launch {
                     val saved = withContext(NonCancellable) {
                         if (!graph.repository.saveSemester(initial, semesterName, date, weeks)) return@withContext false
-                        if (date != initial?.firstMonday) graph.settings.setSemesterConfirmed(true)
+                        if (date != initial?.firstMonday) graph.settings.confirmSemester(date)
                         graph.postCommit.onScheduleChanged()
                         true
                     }
@@ -188,7 +188,7 @@ fun CurrentWeekDialog(onDismiss: () -> Unit, onPickDate: () -> Unit) {
                 val date = TeachingWeeks.firstMondayFor(today, week)
                 graph.scope.launch {
                     if (!graph.repository.setSemesterStart(semester.id, date)) return@launch
-                    graph.settings.setSemesterConfirmed(true)
+                    graph.settings.confirmSemester(date)
                     graph.postCommit.onScheduleChanged()
                 }
             },

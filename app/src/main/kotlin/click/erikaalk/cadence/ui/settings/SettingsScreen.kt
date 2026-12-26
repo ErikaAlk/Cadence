@@ -133,7 +133,10 @@ fun SettingsScreen(
                 reading = null
                 importing = true
                 val ok = withContext(NonCancellable) {
-                    val imported = runCatching { graph.backup.restore(checkNotNull(prepared)) }.isSuccess
+                    val imported = runCatching {
+                        graph.settings.bindLegacyConfirmation(graph.repository.activeSemester()?.firstMonday)
+                        graph.backup.restore(checkNotNull(prepared))
+                    }.isSuccess
                     if (imported) graph.postCommit.onScheduleChanged()
                     imported
                 }
@@ -197,7 +200,7 @@ fun SettingsScreen(
                         "开学日期",
                         p,
                         // 异常状态只在出现时写一句（第 9 章）。猜出来的开学日期错了整张表一起偏一周
-                        summary = "未核对".takeIf { !settings.semesterConfirmed },
+                        summary = "未核对".takeIf { !settings.semesterConfirmed(semester?.firstMonday) },
                         trailing = CoTrailing.Status(semester?.firstMonday?.let { Format.date(it, today) } ?: "未设置"),
                         onClick = onOpenSemester,
                     )
