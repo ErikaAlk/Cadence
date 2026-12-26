@@ -290,14 +290,17 @@ class ScheduleRepository(
         }
     }
 
-    /** 拿掉 [app] 的一次活动，本来就没有返回 false。那门课的最后一次也拿掉了，课一起删。 */
-    suspend fun deleteExternalEvent(app: String, externalId: String): Boolean = db.withTransaction {
+    data class EventDeletion(val merged: Boolean, val deleted: Boolean)
+
+    /** 最后一次活动删除后清理课程。即使目标不存在，也要报告旧数据是否已合并。 */
+    suspend fun deleteExternalEvent(app: String, externalId: String): EventDeletion = db.withTransaction {
         // 同上：删掉的那一周要是最早加进来的，合并后的颜色、显示名照样从它取
-        mergePerEventCourses()
-        val session = db.sessions().byId(externalSessionId(app, externalId)) ?: return@withTransaction false
+        val merged = mergePerEventCourses()
+        val session = db.sessions().byId(externalSessionId(app, externalId))
+            ?: return@withTransaction EventDeletion(merged, false)
         db.sessions().deleteByIds(listOf(session.id))
         deleteIfEmpty(session.courseId)
-        true
+        EventDeletion(merged, true)
     }
 
     /**

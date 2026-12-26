@@ -196,15 +196,15 @@ class ExternalEventsTest {
         repo.putExternalEvent(app, "task-1", "晚自习", null, thursday)
         repo.putExternalEvent(app, "task-2", "晚自习", null, thursday.copy(week = 8))
 
-        assertTrue(repo.deleteExternalEvent(app, "task-1"))
+        assertTrue(repo.deleteExternalEvent(app, "task-1").deleted)
         assertEquals(listOf(externalSessionId(app, "task-2")), sessionsOf(group).map { it.id })
 
-        assertTrue(repo.deleteExternalEvent(app, "task-2"))
+        assertTrue(repo.deleteExternalEvent(app, "task-2").deleted)
         assertEquals(emptyList(), courses())
-        assertFalse(repo.deleteExternalEvent(app, "task-2"))
+        assertFalse(repo.deleteExternalEvent(app, "task-2").deleted)
         // 别的应用删不到这个应用加的
         repo.putExternalEvent(app, "task-3", "晚自习", null, thursday)
-        assertFalse(repo.deleteExternalEvent("other.app", "task-3"))
+        assertFalse(repo.deleteExternalEvent("other.app", "task-3").deleted)
     }
 
     /**
@@ -307,7 +307,7 @@ class ExternalEventsTest {
     fun `拾笺赶在启动合并之前删掉最早那次，结果和先合并再删一样`() = runTest {
         seedOldFormat()
 
-        assertTrue(repo.deleteExternalEvent(app, "task-1"))
+        assertEquals(ScheduleRepository.EventDeletion(true, true), repo.deleteExternalEvent(app, "task-1"))
 
         assertEquals(listOf(group, "m1"), courses().map { it.id })
         assertMergedSettings()

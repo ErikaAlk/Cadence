@@ -211,8 +211,7 @@ class ScheduleShareProvider : ContentProvider() {
         val graph = graph()
         return runBlocking {
             // 旧版的数据先并好：没删到的话课表也可能因为合并变了，照样要走后处理（不变量 10）
-            val merged = graph.repository.mergeExternalEvents()
-            val deleted = graph.repository.deleteExternalEvent(app, externalId)
+            val (merged, deleted) = graph.repository.deleteExternalEvent(app, externalId)
             if (merged || deleted) graph.postCommit.onScheduleChanged()
             if (deleted) 1 else 0
         }
