@@ -47,6 +47,9 @@ import click.erikaalk.coloroskit.components.CoListItem
 import click.erikaalk.coloroskit.components.CoMenuItem
 import click.erikaalk.coloroskit.components.CoTrailing
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -77,6 +80,8 @@ fun SettingsScreen(
     val partner by graph.couple.partner.collectAsStateWithLifecycle()
 
     var confirmImport by remember { mutableStateOf(false) }
+    var reading by remember { mutableStateOf<Job?>(null) }
+    var importing by remember { mutableStateOf(false) }
 
     // 登录页只有真的拿到会话才 setResult(RESULT_OK)。不看 resultCode 的话，
     // 用户中途返回、或者认证链断在半路，也会被告知"已连接"。
@@ -105,18 +110,29 @@ fun SettingsScreen(
     }
 
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
+        if (uri == null || reading != null || importing) return@rememberLauncherForActivityResult
         scope.launch {
-            // 导入和后处理不许被取消（不变量 10）：导入完马上离开设置页，页面的协程会被取消，
-            // 课表换了，提醒和小组件却还是旧的，runCatching 接住取消异常还会提示导入失败
-            val ok = withContext(NonCancellable) {
-                // 导入失败时本地课表一点没动（整份解析完才在一个事务里写库），提示只看这一步
-                val imported = runCatching {
-                    val json = context.contentResolver.readDocument(uri) { it.readText() }
-                    graph.backup.import(json)
-                }.isSuccess
-                if (imported) graph.postCommit.onScheduleChanged()
-                imported
+            reading = coroutineContext.job
+            val json = try {
+                runCatching { context.contentResolver.readDocument(uri) { it.readText() } }.getOrElse {
+                    ensureActive()
+                    snackBar.show("文件读取失败，本地课表没有改动")
+                    return@launch
+                }
+            } finally {
+                reading = null
+            }
+            ensureActive()
+            importing = true
+            // 开始写入后，必须一并完成提醒和小组件更新。
+            val ok = try {
+                withContext(NonCancellable) {
+                    val imported = runCatching { graph.backup.import(json) }.isSuccess
+                    if (imported) graph.postCommit.onScheduleChanged()
+                    imported
+                }
+            } finally {
+                importing = false
             }
             snackBar.show(if (ok) "已导入" else "导入失败，本地课表没有改动")
         }
@@ -282,6 +298,16 @@ fun SettingsScreen(
         }
     }
 
+    if (reading != null || importing) {
+        CoAlertDialog(
+            onDismissRequest = {},
+            dismissEnabled = false,
+            title = if (importing) "正在导入课表" else "正在读取文件",
+            buttons = if (importing) emptyList() else listOf(
+                CoDialogButton("取消读取", dismissOnClick = false) { reading?.cancel() },
+            ),
+        )
+    }
     if (confirmImport) {
         // 不可逆：写清范围和后果（第 11.4 章）
         CoAlertDialog(

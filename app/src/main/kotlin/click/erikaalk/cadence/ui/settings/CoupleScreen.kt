@@ -81,6 +81,7 @@ fun CoupleScreen(onBack: () -> Unit) {
     var picking by remember { mutableStateOf<CoupleColor?>(null) }
 
     fun run(block: suspend () -> String?, success: String) {
+        if (busy) return
         busy = true
         scope.launch {
             val failure = block()
@@ -104,10 +105,9 @@ fun CoupleScreen(onBack: () -> Unit) {
     // .mikcb 没有注册过 MIME，限定类型会让文件在选择器里变灰选不中
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
-        scope.launch {
-            val text = runCatching { context.contentResolver.readDocument(uri) { it.readPartnerText() } }.getOrNull()
-            snackBar.show(if (text == null) "无法读取这个文件" else graph.couple.importFromText(text) ?: "已导入 TA 的课表")
-        }
+        run({
+            graph.couple.importFromFile { context.contentResolver.readDocument(uri) { it.readPartnerText() } }
+        }, "已导入 TA 的课表")
     }
 
     val scroll = rememberScrollState()
@@ -149,7 +149,7 @@ fun CoupleScreen(onBack: () -> Unit) {
                     // 数据要离开手机：说清去哪、经不经过别人
                     footer = "两台手机在同一个坚果云目录里交换课表文件，不经过其他服务器。不连也能用，只是调课后要重新发一次文件。",
                 ) {
-                    row { p -> CoListItem("连接坚果云", p, trailing = CoTrailing.Arrow, onClick = { showConnect = true }) }
+                    row { p -> CoListItem("连接坚果云", p, trailing = CoTrailing.Arrow, enabled = !busy, onClick = { showConnect = true }) }
                 }
             } else {
                 // 两个文件名摆出来，是为了让两个人当场核对槽位有没有选重：选重了不报错，只是各自读回自己的课表
@@ -242,7 +242,7 @@ fun CoupleScreen(onBack: () -> Unit) {
                 Spacer(Modifier.height(CoTokens.List.groupTop))
                 CoCardGroup {
                     if (couple.connected) dangerItem("断开坚果云", enabled = !busy) { confirmDisconnect = true }
-                    if (bound != null) dangerItem("解除绑定") { confirmForget = true }
+                    if (bound != null) dangerItem("解除绑定", enabled = !busy) { confirmForget = true }
                 }
             }
         }

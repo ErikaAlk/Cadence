@@ -4,6 +4,7 @@ import android.content.ContentResolver
 import android.net.Uri
 import java.io.Reader
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 
 internal suspend fun ContentResolver.exportDocument(uri: Uri, content: suspend () -> String) =
@@ -14,7 +15,7 @@ internal suspend fun ContentResolver.exportDocument(uri: Uri, content: suspend (
     }
 
 internal suspend fun ContentResolver.readDocument(uri: Uri, read: (Reader) -> String): String =
-    withContext(Dispatchers.IO) {
+    runInterruptible(Dispatchers.IO) {
         checkNotNull(openInputStream(uri)) { "无法读取文件" }
             .bufferedReader().use(read)
     }

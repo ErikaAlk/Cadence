@@ -199,6 +199,30 @@ class ScheduleBackupTest {
     }
 
     @Test
+    fun `慢文件不能覆盖后导入的课表或恢复已解除的绑定`() = runTest {
+        seedLocal()
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val settings = SettingsStore(context)
+        val couple = CoupleRepository(context, settings, AuthStore(context))
+        val first = couple.exportForPartner(repo.currentSchedule())
+        val newer = JSONObject(first).put("profileName", "新课表").toString()
+        assertNotNull(couple.importFromFile {
+            check(couple.importFromText(newer) == null)
+            first
+        })
+        assertEquals("新课表", couple.partner.value?.name)
+        assertNotNull(couple.importFromFile {
+            couple.forgetPartner()
+            first
+        })
+        assertEquals(null, couple.partner.value)
+        assertEquals(0L, settings.current().couple.updatedAt)
+        val reopened = CoupleRepository(context, settings, AuthStore(context))
+        reopened.restore()
+        assertEquals(null, reopened.partner.value)
+    }
+
+    @Test
     fun `情侣课表缓存无法写入时保留原有状态`() = runTest {
         seedLocal()
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
