@@ -6,9 +6,12 @@ import click.erikaalk.cadence.model.PartnerSchedule
 import click.erikaalk.cadence.model.Schedule
 import click.erikaalk.cadence.provider.ProviderLog
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.Credentials
 import okhttp3.MediaType.Companion.toMediaType
@@ -17,6 +20,8 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.File
 import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.time.Duration
 import java.time.Instant
 
@@ -41,6 +46,7 @@ class CoupleRepository(
 ) {
 
     private val cacheFile = File(context.filesDir, PARTNER_FILE)
+    private val cacheMutex = Mutex()
 
     private val http = OkHttpClient.Builder()
         .connectTimeout(Duration.ofSeconds(15))
@@ -55,9 +61,11 @@ class CoupleRepository(
 
     /** 启动时把上次拉到的读回来，别等这次同步成功才有得看。 */
     suspend fun restore() = withContext(Dispatchers.IO) {
-        val text = runCatching { cacheFile.takeIf { it.exists() }?.readText() }.getOrNull()
-            ?: return@withContext
-        _partner.value = runCatching { MikcbFormat.decode(text) }.getOrNull()
+        cacheMutex.withLock {
+            val text = runCatching { cacheFile.takeIf { it.exists() }?.readText() }.getOrNull()
+                ?: return@withLock
+            _partner.value = runCatching { MikcbFormat.decode(text) }.getOrNull()
+        }
     }
 
     // ── 连接 ────────────────────────────────────────────────
@@ -98,10 +106,12 @@ class CoupleRepository(
     }
 
     /** 解除绑定：把 TA 的课表丢掉，网盘连接不动。 */
-    suspend fun forgetPartner() {
-        withContext(Dispatchers.IO) { runCatching { cacheFile.delete() } }
-        settings.setCoupleUpdatedAt(0)
-        _partner.value = null
+    suspend fun forgetPartner() = withContext(Dispatchers.IO + NonCancellable) {
+        cacheMutex.withLock {
+            Files.deleteIfExists(cacheFile.toPath())
+            settings.setCoupleUpdatedAt(0)
+            _partner.value = null
+        }
     }
 
     // ── 不走网盘的那条路 ────────────────────────────────────
@@ -120,11 +130,34 @@ class CoupleRepository(
     suspend fun importFromText(text: String): String? = withContext(Dispatchers.IO) {
         val parsed = runCatching { MikcbFormat.decode(text) }
             .getOrElse { return@withContext it.message ?: "这份文件读不懂" }
-        runCatching { cacheFile.writeText(text) }
-        settings.setCoupleUpdatedAt(System.currentTimeMillis())
-        _partner.value = parsed
-        null
+        savePartner(text, parsed)
     }
+
+    private suspend fun savePartner(text: String, parsed: PartnerSchedule): String? =
+        cacheMutex.withLock {
+            withContext(NonCancellable) {
+                // 临时文件和缓存位于同一目录，写入中断时保留原来的课表。
+                val result = runCatching {
+                    val pending = File(cacheFile.parentFile, "$PARTNER_FILE.new")
+                    try {
+                        pending.outputStream().use {
+                            it.write(text.toByteArray())
+                            it.fd.sync()
+                        }
+                        Files.move(pending.toPath(), cacheFile.toPath(), StandardCopyOption.ATOMIC_MOVE)
+                    } finally {
+                        pending.delete()
+                    }
+                }
+                result.exceptionOrNull()?.let {
+                    if (it !is IOException) throw it
+                    return@withContext "无法保存 TA 的课表，请检查存储空间"
+                }
+                settings.setCoupleUpdatedAt(System.currentTimeMillis())
+                _partner.value = parsed
+                null
+            }
+        }
 
     /** 设置页上要显示"我在读哪个文件"，让两个人能当场核对槽位有没有选重。 */
     fun partnerRemotePath(config: CoupleSettings): String =
@@ -181,11 +214,7 @@ class CoupleRepository(
         val parsed = runCatching { MikcbFormat.decode(text) }
             .getOrElse { return@withContext it.message ?: "TA 的课表读不懂" }
 
-        // 先落盘再更新内存：反过来的话进程被杀就丢了，下次打开又是空的
-        runCatching { cacheFile.writeText(text) }
-        settings.setCoupleUpdatedAt(System.currentTimeMillis())
-        _partner.value = parsed
-        null
+        savePartner(text, parsed)
     }
 
     // ── WebDAV ──────────────────────────────────────────────
