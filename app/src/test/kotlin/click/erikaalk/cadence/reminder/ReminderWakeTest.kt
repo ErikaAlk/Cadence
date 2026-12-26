@@ -16,6 +16,14 @@ class ReminderWakeTest {
     private val classStart = LocalDateTime.of(2026, 9, 2, 14, 30)
 
     @Test
+    fun `普通通知由系统倒计时直到上课才唤醒`() {
+        for (punctual in listOf(true, false)) {
+            val wake = nextWake(now, classStart, null, punctual, liveUpdate = false)
+            assertEquals(Wake(classStart, punctual), wake)
+        }
+    }
+
+    @Test
     fun `显示期间每到整分钟刷新，而且刷新也是准点闹钟`() {
         val wake = nextWake(now.plusSeconds(20), activeHideAt = classStart, upcomingShowAt = null, punctual = true)
         assertEquals(now.plusMinutes(1), wake?.at)
