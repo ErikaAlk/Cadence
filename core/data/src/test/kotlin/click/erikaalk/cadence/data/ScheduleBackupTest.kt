@@ -435,8 +435,9 @@ class ScheduleBackupTest {
                 PlanWrite.Put("todo", PlanDraft("交报告", null, monday)),
             ),
         )
-        plans.edit(PlanRepository.externalId(app, "study"), PlanDraft("我改的", "第三章", monday, LocalTime.of(19, 0), LocalTime.of(20, 30)))
-        plans.setDone(PlanRepository.externalId(app, "todo"), true)
+        val originals = allPlans().first().associateBy { it.id }
+        plans.edit(originals.getValue(PlanRepository.externalId(app, "study")), PlanDraft("我改的", "第三章", monday, LocalTime.of(19, 0), LocalTime.of(20, 30)))
+        plans.setDone(originals.getValue(PlanRepository.externalId(app, "todo")), true)
         plans.add(PlanDraft("本人加的", null, monday.plusDays(1)))
         val exported = backup.export()
 
@@ -510,10 +511,10 @@ class ScheduleBackupTest {
         assertEquals(draft, stored.draft)
         assertEquals(false, stored.isTimed)
         assertEquals(LocalTime.of(9, 30), stored.unconfirmedTime)
-        plans.setDone(id, true)
+        plans.setDone(stored, true)
         assertEquals(570, db.plans().byId(id)?.startMinute)
         val fixed = draft.copy(start = LocalTime.of(9, 30), end = LocalTime.of(10, 0))
-        plans.edit(id, fixed)
+        plans.edit(stored, fixed)
         assertEquals(fixed, allPlans().first().single().draft)
         assertEquals(null, allPlans().first().single().unconfirmedTime)
     }

@@ -40,6 +40,10 @@ data class PlanItem(
 
     val isFromApp: Boolean get() = source != SOURCE_USER
 
+    /** 外部应用删除后可以再次使用同一个编号。 */
+    fun sameRecordAs(other: PlanItem): Boolean =
+        id == other.id && source == other.source && createdAt == other.createdAt
+
     /** 本人拿过主意的：改过内容或者勾了完成。写入它的应用只能看，不能覆盖，也不能删。 */
     val isHeldByUser: Boolean get() = edited || done
 

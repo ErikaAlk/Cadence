@@ -71,21 +71,50 @@ class PlanRepositoryTest {
     }
 
     @Test
+    fun `旧面板不能修改勾选或删除同编号的新计划`() = runTest {
+        write(PlanWrite.Put("p1", evening))
+        val opened = item()
+        val replacement = PlanDraft("准备实验", null, monday.plusDays(2))
+        write(PlanWrite.Remove("p1"), PlanWrite.Put("p1", replacement))
+        val fresh = item()
+        assertTrue(fresh.createdAt > opened.createdAt)
+
+        plans.edit(opened, evening.copy(note = "第四章"))
+        assertEquals(fresh, item())
+        plans.setDone(opened, true)
+        assertEquals(fresh, item())
+        plans.delete(opened)
+        assertEquals(fresh, item())
+    }
+
+    @Test
     fun `打开面板后外部改期直接保存保留新日期和编辑权限`() = runTest {
         write(PlanWrite.Put("p1", evening))
+        val opened = item()
         val moved = evening.copy(date = monday.plusDays(1))
         write(PlanWrite.Put("p1", moved))
-        plans.edit(id, evening, original = evening)
+        plans.edit(opened, evening)
         assertEquals(moved, item().draft)
         assertFalse(item().edited)
     }
 
     @Test
+    fun `计划改期后过期的删除确认无效`() = runTest {
+        write(PlanWrite.Put("p1", evening))
+        val opened = item()
+        val moved = evening.copy(date = monday.plusDays(1))
+        write(PlanWrite.Put("p1", moved))
+        plans.delete(opened)
+        assertEquals(moved, item().draft)
+    }
+
+    @Test
     fun `只修改备注时保留外部更新的时间和标题`() = runTest {
         write(PlanWrite.Put("p1", evening))
+        val opened = item()
         val moved = PlanDraft("今天复习", null, monday.plusDays(1))
         write(PlanWrite.Put("p1", moved))
-        plans.edit(id, evening.copy(note = "第四章"), original = evening)
+        plans.edit(opened, evening.copy(note = "第四章"))
         assertEquals(moved.copy(note = "第四章"), item().draft)
         assertTrue(item().edited)
     }
@@ -95,7 +124,7 @@ class PlanRepositoryTest {
         write(PlanWrite.Put("p1", evening))
         db.plans().upsert(listOf(checkNotNull(db.plans().byId(id)).copy(endMinute = 19 * 60)))
         val todo = evening.copy(start = null, end = null)
-        plans.edit(id, todo)
+        plans.edit(item(), todo)
         assertTrue(item().edited)
         assertNull(db.plans().byId(id)?.startMinute)
         assertNull(db.plans().byId(id)?.endMinute)
@@ -114,7 +143,7 @@ class PlanRepositoryTest {
     fun `本人改过的计划，写入它的应用再写、再删都不动`() = runTest {
         write(PlanWrite.Put("p1", evening))
         val mine = evening.copy(title = "我自己改的时间", start = LocalTime.of(21, 0), end = LocalTime.of(22, 0))
-        plans.edit(id, mine)
+        plans.edit(item(), mine)
         assertTrue(item().edited)
 
         val attempts = write(PlanWrite.Put("p1", evening), PlanWrite.Remove("p1"))
@@ -127,14 +156,14 @@ class PlanRepositoryTest {
     @Test
     fun `本人勾了完成的计划，写入它的应用再写、再删都不动；取消勾选之后又能改了`() = runTest {
         write(PlanWrite.Put("p1", evening))
-        plans.setDone(id, true)
+        plans.setDone(item(), true)
         assertFalse(item().edited)
 
         assertEquals(listOf(PlanWriteOutcome.KEPT_BY_USER), write(PlanWrite.Put("p1", evening.copy(title = "新标题"))))
         assertEquals(listOf(PlanWriteOutcome.KEPT_BY_USER), write(PlanWrite.Remove("p1")))
         assertEquals("复习高数", item().title)
 
-        plans.setDone(id, false)
+        plans.setDone(item(), false)
 
         assertEquals(listOf(PlanWriteOutcome.APPLIED), write(PlanWrite.Put("p1", evening.copy(title = "新标题"))))
         assertEquals("新标题", item().title)
@@ -153,7 +182,7 @@ class PlanRepositoryTest {
     @Test
     fun `本人改过内容的计划，本人说做完了照样能标上`() = runTest {
         write(PlanWrite.Put("p1", evening))
-        plans.edit(id, evening.copy(title = "我改的"))
+        plans.edit(item(), evening.copy(title = "我改的"))
 
         assertEquals(listOf(PlanWriteOutcome.APPLIED), write(PlanWrite.Mark("p1", true)))
 
@@ -163,7 +192,7 @@ class PlanRepositoryTest {
     @Test
     fun `本人删掉的计划，调用方说要改它时报没有，不会写回来`() = runTest {
         write(PlanWrite.Put("p1", evening))
-        plans.delete(id)
+        plans.delete(item())
 
         assertEquals(listOf(PlanWriteOutcome.MISSING), write(PlanWrite.Put("p1", evening, updateOnly = true)))
 
@@ -183,7 +212,7 @@ class PlanRepositoryTest {
     fun `打开面板什么都没改就保存，不算本人改过`() = runTest {
         write(PlanWrite.Put("p1", evening))
 
-        plans.edit(id, evening)
+        plans.edit(item(), evening)
 
         assertFalse(item().edited)
         assertEquals(listOf(PlanWriteOutcome.APPLIED), write(PlanWrite.Put("p1", evening.copy(title = "新标题"))))
@@ -197,7 +226,7 @@ class PlanRepositoryTest {
         val repeated = write(PlanWrite.Put("p1", evening, updateOnly = true), PlanWrite.Mark("p1", false))
         assertEquals(listOf(PlanWriteOutcome.APPLIED, PlanWriteOutcome.APPLIED), repeated)
         assertEquals(saved, db.plans().byId(id))
-        plans.setDone(id, false)
+        plans.setDone(item(), false)
         assertEquals(saved, db.plans().byId(id))
 
         plans.applyFromApp(app, "新名称", listOf(PlanWrite.Put("p1", evening)))
@@ -303,8 +332,8 @@ class PlanRepositoryTest {
 
     @Test
     fun `本人加的计划没有来源名，本人怎么改都不算别的应用的东西`() = runTest {
-        val added = plans.add(evening.copy(title = "本人加的"))
-        plans.edit(added, evening.copy(title = "又改了"))
+        plans.add(evening.copy(title = "本人加的"))
+        plans.edit(all().single(), evening.copy(title = "又改了"))
 
         val item = all().single()
         assertEquals(PlanItem.SOURCE_USER, item.source)
@@ -313,7 +342,7 @@ class PlanRepositoryTest {
         assertFalse(item.edited)
         assertEquals("又改了", item.title)
 
-        plans.delete(added)
+        plans.delete(item)
         assertTrue(all().isEmpty())
     }
 }

@@ -372,7 +372,7 @@ private fun TimetableContent(
                 weekOffset = weekOffset,
                 bottomInset = bottomInset,
                 onSessionClick = { detailSessionId = it.id },
-                onPlanClick = { planSheets.detailId = it.id },
+                onPlanClick = { planSheets.detail = it },
                 onDayPlansClick = { planSheets.day = it },
             )
         } else {
