@@ -55,7 +55,12 @@ data class PlanDraft(
         require(note == null || note.length <= MAX_NOTE) { "计划的内容最多 $MAX_NOTE 字" }
         require(date.year in MIN_YEAR..MAX_YEAR) { "计划的日期要在 $MIN_YEAR 到 $MAX_YEAR 年之间" }
         require((start == null) == (end == null)) { "开始时间和结束时间要一起给" }
-        if (start != null) require(end!!.isAfter(start)) { "结束时间要晚于开始时间" }
+        if (start != null && end != null) {
+            require(start.second == 0 && start.nano == 0 && end.second == 0 && end.nano == 0) {
+                "计划的开始和结束时间必须精确到分钟"
+            }
+            require(end.isAfter(start)) { "结束时间要晚于开始时间" }
+        }
     }
 
     companion object {

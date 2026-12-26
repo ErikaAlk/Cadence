@@ -467,6 +467,18 @@ class ScheduleBackupTest {
     }
 
     @Test
+    fun `计划起止在同一分钟内时拒绝导入并保留原课表与计划`() = runTest {
+        PlanRepository(db).add(PlanDraft("原计划", null, monday))
+        val local = allPlans().first()
+        val item = JSONObject().put("id", "p").put("source", "user").put("title", "早读").put("date", "2026-09-10")
+            .put("start", "09:30:01").put("end", "09:30:59").put("done", false).put("edited", false)
+            .put("createdAt", 0).put("updatedAt", 0)
+        val json = JSONObject(file()).put("plans", JSONArray().put(item)).toString()
+        assertRejectedAndUntouched<IllegalArgumentException>(json)
+        assertEquals(local, allPlans().first())
+    }
+
+    @Test
     fun `计划里有坏数据，导入失败，本地课表和计划原封不动`() = runTest {
         PlanRepository(db).add(PlanDraft("本地的", null, monday))
         val json = JSONObject(file()).put(
