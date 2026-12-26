@@ -130,6 +130,22 @@ class RemoteScheduleWriterTest {
     }
 
     @Test
+    fun `重复教务排课编号换序和改教室时保留各自的个人覆盖`() = runTest {
+        val friday = monday.copy(dayOfWeek = DayOfWeek.FRIDAY, startPeriod = 7, endPeriod = 8, location = "B")
+        sync(monday, friday)
+        val original = repo.currentSchedule().sessions.associate { it.dayOfWeek to it.id }
+        val id = original.getValue(DayOfWeek.MONDAY)
+        repo.setOverride(SessionOverride(id, location = "A101"))
+        assertEquals(SyncOutcome.NoChanges, writer.commit(remote(friday, monday)))
+        val conflicts = sync(friday.copy(location = "C"), monday.copy(location = "D"))
+        assertEquals("D", conflicts.single().remote)
+        val after = repo.currentSchedule().sessions
+        assertEquals(original, after.associate { it.dayOfWeek to it.id })
+        assertEquals("A101", after.single { it.dayOfWeek == DayOfWeek.MONDAY }.location)
+        assertEquals("C", after.single { it.dayOfWeek == DayOfWeek.FRIDAY }.location)
+    }
+
+    @Test
     fun `两次无编号排课同时调课时保留各自的覆盖`() = runTest {
         val first = monday.copy(sourceSessionId = null, dayOfWeek = DayOfWeek.TUESDAY,
             startPeriod = 1, endPeriod = 2, location = "A")

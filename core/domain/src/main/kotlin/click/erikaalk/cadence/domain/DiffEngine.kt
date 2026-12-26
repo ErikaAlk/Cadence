@@ -210,6 +210,12 @@ object DiffEngine {
         val location: String,
     )
 
+    private fun CourseSession.key() =
+        SessionKey(dayOfWeek, startPeriod, endPeriod, weeks, teacher.orEmpty().trim(), location.orEmpty().trim())
+
+    private fun NormalizedSession.key() =
+        SessionKey(dayOfWeek, startPeriod, endPeriod, weeks, teacher.orEmpty().trim(), location.orEmpty().trim())
+
     /**
      * 先固定远端编号和完全一致的排课，再按相似度匹配。
      * 分数低于 [MIN_SCORE] 的安排分别计入删除和新增。
@@ -222,60 +228,69 @@ object DiffEngine {
         val takenLocal = BooleanArray(local.size)
         val takenRemote = BooleanArray(remote.size)
 
-        // 相同的编号或排课可以出现多次，按原顺序逐一取出，保留每条本地记录的归属。
-        fun <K : Any> matchBy(localKey: (CourseSession) -> K?, remoteKey: (NormalizedSession) -> K?) {
-            if (pairs.size == local.size || pairs.size == remote.size) return
-            val available = HashMap<K, ArrayDeque<Int>>()
-            for ((ri, r) in remote.withIndex()) {
-                if (takenRemote[ri]) continue
-                val key = remoteKey(r) ?: continue
-                available.getOrPut(key) { ArrayDeque(1) }.addLast(ri)
-            }
-            if (available.isEmpty()) return
-            for ((li, l) in local.withIndex()) {
-                if (takenLocal[li]) continue
-                val key = localKey(l) ?: continue
-                val ri = available[key]?.removeFirstOrNull() ?: continue
-                pairs += l to remote[ri]
-                takenLocal[li] = true
-                takenRemote[ri] = true
-            }
+        fun take(li: Int, ri: Int) {
+            pairs += local[li] to remote[ri]
+            takenLocal[li] = true
+            takenRemote[ri] = true
         }
 
-        matchBy(
-            { it.sourceSessionId?.takeIf(String::isNotBlank) },
-            { it.sourceSessionId?.takeIf(String::isNotBlank) },
-        )
-        matchBy(
-            { SessionKey(it.dayOfWeek, it.startPeriod, it.endPeriod, it.weeks, it.teacher.orEmpty().trim(), it.location.orEmpty().trim()) },
-            { SessionKey(it.dayOfWeek, it.startPeriod, it.endPeriod, it.weeks, it.teacher.orEmpty().trim(), it.location.orEmpty().trim()) },
-        )
-        if (pairs.size == remote.size) return SessionMatches(pairs, emptyList())
-        if (pairs.size == local.size) {
-            return SessionMatches(pairs, remote.filterIndexed { index, _ -> !takenRemote[index] })
+        fun matchGroup(locals: List<Int>, remotes: List<Int>, sameId: Boolean) {
+            if (locals.isEmpty() || remotes.isEmpty()) return
+            if (sameId && locals.size == 1 && remotes.size == 1) {
+                take(locals.single(), remotes.single())
+                return
+            }
+            // 编号重复时也先固定完全相同的排课，避免换序挪走用户的本地覆盖。
+            val available = HashMap<SessionKey, ArrayDeque<Int>>()
+            for (ri in remotes) available.getOrPut(remote[ri].key()) { ArrayDeque(1) }.addLast(ri)
+            for (li in locals) {
+                val ri = available[local[li].key()]?.removeFirstOrNull() ?: continue
+                take(li, ri)
+            }
+            val left = locals.filterNot { takenLocal[it] }
+            if (left.isEmpty()) return
+            val right = remotes.filterNot { takenRemote[it] }
+            assignBest(left, right, { li, ri ->
+                val score = score(local[li], remote[ri])
+                if (sameId) score + 1 else score.takeIf { it >= MIN_SCORE } ?: 0
+            }, ::take)
         }
 
-        val left = local.indices.filterNot { takenLocal[it] }
-        val right = remote.indices.filterNot { takenRemote[it] }
+        val remoteById = remote.indices.filterNot { remote[it].sourceSessionId.isNullOrBlank() }
+            .groupBy { remote[it].sourceSessionId }
+        if (remoteById.isNotEmpty()) {
+            val localById = local.indices.filter { local[it].sourceSessionId in remoteById }
+                .groupBy { local[it].sourceSessionId }
+            for ((id, indices) in localById) matchGroup(indices, remoteById.getValue(id), sameId = true)
+        }
+        if (pairs.size < minOf(local.size, remote.size)) {
+            matchGroup(local.indices.filterNot { takenLocal[it] }, remote.indices.filterNot { takenRemote[it] }, sameId = false)
+        }
+        return SessionMatches(pairs, remote.filterIndexed { index, _ -> !takenRemote[index] })
+    }
+
+    private inline fun assignBest(
+        left: List<Int>,
+        right: List<Int>,
+        weight: (Int, Int) -> Int,
+        take: (Int, Int) -> Unit,
+    ) {
+        if (left.isEmpty() || right.isEmpty()) return
         // 较少的一侧作行，避免单次排课与大量安排比较时补成方阵。
         val transpose = left.size > right.size
         val rows = if (transpose) right else left
         val columns = if (transpose) left else right
         val weights = Array(rows.size) { i ->
             IntArray(columns.size) { j ->
-                val l = local[if (transpose) columns[j] else rows[i]]
-                val r = remote[if (transpose) rows[i] else columns[j]]
-                score(l, r).takeIf { it >= MIN_SCORE } ?: 0
+                if (transpose) weight(columns[j], rows[i]) else weight(rows[i], columns[j])
             }
         }
         for ((j, i) in maximumWeightAssignment(weights).withIndex()) {
             if (i < 0 || weights[i][j] == 0) continue
             val li = if (transpose) columns[j] else rows[i]
             val ri = if (transpose) rows[i] else columns[j]
-            pairs += local[li] to remote[ri]
-            takenRemote[ri] = true
+            take(li, ri)
         }
-        return SessionMatches(pairs, remote.filterIndexed { index, _ -> !takenRemote[index] })
     }
 
     /** 矩形匈牙利算法。用负分作代价，零分表示不配对。内部第 0 列是每次搜索的起点。 */
