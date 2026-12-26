@@ -74,7 +74,7 @@ class ScheduleShareProvider : ContentProvider() {
         val start = Instant.ofEpochMilli(from)
         val end = Instant.ofEpochMilli(to)
         if (path == PATH_DAYS) return days(resolver, start, end, zone)
-        return classes(resolver, LocalDateTime.ofInstant(start, zone), LocalDateTime.ofInstant(end, zone), zone)
+        return classes(resolver, start, end, zone)
     }
 
     private fun days(resolver: ActiveSessionResolver, start: Instant, end: Instant, zone: ZoneId): Cursor {
@@ -87,13 +87,13 @@ class ScheduleShareProvider : ContentProvider() {
 
     private fun classes(
         resolver: ActiveSessionResolver,
-        start: LocalDateTime,
-        end: LocalDateTime,
+        start: Instant,
+        end: Instant,
         zone: ZoneId,
     ): Cursor {
         val semester = resolver.schedule.semester?.name
         val cursor = MatrixCursor(COLUMNS)
-        for (c in resolver.classesBetween(start, end)) {
+        for ((c, startsAt, endsAt) in resolver.classesBetween(start, end, zone)) {
             cursor.addRow(arrayOf<Any?>(
                 c.id,
                 c.course.shownName,
@@ -101,8 +101,8 @@ class ScheduleShareProvider : ContentProvider() {
                 c.session.teacher,
                 c.session.location,
                 c.week,
-                c.start.atZone(zone).toInstant().toEpochMilli(),
-                c.end.atZone(zone).toInstant().toEpochMilli(),
+                startsAt.toEpochMilli(),
+                endsAt.toEpochMilli(),
                 c.session.startPeriod,
                 c.session.endPeriod,
                 semester,
