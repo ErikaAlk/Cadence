@@ -187,6 +187,51 @@ class ScheduleBackupTest {
     }
 
     @Test
+    fun `课程和覆盖的重复字段及标量中的嵌套对象不能替换课表`() = runTest {
+        for (invalid in listOf(
+            file().replace(""""id": "c2"""", """"id":"c3","id":"c2""""),
+            file(overrides = """[{"sessionId":"s2","seen":{"teacher":"甲","teacher":"乙"}}]"""),
+            file(overrides = """[{"sessionId":"s2","seen":{"teacher":{"name":"甲"}}}]"""),
+            file().replace(""""officialName": "线性代数"""", """"officialName":["线性代数"]"""),
+        )) {
+            assertRejectedAndUntouched<JSONException>(invalid)
+        }
+    }
+
+    @Test
+    fun `保留长备注并跳过扩展字段的嵌套列表`() = runTest {
+        val note = "一二三四".repeat(32 * 1024)
+        val extra = "[1,2,3],".repeat(20_000) + "[]"
+        val data = file().replace(""""note": null""", """"note":"$note","extra":[$extra]""")
+        backup.import(data)
+        assertEquals(note, db.courses().byId("c2")?.note)
+    }
+
+    @Test
+    fun `主动清空的教师和教室导入后仍然为空`() = runTest {
+        seedLocal()
+        repo.setOverride(SessionOverride("s1", teacher = "", location = ""))
+        backup.import(backup.export())
+        val restored = repo.currentSchedule().sessions.single()
+        assertEquals("", restored.teacher)
+        assertEquals("", restored.location)
+        assertEquals("张老师", restored.override?.seen?.teacher)
+    }
+
+    @Test
+    fun `准备备份前已经取消的线程不会写入数据`() = runTest {
+        seedLocal()
+        val reader = file().reader()
+        val cancelled = java.util.concurrent.FutureTask {
+            Thread.currentThread().interrupt()
+            assertFailsWith<java.io.InterruptedIOException> { backup.prepareImport(reader).use {} }
+        }
+        Thread(cancelled).start()
+        cancelled.get()
+        assertEquals("数据结构", db.courses().byId("c1")?.officialName)
+    }
+
+    @Test
     fun `重复字段或尾部损坏不会替换本地课表且清理暂存数据`() = runTest {
         seedLocal()
         val dir = ApplicationProvider.getApplicationContext<android.content.Context>().cacheDir

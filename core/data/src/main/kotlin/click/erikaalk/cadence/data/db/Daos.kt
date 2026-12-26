@@ -44,6 +44,9 @@ interface CourseDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(courses: List<CourseEntity>)
 
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertRestored(course: CourseEntity): Long
+
     @Update
     suspend fun update(course: CourseEntity)
 
@@ -72,6 +75,9 @@ interface SessionDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(sessions: List<SessionEntity>)
 
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertRestored(session: SessionEntity): Long
+
     /** 原地改一行。upsert 是 REPLACE（先删后插），会把这次上课安排的本地覆盖级联删掉。 */
     @Update
     suspend fun update(session: SessionEntity)
@@ -99,6 +105,9 @@ interface OverrideDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(override: OverrideEntity)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertRestored(override: OverrideEntity): Long
 
     @Query("DELETE FROM session_override WHERE sessionId = :sessionId")
     suspend fun delete(sessionId: String)
@@ -175,6 +184,9 @@ interface PlanDao {
     /** 这张表没有子表，REPLACE 不会级联删掉什么。 */
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(plans: List<PlanEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertRestored(plan: PlanEntity): Long
 
     @Query("DELETE FROM plan_item WHERE id = :id")
     suspend fun delete(id: String)

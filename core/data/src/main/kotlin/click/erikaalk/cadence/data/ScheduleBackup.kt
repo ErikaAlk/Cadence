@@ -13,8 +13,9 @@ import click.erikaalk.cadence.model.PlanItem
 import click.erikaalk.cadence.model.Semester
 import click.erikaalk.cadence.model.SessionOverride
 import click.erikaalk.cadence.model.WeekSet
+import com.google.gson.Gson
+import com.google.gson.JsonElement
 import com.google.gson.JsonObject
-import com.google.gson.JsonParser
 import com.google.gson.JsonPrimitive
 import com.google.gson.Strictness
 import com.google.gson.stream.JsonReader
@@ -144,7 +145,8 @@ class ScheduleBackup(
     }
 
     /** 不持有数据库事务等待外部文件。取消或读取失败时自动清理已写入的片段。 */
-    fun prepareImport(reader: Reader, cacheDir: File = this.cacheDir): PreparedImport {
+    fun prepareImport(reader: Reader): PreparedImport {
+        checkInterrupted()
         val prepared = PreparedImport()
         var completed = false
         try {
@@ -155,16 +157,16 @@ class ScheduleBackup(
                 while (input.hasNext()) {
                     checkInterrupted()
                     val key = input.nextName()
+                    if (!found.add(key)) throw JSONException("课表备份字段重复")
                     if (key !in FIELDS) {
                         input.skipValue()
                         continue
                     }
-                    if (!found.add(key)) throw JSONException("课表备份字段重复")
                     when (key) {
                         "version" -> if (input.peek() != JsonToken.NUMBER || input.nextString() != VERSION.toString()) {
                             throw JSONException("不支持的课表备份版本")
                         }
-                        "semester" -> prepared.semester = input.record()
+                        "semester" -> prepared.semester = input.record(key)
                         else -> {
                             if (input.peek() != JsonToken.BEGIN_ARRAY) throw JSONException("备份中的列表格式错误")
                             input.beginArray()
@@ -179,7 +181,7 @@ class ScheduleBackup(
                             out.beginArray()
                             while (input.hasNext()) {
                                 checkInterrupted()
-                                out.jsonValue(input.record().toString())
+                                ELEMENT.write(out, input.record(key))
                             }
                             out.endArray().flush()
                             channel.position(0)
@@ -210,7 +212,6 @@ class ScheduleBackup(
             db.courses().deleteAll()
             prepared.each("courses") { row ->
                 val id = row.id()
-                if (db.courses().byId(id) != null) duplicate()
                 val now = Instant.now()
                 val course = Course(
                     id = id,
@@ -224,11 +225,13 @@ class ScheduleBackup(
                     createdAt = now,
                     updatedAt = now,
                 )
-                db.courses().upsert(listOf(course.toEntity()))
+                val entity = course.toEntity()
+                if (db.courses().insertRestored(entity) == -1L) duplicate()
+                // 在提交前走实际的 CursorWindow 读取，超出该设备行容量时整份事务撤销。
+                check(db.courses().byId(id) == entity)
             }
             prepared.each("sessions") { row ->
                 val id = row.id()
-                if (db.sessions().byId(id) != null) duplicate()
                 val session = CourseSession(
                     id = id,
                     courseId = row.text("courseId"),
@@ -242,15 +245,18 @@ class ScheduleBackup(
                     note = row.optionalText("note"),
                 )
                 checkPeriods(session, null)
-                db.sessions().upsert(listOf(session.toEntity()))
+                val entity = session.toEntity()
+                if (db.sessions().insertRestored(entity) == -1L) duplicate()
+                check(db.sessions().byId(id) == entity)
             }
             prepared.each("overrides") { row ->
                 val id = row.id("sessionId")
-                if (db.overrides().bySession(id) != null) duplicate()
                 val session = db.sessions().byId(id)?.toModel() ?: throw NoSuchElementException("找不到覆盖对应的课程安排")
                 val local = row.overrideFor(session)
                 checkPeriods(session, local)
-                db.overrides().upsert(local.toEntity())
+                val entity = local.toEntity()
+                if (db.overrides().insertRestored(entity) == -1L) duplicate()
+                check(db.overrides().bySession(id) == entity)
             }
             prepared.semester?.let { sem ->
                 val name = sem.text("name")
@@ -258,7 +264,9 @@ class ScheduleBackup(
                 val weeks = sem.int("totalWeeks")
                 if (!Semester.supports(start, weeks)) throw JSONException("学期日期或总周数超出范围")
                 db.semesters().activeNow()?.let { current ->
-                    db.semesters().setActive(current.copy(name = name, startEpochDay = start.toEpochDay(), totalWeeks = weeks))
+                    val entity = current.copy(name = name, startEpochDay = start.toEpochDay(), totalWeeks = weeks)
+                    db.semesters().setActive(entity)
+                    check(db.semesters().activeNow() == entity)
                 }
             }
             // v0.3.0 之前没有计划，保留本地已有计划。明确的空列表仍会清空计划。
@@ -266,8 +274,9 @@ class ScheduleBackup(
                 db.plans().deleteAll()
                 prepared.each("plans") { row ->
                     val id = row.id()
-                    if (db.plans().byId(id) != null) duplicate()
-                    db.plans().upsert(listOf(row.plan(id).toEntity()))
+                    val entity = row.plan(id).toEntity()
+                    if (db.plans().insertRestored(entity) == -1L) duplicate()
+                    check(db.plans().byId(id) == entity)
                 }
             }
             repo.mergeExternalEvents()
@@ -280,7 +289,7 @@ class ScheduleBackup(
             input.beginArray()
             while (input.hasNext()) {
                 currentCoroutineContext().ensureActive()
-                consume(input.record())
+                consume(input.record(key))
             }
             input.endArray()
             if (input.peek() != JsonToken.END_DOCUMENT) throw JSONException("备份暂存文件损坏")
@@ -294,8 +303,8 @@ class ScheduleBackup(
             startPeriod = optionalInt("startPeriod"),
             endPeriod = optionalInt("endPeriod"),
             weeks = optionalWeeks(),
-            teacher = optionalText("teacher"),
-            location = optionalText("location"),
+            teacher = nullableText("teacher"),
+            location = nullableText("location"),
         )
         if (!has("seen")) return OverrideConflicts.stamp(null, local, session)
         val seen = get("seen") as? JsonObject ?: throw JSONException("课程覆盖格式错误")
@@ -304,8 +313,8 @@ class ScheduleBackup(
             startPeriod = seen.optionalInt("startPeriod"),
             endPeriod = seen.optionalInt("endPeriod"),
             weeks = seen.optionalWeeks(),
-            teacher = seen.optionalText("teacher"),
-            location = seen.optionalText("location"),
+            teacher = seen.nullableText("teacher"),
+            location = seen.nullableText("location"),
         )))
     }
 
@@ -344,9 +353,27 @@ class ScheduleBackup(
 
     private fun Reader.strictJson() = JsonReader(this).apply { strictness = Strictness.STRICT }
 
-    private fun JsonReader.record(): JsonObject {
+    /** 只读取当前表的字段。未知扩展交给 Gson 跳过，不构造嵌套的 JSON 树。 */
+    private fun JsonReader.record(section: String): JsonObject {
         if (peek() != JsonToken.BEGIN_OBJECT) throw JSONException("备份记录格式错误")
-        return JsonParser.parseReader(this).asJsonObject
+        val fields = RECORD_FIELDS.getValue(section)
+        val row = JsonObject()
+        val found = mutableSetOf<String>()
+        beginObject()
+        while (hasNext()) {
+            checkInterrupted()
+            val key = nextName()
+            if (!found.add(key)) throw JSONException("备份记录字段重复")
+            when {
+                key !in fields -> skipValue()
+                key == "seen" -> row.add(key, record("seen"))
+                peek() == JsonToken.BEGIN_ARRAY || peek() == JsonToken.BEGIN_OBJECT ->
+                    throw JSONException("备份记录字段类型错误")
+                else -> row.add(key, ELEMENT.read(this))
+            }
+        }
+        endObject()
+        return row
     }
 
     private fun duplicate(): Nothing = throw JSONException("备份记录标识重复")
@@ -361,7 +388,9 @@ class ScheduleBackup(
     private fun JsonObject.int(key: String) = (get(key) as? JsonPrimitive)?.takeIf { it.isNumber }?.asString?.toIntOrNull()
         ?: throw JSONException("$key 必须是整数")
     private fun JsonObject.absent(key: String) = !has(key) || get(key).isJsonNull
-    private fun JsonObject.optionalText(key: String) = if (absent(key)) null else text(key).takeIf { it.isNotEmpty() }
+    // 覆盖里的空文本表示主动清空，null 才表示使用教务原值。
+    private fun JsonObject.nullableText(key: String) = if (absent(key)) null else text(key)
+    private fun JsonObject.optionalText(key: String) = nullableText(key)?.takeIf { it.isNotEmpty() }
     private fun JsonObject.optionalInt(key: String) = if (absent(key)) null else int(key)
     private fun JsonObject.optionalWeeks() = if (absent("weeks")) null else weeks("weeks")
     private fun JsonObject.weeks(key: String): WeekSet {
@@ -373,8 +402,18 @@ class ScheduleBackup(
 
     private companion object {
         const val VERSION = 1
-        const val PAGE_SIZE = 64
+        const val PAGE_SIZE = 16
         val REQUIRED = setOf("version", "courses", "sessions", "overrides")
         val FIELDS = REQUIRED + setOf("plans", "semester")
+        val ELEMENT = Gson().getAdapter(JsonElement::class.java)
+        val SESSION_FIELDS = setOf("dayOfWeek", "startPeriod", "endPeriod", "weeks", "teacher", "location")
+        val RECORD_FIELDS = mapOf(
+            "courses" to setOf("id", "sourceId", "sourceCourseId", "officialName", "displayName", "colorIndex", "note", "hidden"),
+            "sessions" to SESSION_FIELDS + setOf("id", "courseId", "sourceSessionId", "note"),
+            "overrides" to SESSION_FIELDS + setOf("sessionId", "seen"),
+            "seen" to SESSION_FIELDS,
+            "plans" to setOf("id", "source", "sourceName", "title", "note", "date", "start", "end", "done", "edited", "createdAt", "updatedAt"),
+            "semester" to setOf("id", "name", "startEpochDay", "totalWeeks"),
+        )
     }
 }
