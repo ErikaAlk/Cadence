@@ -23,6 +23,7 @@ import com.google.gson.stream.JsonToken
 import com.google.gson.stream.JsonWriter
 import java.io.Closeable
 import java.io.File
+import java.io.FilterReader
 import java.io.InterruptedIOException
 import java.io.Reader
 import java.io.Writer
@@ -150,14 +151,15 @@ class ScheduleBackup(
         val prepared = PreparedImport()
         var completed = false
         try {
-            reader.strictJson().let { input ->
+            val source = RecordReader(reader)
+            source.strictJson().let { input ->
                 if (input.peek() != JsonToken.BEGIN_OBJECT) throw JSONException("课表备份格式错误")
                 input.beginObject()
                 val found = mutableSetOf<String>()
                 while (input.hasNext()) {
                     checkInterrupted()
-                    val key = input.nextName()
-                    if (!found.add(key)) throw JSONException("课表备份字段重复")
+                    source.beginRecord()
+                    val key = input.checkedName(found)
                     if (key !in FIELDS) {
                         input.skipValue()
                         continue
@@ -181,6 +183,7 @@ class ScheduleBackup(
                             out.beginArray()
                             while (input.hasNext()) {
                                 checkInterrupted()
+                                source.beginRecord()
                                 ELEMENT.write(out, input.record(key))
                             }
                             out.endArray().flush()
@@ -199,6 +202,24 @@ class ScheduleBackup(
             return prepared
         } finally {
             if (!completed) prepared.close()
+        }
+    }
+
+    // Gson 会把单个文本字段读成完整字符串。限制一次读取一条记录时的缓冲增长，
+    // 为转义文本留出空间。文件总大小和记录数量不受这个限制。
+    private class RecordReader(reader: Reader) : FilterReader(reader) {
+        private var remaining = MAX_RECORD_CHARS
+
+        fun beginRecord() {
+            remaining = MAX_RECORD_CHARS
+        }
+
+        override fun read(buffer: CharArray, offset: Int, length: Int): Int {
+            if (Thread.currentThread().isInterrupted) throw InterruptedIOException("已取消读取课表")
+            if (remaining == 0) throw JSONException("备份中的单条记录过大")
+            val count = super.read(buffer, offset, minOf(length, remaining))
+            if (count > 0) remaining -= count
+            return count
         }
     }
 
@@ -353,6 +374,14 @@ class ScheduleBackup(
 
     private fun Reader.strictJson() = JsonReader(this).apply { strictness = Strictness.STRICT }
 
+    private fun JsonReader.checkedName(found: MutableSet<String>): String {
+        val key = nextName()
+        if (key.length > MAX_NAME_CHARS) throw JSONException("备份字段名过长")
+        if (found.size >= MAX_FIELDS) throw JSONException("备份字段过多")
+        if (!found.add(key)) throw JSONException("备份字段重复")
+        return key
+    }
+
     /** 只读取当前表的字段。未知扩展交给 Gson 跳过，不构造嵌套的 JSON 树。 */
     private fun JsonReader.record(section: String): JsonObject {
         if (peek() != JsonToken.BEGIN_OBJECT) throw JSONException("备份记录格式错误")
@@ -362,14 +391,20 @@ class ScheduleBackup(
         beginObject()
         while (hasNext()) {
             checkInterrupted()
-            val key = nextName()
-            if (!found.add(key)) throw JSONException("备份记录字段重复")
+            val key = checkedName(found)
             when {
                 key !in fields -> skipValue()
                 key == "seen" -> row.add(key, record("seen"))
                 peek() == JsonToken.BEGIN_ARRAY || peek() == JsonToken.BEGIN_OBJECT ->
                     throw JSONException("备份记录字段类型错误")
-                else -> row.add(key, ELEMENT.read(this))
+                else -> {
+                    val value = ELEMENT.read(this)
+                    // 读取器会预读下一条记录的开头，单个文本的限制按解码后的长度判断。
+                    if (value.isJsonPrimitive && value.asJsonPrimitive.isString && value.asString.length >= MAX_RECORD_CHARS) {
+                        throw JSONException("备份中的文本过长")
+                    }
+                    row.add(key, value)
+                }
             }
         }
         endObject()
@@ -403,6 +438,9 @@ class ScheduleBackup(
     private companion object {
         const val VERSION = 1
         const val PAGE_SIZE = 16
+        const val MAX_RECORD_CHARS = 16 * 1024 * 1024
+        const val MAX_FIELDS = 256
+        const val MAX_NAME_CHARS = 256
         val REQUIRED = setOf("version", "courses", "sessions", "overrides")
         val FIELDS = REQUIRED + setOf("plans", "semester")
         val ELEMENT = Gson().getAdapter(JsonElement::class.java)

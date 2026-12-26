@@ -23,6 +23,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import click.erikaalk.cadence.BuildConfig
 import click.erikaalk.cadence.data.CadenceSettings
 import click.erikaalk.cadence.data.OffWeekMode
+import click.erikaalk.cadence.data.ScheduleBackup
 import click.erikaalk.cadence.designsystem.component.CadencePage
 import click.erikaalk.cadence.designsystem.component.CardGroup
 import click.erikaalk.cadence.designsystem.component.MenuRow
@@ -46,8 +47,9 @@ import click.erikaalk.coloroskit.components.CoDialogButtonRole
 import click.erikaalk.coloroskit.components.CoListItem
 import click.erikaalk.coloroskit.components.CoMenuItem
 import click.erikaalk.coloroskit.components.CoTrailing
-import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
@@ -91,9 +93,11 @@ fun SettingsScreen(
 
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
-        scope.launch {
+        // 文件位置已经选定，切换页面时仍需完成慢速网盘的写入。
+        val app = context.applicationContext
+        graph.scope.launch(Dispatchers.Main.immediate) {
             val ok = runCatching {
-                context.contentResolver.exportDocument(uri) { graph.backup.export() }
+                app.contentResolver.exportBackup(uri, app.cacheDir, graph.backup)
             }.isSuccess
             snackBar.show(if (ok) "已导出" else "导出失败，请稍后重试")
         }
@@ -113,28 +117,31 @@ fun SettingsScreen(
         if (uri == null || reading != null || importing) return@rememberLauncherForActivityResult
         scope.launch {
             reading = coroutineContext.job
-            val json = try {
-                runCatching { context.contentResolver.readDocument(uri) { it.readText() } }.getOrElse {
+            var prepared: ScheduleBackup.PreparedImport? = null
+            try {
+                runCatching {
+                    context.contentResolver.readDocument(uri) {
+                        prepared = graph.backup.prepareImport(it)
+                    }
+                }.getOrElse {
                     ensureActive()
-                    snackBar.show("文件读取失败，本地课表没有改动")
+                    snackBar.show("无法读取备份，请检查文件。本地课表没有改动")
                     return@launch
                 }
-            } finally {
+                ensureActive()
                 reading = null
-            }
-            ensureActive()
-            importing = true
-            // 开始写入后，必须一并完成提醒和小组件更新。
-            val ok = try {
-                withContext(NonCancellable) {
-                    val imported = runCatching { graph.backup.import(json) }.isSuccess
+                importing = true
+                val ok = withContext(NonCancellable) {
+                    val imported = runCatching { graph.backup.restore(checkNotNull(prepared)) }.isSuccess
                     if (imported) graph.postCommit.onScheduleChanged()
                     imported
                 }
+                snackBar.show(if (ok) "已导入" else "导入失败，本地课表没有改动")
             } finally {
+                reading = null
                 importing = false
+                withContext(NonCancellable + Dispatchers.IO) { prepared?.close() }
             }
-            snackBar.show(if (ok) "已导入" else "导入失败，本地课表没有改动")
         }
     }
 

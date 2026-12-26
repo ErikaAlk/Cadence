@@ -199,6 +199,19 @@ class ScheduleBackupTest {
     }
 
     @Test
+    fun `单条异常长文本在准备阶段被拒绝`() = runTest {
+        val prefix = """{"courses":[{"id":"c2","officialName":" """
+        val data = prefix + "x".repeat(16 * 1024 * 1024) + """"}],"sessions":[],"overrides":[],"version":1}"""
+        assertFailsWith<JSONException> { backup.prepareImport(data.reader()).use {} }
+    }
+
+    @Test
+    fun `超长扩展字段名不能累计占用内存`() = runTest {
+        val data = file().replaceFirst("{", "{\"" + "x".repeat(257) + "\":true,")
+        assertFailsWith<JSONException> { backup.prepareImport(data.reader()).use {} }
+    }
+
+    @Test
     fun `保留长备注并跳过扩展字段的嵌套列表`() = runTest {
         val note = "一二三四".repeat(32 * 1024)
         val extra = "[1,2,3],".repeat(20_000) + "[]"

@@ -64,7 +64,7 @@ class CadenceGraph(private val app: Application) {
     }
 
     val plans: PlanRepository by lazy { PlanRepository(database) }
-    val backup: ScheduleBackup by lazy { ScheduleBackup(database, repository) }
+    val backup: ScheduleBackup by lazy { ScheduleBackup(database, repository, app.cacheDir) }
     val settings: SettingsStore by lazy { SettingsStore(app) }
     val authStore: AuthStore by lazy { AuthStore(app) }
     val accounts by lazy { click.erikaalk.cadence.data.SchoolAccounts(registry, authStore, repository) }
