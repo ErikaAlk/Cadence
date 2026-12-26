@@ -11,10 +11,10 @@ import org.json.JSONObject
 
 /** 按学校接口的日期范围逐段核对。分页途中新增流水会使偏移失效，需要重新查询。 */
 class RechargeHistory(
-    private val accountKey: String,
+    internal val accountKey: String,
     private val from: LocalDate,
     private val today: LocalDate,
-    private val request: SchoolAccounts.RechargeCheck,
+    internal val request: SchoolAccounts.RechargeCheck,
 ) {
     var start = from
         private set
@@ -28,6 +28,20 @@ class RechargeHistory(
     private val seen = mutableSetOf<String>()
     private val matches = mutableMapOf<String, Long>()
     private val zone = ZoneId.of("Asia/Shanghai")
+
+    class PageResult internal constructor(val check: SchoolAccounts.RechargeCheck, val accepted: Boolean)
+
+    internal fun record(page: CampusTransactionPage, current: SchoolAccounts.RechargeCheck): PageResult {
+        if (complete || page.accountKey != accountKey || !current.sameRequest(request)) return PageResult(current, false)
+        if (accept(page)) return PageResult(current.withRecords(page.records), true)
+        // 同一页的其他异常记录会阻止继续支付，已查到的有效到账仍需保存。
+        val dates = requestedDates()
+        val records = page.records.filter { it.id.isNotBlank() && it.occurredAt in dates }
+        return PageResult(current.withRecords(records), false)
+    }
+
+    private fun requestedDates() = start.atStartOfDay(zone).toInstant().toEpochMilli()..<
+        end.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
 
     internal fun validFor(source: String, account: String, expected: SchoolAccounts.RechargeCheck): Boolean {
         return complete && account == accountKey && request.belongsTo(source, account) && request.sameRequest(expected) &&
@@ -43,7 +57,7 @@ class RechargeHistory(
         } else receipts
     }
 
-    fun accept(page: CampusTransactionPage): Boolean {
+    internal fun accept(page: CampusTransactionPage): Boolean {
         if (complete || page.accountKey != accountKey || (total != null && total != page.total)) return false
         val newOffset = offset + page.records.size
         if (newOffset > page.total || newOffset < offset) return false
@@ -51,11 +65,10 @@ class RechargeHistory(
             if (page.nextOffset != null) return false
         } else if (page.records.isEmpty() || page.nextOffset != newOffset) return false
 
-        val firstMillis = start.atStartOfDay(zone).toInstant().toEpochMilli()
-        val limitMillis = end.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+        val dates = requestedDates()
         val incoming = mutableSetOf<String>()
         for (record in page.records) {
-            if (record.occurredAt !in firstMillis..<limitMillis) return false
+            if (record.occurredAt !in dates) return false
             if (record.id.isBlank() || record.id in seen || !incoming.add(record.id)) return false
             // 未知类别不能作为充值回执，也不能据此认定尚未到账。
             if (record.kind == "OTHER" && request.attempt.sameAmountSinceRequest(record)) return false

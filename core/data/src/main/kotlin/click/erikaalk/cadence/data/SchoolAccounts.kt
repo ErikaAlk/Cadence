@@ -108,6 +108,8 @@ class SchoolAccounts(
         val createdAt get() = attempt.createdAt
         val receipts get() = attempt.receipts
         val paymentUrl = if (attempt.receipts == null) CampusRechargePayment.fromUrl(attempt.url)?.url else null
+        internal fun withRecords(records: List<CampusTransaction>) =
+            RechargeCheck(attempt.withRecords(records), source, account, revision)
         internal fun belongsTo(sourceId: String, accountKey: String) = source == sourceId && account == accountKey
         fun sameRequest(other: RechargeCheck) =
             other.belongsTo(source, account) && other.revision == revision && other.createdAt == createdAt &&
@@ -128,13 +130,15 @@ class SchoolAccounts(
 
     /** 保留已查到的到账证据，后续分页变化或查询范围缩短都不能让付款入口重新出现。 */
     suspend fun recordRechargeReceipts(
-        sourceId: String, accountKey: String, expected: RechargeCheck, records: List<CampusTransaction>,
-    ): RechargeCheck? = withSourceLock(sourceId) {
+        sourceId: String, history: RechargeHistory, page: CampusTransactionPage,
+    ): RechargeHistory.PageResult? = withSourceLock(sourceId) {
         withContext(Dispatchers.IO) {
+            val accountKey = history.accountKey
+            val expected = history.request
             val current = currentAttempt(sourceId, accountKey, expected) ?: return@withContext null
-            val updated = current.withRecords(records)
-            if (updated !== current) authStore.saveRechargeAttempt(sourceId, accountKey, updated)
-            RechargeCheck(updated, sourceId, accountKey, expected.revision)
+            val result = history.record(page, RechargeCheck(current, sourceId, accountKey, expected.revision))
+            if (result.check.attempt !== current) authStore.saveRechargeAttempt(sourceId, accountKey, result.check.attempt)
+            result
         }
     }
 

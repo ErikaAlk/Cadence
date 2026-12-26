@@ -205,18 +205,18 @@ private fun RechargeDialog(sourceId: String, onTransactions: () -> Unit, onDismi
                     return@LaunchedEffect
                 }
                 is ProviderResult.Success -> {
-                    if (!history.accept(result.value)) {
-                        message = "账户或交易记录发生变化，请重新核对。"
-                        checkingReview = false
-                        return@LaunchedEffect
-                    }
-                    val updated = graph.accounts.recordRechargeReceipts(sourceId, key, attempt, result.value.records)
+                    val updated = graph.accounts.recordRechargeReceipts(sourceId, history, result.value)
                     if (updated == null) {
                         message = "充值请求已变化，请重新打开充值。"
                         checkingReview = false
                         return@LaunchedEffect
                     }
-                    resultCheck = updated
+                    if (!updated.accepted) {
+                        message = "账户或交易记录发生变化，请重新核对。"
+                        checkingReview = false
+                        return@LaunchedEffect
+                    }
+                    resultCheck = updated.check
                 }
             }
         }

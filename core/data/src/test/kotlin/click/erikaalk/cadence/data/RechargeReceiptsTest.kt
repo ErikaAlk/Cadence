@@ -93,6 +93,26 @@ class RechargeReceiptsTest {
     }
 
     @Test
+    fun invalidPageKeepsValidSameAccountReceiptsEvenIfTheyDisappearOnRetry() {
+        val day = LocalDate.of(1970, 1, 1)
+        val check = checkOf(attempt)
+        val credit = record("credit", 110_000)
+        val invalid = record("another-day", 86_400_000)
+        val mixed = CampusTransactionPage("a", listOf(credit, invalid), 2, null)
+        val history = RechargeHistory("a", day, day, check)
+        val result = history.record(mixed, check)
+        assertFalse(result.accepted)
+        assertFalse(history.complete)
+        assertEquals("credit", result.check.receipts?.uniqueId)
+        val retry = RechargeHistory("a", day, day, result.check)
+        val retried = retry.record(CampusTransactionPage("a", emptyList(), 0, null), result.check)
+        assertTrue(retried.accepted)
+        assertNull(retried.check.paymentUrl)
+        assertNull(history.record(mixed.copy(accountKey = "other"), check).check.receipts)
+        assertNull(history.record(mixed, checkOf(attempt, revision = 2)).check.receipts)
+    }
+
+    @Test
     fun historyRejectsRecordsOutsideTheRequestedDatesAndReusedIdsAcrossMonths() {
         val from = LocalDate.of(1970, 1, 1)
         val last = from.plusDays(31)
