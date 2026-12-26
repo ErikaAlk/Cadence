@@ -69,19 +69,14 @@ class AuthStore(context: Context) {
     fun rechargeAttempt(sourceId: String, accountKey: String): RechargeAttempt? {
         val value = prefs.getString(rechargeKey(sourceId, accountKey), null) ?: return null
         val json = JSONObject(decrypt(value))
-        val receipts = if (json.has("receivedAt")) {
-            RechargeReceipts(json.getLong("receivedAt"), json.optString("recordId").takeIf { it.isNotBlank() })
-        } else null
+        val receipts = RechargeReceipts.readFrom(json)
         return RechargeAttempt(json.getLong("amount"), json.getLong("createdAt"), json.optString("url").takeIf { it.isNotBlank() }, receipts)
     }
 
     fun saveRechargeAttempt(sourceId: String, accountKey: String, attempt: RechargeAttempt) {
         val value = JSONObject().put("amount", attempt.amountMinor).put("createdAt", attempt.createdAt)
         attempt.url?.let { value.put("url", it) }
-        attempt.receipts?.let { receipts ->
-            value.put("receivedAt", receipts.earliestAt)
-            receipts.uniqueId?.let { value.put("recordId", it) }
-        }
+        attempt.receipts?.writeTo(value)
         check(prefs.edit().putString(rechargeKey(sourceId, accountKey), encrypt(value.toString())).commit()) { "保存充值请求失败" }
     }
 

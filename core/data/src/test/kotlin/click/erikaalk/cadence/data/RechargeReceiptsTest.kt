@@ -2,7 +2,13 @@ package click.erikaalk.cadence.data
 
 import click.erikaalk.cadence.provider.CampusTransaction
 import click.erikaalk.cadence.provider.CampusTransactionPage
+import click.erikaalk.cadence.data.CampusRechargeReviews.Review
 import java.time.LocalDate
+import java.time.ZoneId
+import org.json.JSONObject
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -10,6 +16,8 @@ import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
 class RechargeReceiptsTest {
     private val attempt = AuthStore.RechargeAttempt(1000, 100_700, "https://example.org/")
 
@@ -33,7 +41,7 @@ class RechargeReceiptsTest {
         val recent = record("later", 800_000_000)
         val first = record("first", 110_000)
         val credited = attempt.withRecords(listOf(recent)).withRecords(listOf(first))
-        assertEquals(RechargeReceipts(110_000, null), credited.receipts)
+        assertEquals(RechargeReceipts(110_000, setOf("first", "later")), credited.receipts)
         assertEquals(credited.receipts, attempt.withRecords(listOf(first, recent)).receipts)
         assertNull(checkOf(credited).paymentUrl)
         assertSame(credited, credited.withRecords(listOf(recent)))
@@ -52,7 +60,7 @@ class RechargeReceiptsTest {
     @Test
     fun oldRequestIsCheckedFromItsFirstDayWithoutGaps() {
         val from = LocalDate.of(2026, 1, 1)
-        val history = RechargeHistory("a", from, from.plusDays(31))
+        val history = RechargeHistory("a", from, from.plusDays(31), checkOf(attempt))
         assertEquals(from, history.start)
         assertEquals(from.plusDays(30), history.end)
         assertTrue(history.accept(CampusTransactionPage("a", listOf(record("1", 110_000)), 2, 1)))
@@ -76,11 +84,93 @@ class RechargeReceiptsTest {
             first.copy(records = emptyList(), nextOffset = null),
             first.copy(records = emptyList()),
         )) {
-            val history = RechargeHistory("a", day, day)
+            val history = RechargeHistory("a", day, day, checkOf(attempt))
             assertTrue(history.accept(first))
             assertFalse(history.accept(last))
             assertFalse(history.complete)
         }
+    }
+
+    @Test
+    fun confirmationsSurviveStorageAndOnlyUnconfirmedRecordsAreQueriedAgain() {
+        val credited = attempt.withRecords(listOf(record("a", 110_000), record("b", 120_000), record("c", 130_000)))
+        val partial = checkNotNull(credited.receipts).reviewed(
+            mapOf("a" to Review.UNAVAILABLE, "b" to Review.CONFIRMED, "c" to Review.UNCONFIRMED),
+        )
+        val json = JSONObject().also(partial::writeTo)
+        val restored = checkNotNull(RechargeReceipts.readFrom(JSONObject(json.toString())))
+        assertEquals(partial, restored)
+        assertEquals(setOf("a", "c"), restored.pending)
+        val saved = AuthStore.RechargeAttempt(attempt.amountMinor, attempt.createdAt, attempt.url, restored)
+        val review = SchoolAccounts.RechargeReview(checkOf(saved), 1)
+        assertEquals(1, review.confirmed)
+        assertEquals(3, review.total)
+        assertFalse(review.cleared)
+        assertNull(review.check.paymentUrl)
+        val added = checkNotNull(saved.withRecords(listOf(record("d", 140_000))).receipts)
+        assertEquals(setOf("a", "c", "d"), added.pending)
+        assertFalse(added.reviewed(mapOf("a" to Review.CONFIRMED, "c" to Review.CONFIRMED)).allConfirmed)
+        assertTrue(added.reviewed(added.pending.associateWith { Review.CONFIRMED }).allConfirmed)
+    }
+
+    @Test
+    fun legacySingleAndPendingAttemptsKeepTheirIdentity() {
+        val json = JSONObject()
+        assertNull(RechargeReceipts.readFrom(json))
+        json.put("receivedAt", 110_000L).put("recordId", "old")
+        val restored = checkNotNull(RechargeReceipts.readFrom(json))
+        assertEquals("old", restored.uniqueId)
+        assertTrue(restored.reviewed(mapOf("old" to Review.CONFIRMED)).allConfirmed)
+    }
+
+    @Test
+    fun legacyMultipleRequiresOneCompleteScanIncludingOriginalEarliestReceipt() {
+        val legacy = checkNotNull(RechargeReceipts.readFrom(JSONObject().put("receivedAt", 110_000L)))
+        val old = AuthStore.RechargeAttempt(attempt.amountMinor, attempt.createdAt, attempt.url, legacy)
+        val day = LocalDate.of(1970, 1, 1)
+        val first = record("original", 110_000)
+        val next = record("next", 120_000)
+        val partial = checkNotNull(old.withRecords(listOf(first)).receipts).reviewed(mapOf(first.id to Review.CONFIRMED))
+        assertNull(partial.uniqueId)
+        assertFalse(partial.allConfirmed)
+        val restored = checkNotNull(RechargeReceipts.readFrom(JSONObject().also(partial::writeTo)))
+        assertEquals(partial, restored)
+        val history = RechargeHistory("a", day, day, checkOf(old))
+        assertTrue(history.accept(CampusTransactionPage("a", listOf(first), 2, 1)))
+        assertFalse(history.rebuild(restored).allConfirmed)
+        val both = checkNotNull(old.withRecords(listOf(first, next)).receipts)
+            .reviewed(mapOf(first.id to Review.CONFIRMED, next.id to Review.CONFIRMED))
+        assertFalse(history.rebuild(both).allConfirmed)
+        assertTrue(history.accept(CampusTransactionPage("a", listOf(next), 2, null)))
+        assertTrue(history.rebuild(both).allConfirmed)
+        for (records in listOf(listOf(first), listOf(next, record("later", 130_000)))) {
+            val lost = RechargeHistory("a", day, day, checkOf(old))
+            assertTrue(lost.accept(CampusTransactionPage("a", records, records.size, null)))
+            val receipts = checkNotNull(old.withRecords(records).receipts)
+            val checked = lost.rebuild(receipts).reviewed(receipts.recordIds.associateWith { Review.CONFIRMED })
+            assertFalse(checked.allConfirmed)
+            assertNull(checked.uniqueId)
+        }
+    }
+
+    @Test
+    fun historyMustBelongToTheCurrentRequestAndCoverItsFirstDay() {
+        val today = LocalDate.now(ZoneId.of("Asia/Shanghai"))
+        val current = AuthStore.RechargeAttempt(1000, today.atStartOfDay(ZoneId.of("Asia/Shanghai")).toInstant().toEpochMilli(), null)
+        val request = checkOf(current)
+        val history = RechargeHistory("a", today, today, request)
+        assertFalse(history.validFor("school", "a", request))
+        val records = listOf(record("1", current.createdAt))
+        assertTrue(history.accept(CampusTransactionPage("a", records, 1, null)))
+        assertFalse(history.validFor("school", "a", request))
+        val saved = checkOf(current.withRecords(records))
+        assertTrue(history.validFor("school", "a", saved))
+        assertFalse(history.validFor("other", "a", saved))
+        assertFalse(history.validFor("school", "b", saved))
+        assertFalse(history.validFor("school", "a", checkOf(saved.attempt, revision = 2)))
+        val stale = RechargeHistory("a", today.minusDays(1), today, request)
+        assertTrue(stale.accept(CampusTransactionPage("a", records, 1, null)))
+        assertFalse(stale.validFor("school", "a", saved))
     }
 
     @Test
