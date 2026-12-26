@@ -49,6 +49,7 @@ class ScheduleBackup(
     suspend fun exportTo(writer: Writer) {
         val out = JsonWriter(writer)
         db.withTransaction {
+            repo.checkEventExport()
             out.beginObject().name("version").value(VERSION)
             out.records("courses", db.courses()::backupPage, { it.id }) { row ->
                 name("sourceId").value(row.sourceId)

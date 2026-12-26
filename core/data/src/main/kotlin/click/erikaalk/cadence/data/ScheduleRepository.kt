@@ -262,7 +262,7 @@ class ScheduleRepository(
         )
         return db.withTransaction {
             // 旧版的数据先并好再写：先写的那一周要是带着自己的设置建出新课，合并时其余几周的设置就用不上了
-            val merged = mergePerEventCourses()
+            val merged = processLegacyEvents(LegacyAction.MERGE)
             val existing = db.sessions().byId(sessionId)?.toModel()
             val session = draft.toSession(courseId).copy(note = existing?.note)
             val target = externalCourse(app, courseId)
@@ -303,7 +303,7 @@ class ScheduleRepository(
     /** 最后一次活动删除后清理课程。即使目标不存在，也要报告旧数据是否已合并。 */
     suspend fun deleteExternalEvent(app: String, externalId: String): EventDeletion = db.withTransaction {
         // 同上：删掉的那一周要是最早加进来的，合并后的颜色、显示名照样从它取
-        val merged = mergePerEventCourses()
+        val merged = processLegacyEvents(LegacyAction.MERGE)
         val session = db.sessions().byId(externalSessionId(app, externalId))
             ?: return@withTransaction EventDeletion(merged, false)
         checkNotNull(externalCourse(app, session.courseId))
@@ -330,10 +330,18 @@ class ScheduleRepository(
      * 全部隐藏了才隐藏（只隐藏过其中一周的，合起来不该把整门课藏掉）。上课安排原地挪过去，本地覆盖留着。
      */
     suspend fun mergeExternalEvents(rejectConflicts: Boolean = false): Boolean =
-        db.withTransaction { mergePerEventCourses(rejectConflicts) }
+        db.withTransaction { processLegacyEvents(if (rejectConflicts) LegacyAction.RESTORE else LegacyAction.MERGE) }
 
-    /** [mergeExternalEvents] 的本体，在调用方的事务里跑。 */
-    private suspend fun mergePerEventCourses(rejectConflicts: Boolean = false): Boolean {
+    class EventSourceConflict(val title: String) : IllegalArgumentException("旧活动的来源不一致")
+
+    internal suspend fun checkEventExport() {
+        processLegacyEvents(LegacyAction.CHECK_EXPORT)
+    }
+
+    private enum class LegacyAction { MERGE, RESTORE, CHECK_EXPORT }
+
+    /** 在调用方的事务内检查归属。导出只检查，合并时才移动排课。 */
+    private suspend fun processLegacyEvents(action: LegacyAction): Boolean {
         var changed = false
         var merging: String? = null
         var preserved = 0
@@ -352,9 +360,13 @@ class ScheduleRepository(
                 }
                 if (members.size != candidates.size) {
                     // 下一页只跳过仍留在表中的旧记录。
-                    require(!rejectConflicts) { "备份中的活动编号与原有课程来源不一致" }
+                    if (action != LegacyAction.MERGE) throw EventSourceConflict(title)
                     preserved += candidates.size - members.size
                     if (members.isEmpty()) continue
+                }
+                if (action == LegacyAction.CHECK_EXPORT) {
+                    preserved += members.size
+                    continue
                 }
                 if (existing == null || merging == courseId) {
                     val group = (existing ?: members.first()).copy(

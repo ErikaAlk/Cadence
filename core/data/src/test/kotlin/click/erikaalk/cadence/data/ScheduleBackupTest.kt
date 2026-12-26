@@ -129,6 +129,31 @@ class ScheduleBackupTest {
     """.trimIndent()
 
     @Test
+    fun `本机保留的冲突旧活动在写备份前报告且不改变课程`() = runTest {
+        val item = Course(week7, Course.SOURCE_MANUAL, "other.app:task-1", "晚自习").toEntity()
+        db.courses().insert(listOf(item))
+        val session = CourseSession(week7, week7, null, DayOfWeek.THURSDAY, 9, 11, WeekSet.of(7)).toEntity()
+        db.sessions().insert(listOf(session))
+        val writer = java.io.StringWriter()
+        val conflict = assertFailsWith<ScheduleRepository.EventSourceConflict> { backup.exportTo(writer) }
+        assertEquals("晚自习", conflict.title)
+        assertEquals("", writer.toString())
+        assertEquals(listOf(item), db.courses().getAll())
+        assertEquals(listOf(session), db.sessions().getAll())
+    }
+
+    @Test
+    fun `导出兼容的单次旧活动时不修改本地课程`() = runTest {
+        val item = Course(week7, Course.SOURCE_MANUAL, "$app:task-1", "晚自习").toEntity()
+        db.courses().insert(listOf(item))
+        db.sessions().insert(listOf(CourseSession(week7, week7, null, DayOfWeek.THURSDAY, 9, 11, WeekSet.of(7)).toEntity()))
+        val exported = backup.export()
+        assertEquals(listOf(item), db.courses().getAll())
+        backup.import(exported)
+        assertEquals(externalCourseId(app, "晚自习"), db.sessions().byId(week7)?.courseId)
+    }
+
+    @Test
     fun `旧活动编号与来源应用不一致时拒绝恢复`() = runTest {
         val json = JSONObject(file())
         json.getJSONArray("courses").getJSONObject(0).put("id", week7).put("sourceCourseId", "other.app:task-1")
