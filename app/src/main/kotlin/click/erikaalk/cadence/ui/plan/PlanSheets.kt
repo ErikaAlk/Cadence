@@ -70,7 +70,7 @@ import kotlinx.coroutines.launch
 @Stable
 class PlanSheetState : ViewModel() {
     var day by mutableStateOf<LocalDate?>(null)
-    var detailId by mutableStateOf<String?>(null)
+    var detail by mutableStateOf<PlanItem?>(null)
     internal var editor by mutableStateOf<PlanEditorState?>(null)
 
     fun add(date: LocalDate) {
@@ -94,18 +94,17 @@ fun PlanSheets(state: PlanSheetState, plans: List<PlanItem>) {
     state.day?.let { day ->
         PlanDaySheet(day, plans.filter { it.date == day }.sortedWith(PLAN_ORDER), state, onDismiss = { state.day = null })
     }
-    state.detailId?.let { id ->
-        val plan = plans.firstOrNull { it.id == id }
+    state.detail?.let { original ->
+        val plan = plans.firstOrNull(original::sameRecordAs)
         if (plan != null) {
-            PlanDetailSheet(plan, state, onDismiss = { state.detailId = null })
+            PlanDetailSheet(plan, state, onDismiss = { state.detail = null })
         } else {
-            // 面板开着时这一项没了（别的应用删了），面板跟着关，记住的 ID 也清掉
-            LaunchedEffect(id) { state.detailId = null }
+            LaunchedEffect(original) { if (state.detail === original) state.detail = null }
         }
     }
     state.editor?.let { editor ->
         val original = editor.plan
-        if (original != null && plans.none { it.id == original.id }) {
+        if (original != null && plans.none(original::sameRecordAs)) {
             LaunchedEffect(editor) { if (state.editor === editor) state.editor = null }
         } else {
             // 屏幕在退出动画中旋转时，已保存或取消的草稿也应关闭。
@@ -130,11 +129,11 @@ fun PlanRow(plan: PlanItem, position: CoCardPosition, state: PlanSheetState, sho
         leading = {
             CoCheckBox(
                 if (plan.done) CoCheckState.On else CoCheckState.Off,
-                onClick = { graph.scope.launch { graph.plans.setDone(plan.id, !plan.done) } },
+                onClick = { graph.scope.launch { graph.plans.setDone(plan, !plan.done) } },
             )
         },
         trailing = CoTrailing.Arrow,
-        onClick = { state.detailId = plan.id },
+        onClick = { state.detail = plan },
     )
 }
 
@@ -160,7 +159,7 @@ private fun PlanDaySheet(day: LocalDate, items: List<PlanItem>, state: PlanSheet
 @Composable
 private fun PlanDetailSheet(plan: PlanItem, state: PlanSheetState, onDismiss: () -> Unit) {
     val graph = LocalContext.current.graph
-    var confirmDelete by remember { mutableStateOf(false) }
+    var confirmDelete by remember(plan) { mutableStateOf(false) }
     val today = LocalToday.current
 
     CoBottomSheet(onDismissRequest = onDismiss, grouped = true) {
@@ -182,7 +181,7 @@ private fun PlanDetailSheet(plan: PlanItem, state: PlanSheetState, onDismiss: ()
                     CoListItem(
                         "已完成",
                         p,
-                        trailing = CoTrailing.Switch(plan.done) { done -> graph.scope.launch { graph.plans.setDone(plan.id, done) } },
+                        trailing = CoTrailing.Switch(plan.done) { done -> graph.scope.launch { graph.plans.setDone(plan, done) } },
                     )
                 }
                 value("日期", Format.planDay(plan.date, today))
@@ -211,7 +210,7 @@ private fun PlanDetailSheet(plan: PlanItem, state: PlanSheetState, onDismiss: ()
                 CoDialogButton("取消") {},
                 CoDialogButton("删除", CoDialogButtonRole.Danger) {
                     // 面板马上就关，放在 App 级的作用域里，别删到一半被取消
-                    graph.scope.launch { graph.plans.delete(plan.id) }
+                    graph.scope.launch { graph.plans.delete(plan) }
                     onDismiss()
                 },
             ),
@@ -260,7 +259,7 @@ private fun PlanEditorSheet(editor: PlanEditorState, onDismiss: () -> Unit) {
                 editor.closing = true
                 graph.scope.launch {
                     if (plan == null) graph.plans.add(draft)
-                    else graph.plans.edit(plan.id, draft, plan.draft)
+                    else graph.plans.edit(plan, draft)
                 }
                 close()
             }),

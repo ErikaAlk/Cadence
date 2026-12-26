@@ -129,6 +129,50 @@ class ScheduleBackupTest {
     """.trimIndent()
 
     @Test
+    fun `本机保留的冲突旧活动在写备份前报告且不改变课程`() = runTest {
+        val item = Course(week7, Course.SOURCE_MANUAL, "other.app:task-1", "晚自习").toEntity()
+        db.courses().insert(listOf(item))
+        val session = CourseSession(week7, week7, null, DayOfWeek.THURSDAY, 9, 11, WeekSet.of(7)).toEntity()
+        db.sessions().insert(listOf(session))
+        val writer = java.io.StringWriter()
+        val conflict = assertFailsWith<ScheduleRepository.EventSourceConflict> { backup.exportTo(writer) }
+        assertEquals("晚自习", conflict.title)
+        assertEquals("", writer.toString())
+        assertEquals(listOf(item), db.courses().getAll())
+        assertEquals(listOf(session), db.sessions().getAll())
+    }
+
+    @Test
+    fun `导出兼容的单次旧活动时不修改本地课程`() = runTest {
+        val item = Course(week7, Course.SOURCE_MANUAL, "$app:task-1", "晚自习").toEntity()
+        db.courses().insert(listOf(item))
+        db.sessions().insert(listOf(CourseSession(week7, week7, null, DayOfWeek.THURSDAY, 9, 11, WeekSet.of(7)).toEntity()))
+        val exported = backup.export()
+        assertEquals(listOf(item), db.courses().getAll())
+        backup.import(exported)
+        assertEquals(externalCourseId(app, "晚自习"), db.sessions().byId(week7)?.courseId)
+    }
+
+    @Test
+    fun `旧活动编号与来源应用不一致时拒绝恢复`() = runTest {
+        val json = JSONObject(file())
+        json.getJSONArray("courses").getJSONObject(0).put("id", week7).put("sourceCourseId", "other.app:task-1")
+        json.getJSONArray("sessions").getJSONObject(0).put("id", week7).put("courseId", week7)
+        assertRejectedAndUntouched<IllegalArgumentException>(json.toString())
+    }
+
+    @Test
+    fun `旧活动与教务课程的目标编号冲突时保留原有课表`() = runTest {
+        val json = JSONObject(file())
+        val courses = json.getJSONArray("courses")
+        val original = courses.getJSONObject(0).put("id", week7)
+        courses.put(JSONObject(original.toString())
+            .put("id", externalCourseId(app, "线性代数")).put("sourceId", "school"))
+        json.getJSONArray("sessions").getJSONObject(0).put("id", week7).put("courseId", week7)
+        assertRejectedAndUntouched<IllegalArgumentException>(json.toString())
+    }
+
+    @Test
     fun `恢复不同开学周后需要重新核对日期`() = runTest {
         seedLocal()
         val settings = SettingsStore(ApplicationProvider.getApplicationContext())
@@ -435,8 +479,9 @@ class ScheduleBackupTest {
                 PlanWrite.Put("todo", PlanDraft("交报告", null, monday)),
             ),
         )
-        plans.edit(PlanRepository.externalId(app, "study"), PlanDraft("我改的", "第三章", monday, LocalTime.of(19, 0), LocalTime.of(20, 30)))
-        plans.setDone(PlanRepository.externalId(app, "todo"), true)
+        val originals = allPlans().first().associateBy { it.id }
+        plans.edit(originals.getValue(PlanRepository.externalId(app, "study")), PlanDraft("我改的", "第三章", monday, LocalTime.of(19, 0), LocalTime.of(20, 30)))
+        plans.setDone(originals.getValue(PlanRepository.externalId(app, "todo")), true)
         plans.add(PlanDraft("本人加的", null, monday.plusDays(1)))
         val exported = backup.export()
 
@@ -510,10 +555,10 @@ class ScheduleBackupTest {
         assertEquals(draft, stored.draft)
         assertEquals(false, stored.isTimed)
         assertEquals(LocalTime.of(9, 30), stored.unconfirmedTime)
-        plans.setDone(id, true)
+        plans.setDone(stored, true)
         assertEquals(570, db.plans().byId(id)?.startMinute)
         val fixed = draft.copy(start = LocalTime.of(9, 30), end = LocalTime.of(10, 0))
-        plans.edit(id, fixed)
+        plans.edit(stored, fixed)
         assertEquals(fixed, allPlans().first().single().draft)
         assertEquals(null, allPlans().first().single().unconfirmedTime)
     }

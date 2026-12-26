@@ -8,17 +8,17 @@ import android.content.pm.PackageManager
 import android.database.Cursor
 import android.database.MatrixCursor
 import android.net.Uri
-import click.erikaalk.cadence.CadenceApp
-import click.erikaalk.cadence.CadenceGraph
 import click.erikaalk.cadence.data.PlanRepository
 import click.erikaalk.cadence.data.PlanWrite
 import click.erikaalk.cadence.data.PlanWriteOutcome
+import click.erikaalk.cadence.data.ScheduleRepository.EventWrite
 import click.erikaalk.cadence.domain.ActiveSessionResolver
 import click.erikaalk.cadence.domain.PLAN_ORDER
 import click.erikaalk.cadence.domain.PlanText
 import click.erikaalk.cadence.domain.calendarDaysBetween
 import click.erikaalk.cadence.domain.classesBetween
 import click.erikaalk.cadence.domain.planPeriods
+import click.erikaalk.cadence.graph
 import click.erikaalk.cadence.model.PlanDraft
 import kotlinx.coroutines.runBlocking
 import java.time.Instant
@@ -67,17 +67,18 @@ class ScheduleShareProvider : ContentProvider() {
             "from/to 要是毫秒时间戳，跨度不超过 8 天"
         }
         val zone = ZoneId.systemDefault()
-        val repository = graph().repository
+        val repository = requireNotNull(context).graph.repository
         val resolver = if (path == PATH_DAYS) repository.calendarResolver(null)
             else runBlocking { repository.currentResolver() }
-        val start = LocalDateTime.ofInstant(Instant.ofEpochMilli(from), zone)
-        val end = LocalDateTime.ofInstant(Instant.ofEpochMilli(to), zone)
-        return if (path == PATH_DAYS) days(resolver, start, end) else classes(resolver, start, end, zone)
+        val start = Instant.ofEpochMilli(from)
+        val end = Instant.ofEpochMilli(to)
+        if (path == PATH_DAYS) return days(resolver, start, end, zone)
+        return classes(resolver, start, end, zone)
     }
 
-    private fun days(resolver: ActiveSessionResolver, start: LocalDateTime, end: LocalDateTime): Cursor {
+    private fun days(resolver: ActiveSessionResolver, start: Instant, end: Instant, zone: ZoneId): Cursor {
         val cursor = MatrixCursor(DAY_COLUMNS)
-        for (d in resolver.calendarDaysBetween(start, end)) {
+        for (d in resolver.calendarDaysBetween(start, end, zone)) {
             cursor.addRow(arrayOf<Any?>(d.date.toString(), if (d.workday) 1 else 0, d.label))
         }
         return cursor
@@ -85,13 +86,13 @@ class ScheduleShareProvider : ContentProvider() {
 
     private fun classes(
         resolver: ActiveSessionResolver,
-        start: LocalDateTime,
-        end: LocalDateTime,
+        start: Instant,
+        end: Instant,
         zone: ZoneId,
     ): Cursor {
         val semester = resolver.schedule.semester?.name
         val cursor = MatrixCursor(COLUMNS)
-        for (c in resolver.classesBetween(start, end)) {
+        for ((c, startsAt, endsAt) in resolver.classesBetween(start, end, zone)) {
             cursor.addRow(arrayOf<Any?>(
                 c.id,
                 c.course.shownName,
@@ -99,8 +100,8 @@ class ScheduleShareProvider : ContentProvider() {
                 c.session.teacher,
                 c.session.location,
                 c.week,
-                c.start.atZone(zone).toInstant().toEpochMilli(),
-                c.end.atZone(zone).toInstant().toEpochMilli(),
+                startsAt.toEpochMilli(),
+                endsAt.toEpochMilli(),
                 c.session.startPeriod,
                 c.session.endPeriod,
                 semester,
@@ -114,23 +115,25 @@ class ScheduleShareProvider : ContentProvider() {
         val from = PlanText.date(requireNotNull(uri.getQueryParameter("from")) { "要给 from" })
         val to = PlanText.date(requireNotNull(uri.getQueryParameter("to")) { "要给 to" })
         require(to.isAfter(from)) { "to 要晚于 from" }
-        val own = PlanRepository.externalId(caller(), "")
-        val graph = graph()
+        val app = caller()
+        val own = PlanRepository.externalId(app, "")
+        val graph = requireNotNull(context).graph
         val cursor = MatrixCursor(PLAN_COLUMNS)
         runBlocking {
             val (semester, items) = graph.plans.window(from, to, uri.getQueryParameter("overdue") == "1")
             val resolver = graph.repository.calendarResolver(semester)
             for (plan in items.sortedWith(PLAN_ORDER)) {
                 val periods = resolver.planPeriods(plan)
+                val mine = plan.isFromApp && plan.source == app && plan.id.startsWith(own)
                 cursor.addRow(arrayOf<Any?>(
-                    plan.id.removePrefix(own),
+                    if (mine) plan.id.removePrefix(own) else plan.id,
                     plan.title,
                     plan.note,
                     plan.date.toString(),
                     plan.start?.let { PlanText.time(it) },
                     plan.end?.let { PlanText.time(it) },
                     if (plan.done) 1 else 0,
-                    if (plan.id.startsWith(own)) 1 else 0,
+                    if (mine) 1 else 0,
                     if (plan.edited) 1 else 0,
                     plan.source,
                     periods?.first,
@@ -140,22 +143,6 @@ class ScheduleShareProvider : ContentProvider() {
             }
         }
         return cursor
-    }
-
-    /**
-     * 别的应用来查时本进程可能刚被拉起：provider 比 Application.onCreate 先建好，
-     * 查询有可能赶在 graph 赋值之前到。等一会儿，不直接崩在调用方脸上。
-     */
-    private fun graph(): CadenceGraph {
-        val app = context!!.applicationContext as CadenceApp
-        repeat(50) {
-            try {
-                return app.graph
-            } catch (e: UninitializedPropertyAccessException) {
-                Thread.sleep(20)
-            }
-        }
-        return app.graph
     }
 
     override fun getType(uri: Uri): String = when (uri.pathSegments.firstOrNull()) {
@@ -170,7 +157,7 @@ class ScheduleShareProvider : ContentProvider() {
      */
     override fun insert(uri: Uri, values: ContentValues?): Uri? {
         requireNotNull(values) { "没有内容" }
-        if (uri.pathSegments == listOf(PATH_PLANS)) return applyPlans(listOf(planPut(values))).single().uri
+        if (uri.pathSegments.firstOrNull() == PATH_PLANS) return applyPlans(listOf(planPut(uri, values))).single().uri
         require(uri.pathSegments == listOf(PATH_EVENTS)) { "只能往 $PATH_EVENTS 和 $PATH_PLANS 写" }
         val externalId = values.getAsString("external_id")
         require(externalId != null && EXTERNAL_ID.matches(externalId)) { "external_id 要是 1-64 位字母、数字或 -_.:" }
@@ -183,15 +170,18 @@ class ScheduleShareProvider : ContentProvider() {
         val app = caller()
 
         val zone = ZoneId.systemDefault()
-        val graph = graph()
+        val graph = requireNotNull(context).graph
         return runBlocking {
             val written = graph.repository.putExternalEvent(
                 app, externalId, title, location,
                 LocalDateTime.ofInstant(Instant.ofEpochMilli(start), zone),
                 LocalDateTime.ofInstant(Instant.ofEpochMilli(end), zone),
             )
-            if (!written) return@runBlocking null
-            graph.postCommit.onScheduleChanged()
+            when (written) {
+                EventWrite.OUTSIDE_SCHEDULE -> return@runBlocking null
+                EventWrite.CHANGED -> graph.postCommit.onScheduleChanged()
+                EventWrite.UNCHANGED -> Unit
+            }
             uri.buildUpon().appendPath(externalId).build()
         }
     }
@@ -208,7 +198,7 @@ class ScheduleShareProvider : ContentProvider() {
         val externalId = uri.pathSegments.takeIf { it.size == 2 && it[0] == PATH_EVENTS }?.get(1)
         require(externalId != null && EXTERNAL_ID.matches(externalId)) { "只能删 $PATH_EVENTS/<external_id>" }
         val app = caller()
-        val graph = graph()
+        val graph = requireNotNull(context).graph
         return runBlocking {
             // 旧版的数据先并好：没删到的话课表也可能因为合并变了，照样要走后处理（不变量 10）
             val (merged, deleted) = graph.repository.deleteExternalEvent(app, externalId)
@@ -236,14 +226,15 @@ class ScheduleShareProvider : ContentProvider() {
             throw IllegalArgumentException("计划的批量写入不支持反向引用", e)
         }
         return when {
-            operation.isInsert -> planPut(values())
+            operation.isInsert -> planPut(uri, values())
             operation.isUpdate -> planMark(uri, values())
             operation.isDelete -> PlanWrite.Remove(planIdOf(uri))
             else -> throw IllegalArgumentException("计划只能 insert、update、delete")
         }
     }
 
-    private fun planPut(values: ContentValues): PlanWrite.Put {
+    private fun planPut(uri: Uri, values: ContentValues): PlanWrite.Put {
+        require(uri.pathSegments == listOf(PATH_PLANS)) { "写入计划时地址必须为 $PATH_PLANS，编号放在 external_id 里" }
         val id = values.getAsString("external_id")
         require(id != null && EXTERNAL_ID.matches(id)) { "external_id 要是 1-64 位字母、数字或 -_.:" }
         val draft = PlanDraft(
@@ -253,13 +244,16 @@ class ScheduleShareProvider : ContentProvider() {
             start = values.getAsString("start_time")?.let { PlanText.time(it) },
             end = values.getAsString("end_time")?.let { PlanText.time(it) },
         )
-        return PlanWrite.Put(id, draft, updateOnly = values.getAsInteger("update_only") == 1)
+        return PlanWrite.Put(id, draft, updateOnly = values.containsKey("update_only") && values.planFlag("update_only"))
     }
 
-    private fun planMark(uri: Uri, values: ContentValues): PlanWrite.Mark {
-        val done = requireNotNull(values.getAsInteger("done")) { "update 只能改 done" }
-        require(done == 0 || done == 1) { "done 要是 0 或 1" }
-        return PlanWrite.Mark(planIdOf(uri), done == 1)
+    private fun planMark(uri: Uri, values: ContentValues) = PlanWrite.Mark(planIdOf(uri), values.planFlag("done"))
+
+    // getAsInteger 会截断小数和超出 Int 范围的整数。
+    private fun ContentValues.planFlag(key: String): Boolean = when (getAsString(key)) {
+        "0" -> false
+        "1" -> true
+        else -> throw IllegalArgumentException("$key 必须是 0 或 1")
     }
 
     private fun planIdOf(uri: Uri): String {
@@ -278,7 +272,7 @@ class ScheduleShareProvider : ContentProvider() {
             // 这个异常穿不过 Binder，会让 Cadence 进程崩溃；这样调用方能看到明确的拒绝
             throw IllegalArgumentException("认不出调用方", e)
         }
-        val graph = graph()
+        val graph = requireNotNull(context).graph
         val outcomes = runBlocking { graph.plans.applyFromApp(app, name, writes) }
         return writes.zip(outcomes) { write, outcome ->
             ContentProviderResult(

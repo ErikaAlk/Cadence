@@ -25,6 +25,7 @@ import click.erikaalk.cadence.reminder.ReminderAccess
 import click.erikaalk.cadence.data.CadenceSettings
 import click.erikaalk.cadence.data.OffWeekMode
 import click.erikaalk.cadence.data.ScheduleBackup
+import click.erikaalk.cadence.data.ScheduleRepository.EventSourceConflict
 import click.erikaalk.cadence.designsystem.component.CadencePage
 import click.erikaalk.cadence.designsystem.component.CardGroup
 import click.erikaalk.cadence.designsystem.component.MenuRow
@@ -98,10 +99,14 @@ fun SettingsScreen(
         // 文件位置已经选定，切换页面时仍需完成慢速网盘的写入。
         val app = context.applicationContext
         graph.scope.launch(Dispatchers.Main.immediate) {
-            val ok = runCatching {
+            val result = runCatching {
                 app.contentResolver.exportBackup(uri, app.cacheDir, graph.backup)
-            }.isSuccess
-            snackBar.show(if (ok) "已导出" else "导出失败，请稍后重试")
+            }
+            snackBar.show(when (val error = result.exceptionOrNull()) {
+                null -> "已导出"
+                is EventSourceConflict -> "未导出，旧活动“${error.title}”的来源有冲突"
+                else -> "导出失败，请稍后重试"
+            })
         }
     }
 
@@ -134,15 +139,19 @@ fun SettingsScreen(
                 ensureActive()
                 reading = null
                 importing = true
-                val ok = withContext(NonCancellable) {
+                val result = withContext(NonCancellable) {
                     val imported = runCatching {
                         graph.settings.bindLegacyConfirmation(graph.repository.activeSemester()?.firstMonday)
                         graph.backup.restore(checkNotNull(prepared))
-                    }.isSuccess
-                    if (imported) graph.postCommit.onScheduleChanged()
+                    }
+                    if (imported.isSuccess) graph.postCommit.onScheduleChanged()
                     imported
                 }
-                snackBar.show(if (ok) "已导入" else "导入失败，本地课表没有改动")
+                snackBar.show(when (val error = result.exceptionOrNull()) {
+                    null -> "已导入"
+                    is EventSourceConflict -> "旧活动“${error.title}”的来源有冲突，本地课表没有改动"
+                    else -> "导入失败，本地课表没有改动"
+                })
             } finally {
                 reading = null
                 importing = false

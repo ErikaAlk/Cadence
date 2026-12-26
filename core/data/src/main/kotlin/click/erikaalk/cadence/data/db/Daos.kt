@@ -35,16 +35,20 @@ interface CourseDao {
     @Query("SELECT DISTINCT colorIndex FROM course")
     suspend fun usedColorIndices(): List<Int>
 
-    /** 旧版外部活动的课程和上课安排共用同一个 ID。 */
+    @Query("DELETE FROM course WHERE id = :courseId AND NOT EXISTS (SELECT 1 FROM session WHERE courseId = :courseId)")
+    suspend fun deleteIfEmpty(courseId: String)
+
+    /** 旧版外部活动只有一次上课安排，且与课程共用同一个 ID。 */
     @Query("""
         SELECT c.* FROM course c JOIN session s ON s.id = c.id AND s.courseId = c.id
         WHERE c.sourceId = :sourceId AND substr(c.id, 1, length(:prefix)) = :prefix
           AND instr(substr(c.id, length(:prefix) + 1), ':') > 1
+          AND NOT EXISTS (SELECT 1 FROM session other WHERE other.courseId = c.id AND other.id <> c.id)
         ORDER BY substr(c.id, length(:prefix) + 1, instr(substr(c.id, length(:prefix) + 1), ':') - 1),
                  c.officialName, c.createdAt, c.id
-        LIMIT 128
+        LIMIT 128 OFFSET :preserved
     """)
-    suspend fun legacyEvents(sourceId: String, prefix: String): List<CourseEntity>
+    suspend fun legacyEvents(sourceId: String, prefix: String, preserved: Int): List<CourseEntity>
 
     /** 新课程编号冲突时终止事务，修改已有课程用 [update]。 */
     @Insert

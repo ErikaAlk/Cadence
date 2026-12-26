@@ -29,7 +29,7 @@ import click.erikaalk.coloroskit.components.CoEmptyState
 @Composable
 fun PlanScreen(onBack: () -> Unit) {
     val graph = LocalContext.current.graph
-    val plans by graph.plans.observeAll().collectAsStateWithLifecycle(initialValue = null)
+    val plans by graph.uiPlans.collectAsStateWithLifecycle()
     val sheets = viewModel<PlanSheetState>(key = "planPage")
     val today = LocalToday.current
     val agenda = remember(plans, today) { plans?.let { planAgenda(it, today) } }

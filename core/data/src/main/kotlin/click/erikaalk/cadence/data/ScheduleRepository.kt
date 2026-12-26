@@ -1,6 +1,7 @@
 package click.erikaalk.cadence.data
 
 import click.erikaalk.cadence.data.db.CadenceDatabase
+import click.erikaalk.cadence.data.db.CourseEntity
 import click.erikaalk.cadence.data.db.toEntity
 import click.erikaalk.cadence.data.db.toModel
 import click.erikaalk.cadence.domain.ActiveSessionResolver
@@ -231,6 +232,8 @@ class ScheduleRepository(
 
     // ── 别的应用加的活动（拾笺的讲座、晚自习） ─────────────────────
 
+    enum class EventWrite { OUTSIDE_SCHEDULE, UNCHANGED, CHANGED }
+
     /**
      * 按 [externalId] 覆盖写 [app] 的一次活动：同一个 ID 再写一遍就是改时间、改名字、改地点。
      *
@@ -241,30 +244,32 @@ class ScheduleRepository(
      */
     suspend fun putExternalEvent(
         app: String, externalId: String, title: String, location: String?, start: LocalDateTime, end: LocalDateTime,
-    ): Boolean = db.withTransaction {
-        val slot = calendarResolver(activeSemester()).eventSlot(start, end) ?: return@withTransaction false
+    ): EventWrite = db.withTransaction {
+        val slot = calendarResolver(activeSemester()).eventSlot(start, end) ?: return@withTransaction EventWrite.OUTSIDE_SCHEDULE
         putExternalEvent(app, externalId, title, location, slot)
-        true
     }
 
-    internal suspend fun putExternalEvent(app: String, externalId: String, title: String, location: String?, slot: EventSlot) {
+    internal suspend fun putExternalEvent(app: String, externalId: String, title: String, location: String?, slot: EventSlot): EventWrite {
         val sessionId = externalSessionId(app, externalId)
         val courseId = externalCourseId(app, title)
-        val session = ManualSessionDraft(
+        val draft = ManualSessionDraft(
             id = sessionId,
             dayOfWeek = slot.dayOfWeek,
             startPeriod = slot.startPeriod,
             endPeriod = slot.endPeriod,
             weeks = WeekSet.of(slot.week),
             location = location,
-        ).toSession(courseId)
-        db.withTransaction {
+        )
+        return db.withTransaction {
             // 旧版的数据先并好再写：先写的那一周要是带着自己的设置建出新课，合并时其余几周的设置就用不上了
-            mergePerEventCourses()
+            val merged = processLegacyEvents(LegacyAction.MERGE)
             val existing = db.sessions().byId(sessionId)?.toModel()
+            val session = draft.toSession(courseId).copy(note = existing?.note)
+            val target = externalCourse(app, courseId)
+            if (existing == session) return@withTransaction if (merged) EventWrite.CHANGED else EventWrite.UNCHANGED
             // 改了名字的活动从原来那门课挪出来
-            val previous = existing?.courseId?.takeIf { it != courseId }?.let { db.courses().byId(it)?.toModel() }
-            if (db.courses().byId(courseId) == null) {
+            val previous = existing?.courseId?.takeIf { it != courseId }?.let { checkNotNull(externalCourse(app, it)) }
+            if (target == null) {
                 val now = Instant.now()
                 db.courses().insert(listOf(Course(
                     id = courseId,
@@ -281,18 +286,15 @@ class ScheduleRepository(
                     updatedAt = now,
                 ).toEntity()))
             }
-            when {
-                existing == null -> db.sessions().insert(listOf(session.toEntity()))
-                // 时段和地点没变，只是换了课：原地改，用户对这次的本地调整留着
-                existing.copy(courseId = courseId) == session ->
-                    if (existing.courseId != courseId) db.sessions().update(session.toEntity())
-                // 时段或地点变了：对旧时段的本地调整一起作废
-                else -> {
-                    db.sessions().deleteByIds(listOf(sessionId))
-                    db.sessions().insert(listOf(session.toEntity()))
-                }
+            if (existing == null) {
+                db.sessions().insert(listOf(session.toEntity()))
+            } else {
+                // 改名只移动所属课程。时段或地点变化时移除过期的本地调整，保留本次备注。
+                if (existing.copy(courseId = courseId) != session) db.overrides().delete(sessionId)
+                db.sessions().update(session.toEntity())
             }
-            previous?.let { deleteIfEmpty(it.id) }
+            previous?.let { db.courses().deleteIfEmpty(it.id) }
+            EventWrite.CHANGED
         }
     }
 
@@ -301,13 +303,23 @@ class ScheduleRepository(
     /** 最后一次活动删除后清理课程。即使目标不存在，也要报告旧数据是否已合并。 */
     suspend fun deleteExternalEvent(app: String, externalId: String): EventDeletion = db.withTransaction {
         // 同上：删掉的那一周要是最早加进来的，合并后的颜色、显示名照样从它取
-        val merged = mergePerEventCourses()
+        val merged = processLegacyEvents(LegacyAction.MERGE)
         val session = db.sessions().byId(externalSessionId(app, externalId))
             ?: return@withTransaction EventDeletion(merged, false)
+        checkNotNull(externalCourse(app, session.courseId))
         db.sessions().deleteByIds(listOf(session.id))
-        deleteIfEmpty(session.courseId)
+        db.courses().deleteIfEmpty(session.courseId)
         EventDeletion(merged, true)
     }
+
+    /** 备份中的排课编号可以和外部活动相同，写入前核对所属课程。旧文件可能缺少 sourceCourseId。 */
+    private suspend fun externalCourse(app: String, id: String) = db.courses().byId(id)?.also { course ->
+        require(course.belongsToApp(app)) { "活动编号与原有课程的来源不一致" }
+    }
+
+    private fun CourseEntity.belongsToApp(app: String): Boolean =
+        sourceId == Course.SOURCE_MANUAL && id.startsWith(externalCourseId(app, "")) &&
+            (sourceCourseId == null || sourceCourseId == id.removePrefix(EXTERNAL_PREFIX))
 
     /**
      * v0.2.3 之前一次活动存成一门课（课程 ID 和那次上课安排的 ID 相同）。按应用和名字并进 [putExternalEvent]
@@ -317,21 +329,45 @@ class ScheduleRepository(
      * 几门旧课的用户设置合成一份：颜色、创建时间取最早加进来的那门，显示名、备注取最早写过的，
      * 全部隐藏了才隐藏（只隐藏过其中一周的，合起来不该把整门课藏掉）。上课安排原地挪过去，本地覆盖留着。
      */
-    suspend fun mergeExternalEvents(): Boolean = db.withTransaction { mergePerEventCourses() }
+    suspend fun mergeExternalEvents(rejectConflicts: Boolean = false): Boolean =
+        db.withTransaction { processLegacyEvents(if (rejectConflicts) LegacyAction.RESTORE else LegacyAction.MERGE) }
 
-    /** [mergeExternalEvents] 的本体，在调用方的事务里跑。 */
-    private suspend fun mergePerEventCourses(): Boolean {
+    class EventSourceConflict(val title: String) : IllegalArgumentException("旧活动的来源不一致")
+
+    internal suspend fun checkEventExport() {
+        processLegacyEvents(LegacyAction.CHECK_EXPORT)
+    }
+
+    private enum class LegacyAction { MERGE, RESTORE, CHECK_EXPORT }
+
+    /** 在调用方的事务内检查归属。导出只检查，合并时才移动排课。 */
+    private suspend fun processLegacyEvents(action: LegacyAction): Boolean {
         var changed = false
         var merging: String? = null
+        var preserved = 0
         while (true) {
             // 查询已按应用、课程名、创建时间、ID 排序。同一组跨页时，接着补全本次新建的课程。
-            val page = db.courses().legacyEvents(Course.SOURCE_MANUAL, EXTERNAL_PREFIX)
+            val page = db.courses().legacyEvents(Course.SOURCE_MANUAL, EXTERNAL_PREFIX, preserved)
             if (page.isEmpty()) return changed
             val groups = page.groupBy { it.id.removePrefix(EXTERNAL_PREFIX).substringBefore(':') to it.officialName }
-            for ((key, members) in groups) {
+            for ((key, candidates) in groups) {
                 val (app, title) = key
                 val courseId = externalCourseId(app, title)
                 val existing = db.courses().byId(courseId)
+                val members = if (existing != null && !existing.belongsToApp(app)) emptyList() else {
+                    // 旧版来源编号为「包名:外部编号」，部分旧文件缺少该字段。
+                    candidates.filter { it.sourceCourseId == null || it.sourceCourseId.startsWith("$app:") }
+                }
+                if (members.size != candidates.size) {
+                    // 下一页只跳过仍留在表中的旧记录。
+                    if (action != LegacyAction.MERGE) throw EventSourceConflict(title)
+                    preserved += candidates.size - members.size
+                    if (members.isEmpty()) continue
+                }
+                if (action == LegacyAction.CHECK_EXPORT) {
+                    preserved += members.size
+                    continue
+                }
                 if (existing == null || merging == courseId) {
                     val group = (existing ?: members.first()).copy(
                         id = courseId,
@@ -350,10 +386,6 @@ class ScheduleRepository(
                 changed = true
             }
         }
-    }
-
-    private suspend fun deleteIfEmpty(courseId: String) {
-        if (db.sessions().byCourse(courseId).isEmpty()) db.courses().deleteByIds(listOf(courseId))
     }
 
     suspend fun renameCourse(courseId: String, officialName: String) =

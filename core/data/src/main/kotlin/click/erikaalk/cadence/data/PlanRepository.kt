@@ -48,6 +48,9 @@ class PlanRepository(private val db: CadenceDatabase) {
 
     private val plans = db.plans().observeAll().map { rows -> rows.map { it.toModel() } }
 
+    // Room 串行执行写事务。相邻批次在同一毫秒创建的计划也要能区分。
+    private var lastCreatedAt = Instant.MIN
+
     fun observeAll(): Flow<List<PlanItem>> = plans
 
     /** [from] 到 [until]（不含）之间的计划。 */
@@ -77,30 +80,34 @@ class PlanRepository(private val db: CadenceDatabase) {
      * 本人改了内容。别的应用写入的这一项从此归本人，它再写也不会改回去。
      * 打开面板什么都没改就保存不算改过，不然这一项就白白冻结了。
      */
-    suspend fun edit(id: String, draft: PlanDraft, original: PlanDraft? = null) = db.withTransaction {
-        val current = db.plans().byId(id)?.toModel() ?: return@withTransaction
-        val baseline = original ?: current.draft
-        val timeChanged = draft.start != baseline.start || draft.end != baseline.end
+    suspend fun edit(original: PlanItem, draft: PlanDraft) = db.withTransaction {
+        // 是否亲自修改以打开时的内容为准。待确认的时间在保存时必定经过本人选择。
+        if (original.unconfirmedTime == null && draft == original.draft) return@withTransaction
+        val current = currentItem(original) ?: return@withTransaction
+        val timeChanged = original.unconfirmedTime != null || draft.start != original.start || draft.end != original.end
         val merged = PlanDraft(
-            title = if (draft.title == baseline.title) current.title else draft.title,
-            note = if (draft.note == baseline.note) current.note else draft.note,
-            date = if (draft.date == baseline.date) current.date else draft.date,
+            title = if (draft.title == original.title) current.title else draft.title,
+            note = if (draft.note == original.note) current.note else draft.note,
+            date = if (draft.date == original.date) current.date else draft.date,
             start = if (timeChanged) draft.start else current.start,
             end = if (timeChanged) draft.end else current.end,
         )
-        val changed = current.with(merged)
+        val changed = current.with(merged, keepUnconfirmed = !timeChanged).copy(edited = current.isFromApp)
         if (current == changed) return@withTransaction
-        db.plans().upsert(listOf(changed.copy(edited = current.isFromApp, updatedAt = Instant.now()).toEntity()))
+        db.plans().upsert(listOf(changed.copy(updatedAt = maxOf(current.createdAt, Instant.now())).toEntity()))
     }
 
-    suspend fun setDone(id: String, done: Boolean) = db.withTransaction {
-        val current = db.plans().byId(id)?.toModel() ?: return@withTransaction
-        db.plans().upsert(listOf(current.copy(done = done, updatedAt = Instant.now()).toEntity()))
+    suspend fun setDone(original: PlanItem, done: Boolean) {
+        db.withTransaction { mark(currentItem(original), done) }
     }
 
-    suspend fun delete(id: String) {
-        db.plans().delete(id)
+    suspend fun delete(original: PlanItem) = db.withTransaction {
+        // 确认删除时看到的内容也必须仍然有效。
+        if (currentItem(original) == original) db.plans().delete(original.id)
     }
+
+    private suspend fun currentItem(original: PlanItem): PlanItem? =
+        db.plans().byId(original.id)?.toModel()?.takeIf(original::sameRecordAs)
 
     // ── 别的应用 ─────────────────────────────────────────────
 
@@ -111,12 +118,12 @@ class PlanRepository(private val db: CadenceDatabase) {
     suspend fun applyFromApp(app: String, appName: String, writes: List<PlanWrite>): List<PlanWriteOutcome> =
         db.withTransaction {
             val now = Instant.now()
-            writes.mapIndexed { index, write ->
+            writes.map { write ->
                 val id = externalId(app, write.externalId)
                 val current = db.plans().byId(id)?.toModel()
+                require(current == null || current.isFromApp && current.source == app) { "计划来源与写入应用不一致" }
                 when (write) {
-                    // 一批里每项差一毫秒：同一天的待办按写入的顺序列，别让随机的 ID 决定
-                    is PlanWrite.Put -> put(id, app, appName, current, write, now.plusMillis(index.toLong()))
+                    is PlanWrite.Put -> put(id, app, appName, current, write, now)
                     is PlanWrite.Remove -> remove(id, current)
                     is PlanWrite.Mark -> mark(current, write.done)
                 }
@@ -126,8 +133,16 @@ class PlanRepository(private val db: CadenceDatabase) {
     private suspend fun put(id: String, app: String, appName: String, current: PlanItem?, write: PlanWrite.Put, at: Instant): PlanWriteOutcome {
         if (current?.isHeldByUser == true) return PlanWriteOutcome.KEPT_BY_USER
         if (current == null && write.updateOnly) return PlanWriteOutcome.MISSING
-        val item = current?.with(write.draft)?.copy(sourceName = appName, updatedAt = at)
-            ?: PlanItem(id = id, source = app, sourceName = appName, createdAt = at, updatedAt = at, draft = write.draft)
+        val item = if (current == null) {
+            val created = maxOf(at, lastCreatedAt.plusMillis(1))
+            lastCreatedAt = created
+            PlanItem(id = id, source = app, sourceName = appName, createdAt = created, updatedAt = created, draft = write.draft)
+        } else {
+            // 对外查询把待确认时间显示为待办。原样写回时仍保留已知分钟。
+            val changed = current.with(write.draft, keepUnconfirmed = write.draft.start == null).copy(sourceName = appName)
+            if (changed == current) return PlanWriteOutcome.APPLIED
+            changed.copy(updatedAt = maxOf(current.createdAt, at))
+        }
         db.plans().upsert(listOf(item.toEntity()))
         return PlanWriteOutcome.APPLIED
     }
@@ -141,7 +156,8 @@ class PlanRepository(private val db: CadenceDatabase) {
 
     private suspend fun mark(current: PlanItem?, done: Boolean): PlanWriteOutcome {
         if (current == null) return PlanWriteOutcome.MISSING
-        db.plans().upsert(listOf(current.copy(done = done, updatedAt = Instant.now()).toEntity()))
+        if (current.done == done) return PlanWriteOutcome.APPLIED
+        db.plans().upsert(listOf(current.copy(done = done, updatedAt = maxOf(current.createdAt, Instant.now())).toEntity()))
         return PlanWriteOutcome.APPLIED
     }
 
@@ -171,11 +187,11 @@ private fun PlanItem(
     updatedAt = updatedAt,
 )
 
-private fun PlanItem.with(draft: PlanDraft) = copy(
+private fun PlanItem.with(draft: PlanDraft, keepUnconfirmed: Boolean) = copy(
     title = draft.title,
     note = draft.note,
     date = draft.date,
     start = draft.start,
     end = draft.end,
-    unconfirmedTime = null,
+    unconfirmedTime = unconfirmedTime.takeIf { keepUnconfirmed },
 )
