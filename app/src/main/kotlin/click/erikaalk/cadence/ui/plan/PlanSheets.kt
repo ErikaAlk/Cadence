@@ -15,18 +15,21 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModel
 import click.erikaalk.cadence.designsystem.CadenceGap
 import click.erikaalk.cadence.designsystem.CadencePadding
 import click.erikaalk.cadence.designsystem.CadenceType
@@ -63,25 +66,28 @@ import java.time.LocalDate
 import java.time.LocalTime
 import kotlinx.coroutines.launch
 
-/** 课表页和计划页共用的三个面板开着哪个。详情只记 ID，内容每次从最新的计划里取（同课程详情）。 */
+/** 课表和计划各自保留打开的面板。详情读最新内容，编辑始终以打开时的原文为准。 */
 @Stable
-class PlanSheetState {
+class PlanSheetState : ViewModel() {
     var day by mutableStateOf<LocalDate?>(null)
     var detailId by mutableStateOf<String?>(null)
-    var editor by mutableStateOf<PlanEditorTarget?>(null)
+    internal var editor by mutableStateOf<PlanEditorState?>(null)
 
     fun add(date: LocalDate) {
-        editor = PlanEditorTarget.New(date)
+        editor = PlanEditorState(null, date)
     }
 }
 
-sealed interface PlanEditorTarget {
-    data class New(val date: LocalDate) : PlanEditorTarget
-    data class Edit(val id: String) : PlanEditorTarget
+/** 用户粘贴的原文可能超过输入上限，只在内存里跨屏幕旋转保留。 */
+internal class PlanEditorState(val plan: PlanItem?, date: LocalDate) {
+    val title = mutableStateOf(plan?.title.orEmpty())
+    val note = mutableStateOf(plan?.note.orEmpty())
+    val day = mutableStateOf(date)
+    val timed = mutableStateOf(plan?.isTimed == true || plan?.unconfirmedTime != null)
+    val start = mutableStateOf(plan?.start ?: plan?.unconfirmedTime ?: DEFAULT_START)
+    val end = mutableStateOf(plan?.end ?: plan?.unconfirmedTime ?: DEFAULT_END)
+    var closing = false
 }
-
-@Composable
-fun rememberPlanSheetState() = remember { PlanSheetState() }
 
 @Composable
 fun PlanSheets(state: PlanSheetState, plans: List<PlanItem>) {
@@ -97,16 +103,16 @@ fun PlanSheets(state: PlanSheetState, plans: List<PlanItem>) {
             LaunchedEffect(id) { state.detailId = null }
         }
     }
-    when (val target = state.editor) {
-        null -> Unit
-        is PlanEditorTarget.New -> PlanEditorSheet(null, target.date, onDismiss = { state.editor = null })
-        is PlanEditorTarget.Edit -> {
-            val plan = plans.firstOrNull { it.id == target.id }
-            if (plan != null) {
-                PlanEditorSheet(plan, plan.date, onDismiss = { state.editor = null })
-            } else {
-                LaunchedEffect(target) { state.editor = null }
+    state.editor?.let { editor ->
+        val original = editor.plan
+        if (original != null && plans.none { it.id == original.id }) {
+            LaunchedEffect(editor) { if (state.editor === editor) state.editor = null }
+        } else {
+            // 屏幕在退出动画中旋转时，已保存或取消的草稿也应关闭。
+            DisposableEffect(editor) {
+                onDispose { if (editor.closing && state.editor === editor) state.editor = null }
             }
+            PlanEditorSheet(editor, onDismiss = { state.editor = null })
         }
     }
 }
@@ -162,7 +168,7 @@ private fun PlanDetailSheet(plan: PlanItem, state: PlanSheetState, onDismiss: ()
         CoPanelTitleBar(
             plan.title,
             dismiss = CoBarAction("关闭", onClick = close, text = "关闭"),
-            confirm = CoBarAction("修改计划", text = "修改", onClick = { state.editor = PlanEditorTarget.Edit(plan.id) }),
+            confirm = CoBarAction("修改计划", text = "修改", onClick = { state.editor = PlanEditorState(plan, plan.date) }),
         )
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = CadencePadding.listBottom)) {
             CardGroup(
@@ -217,32 +223,32 @@ private enum class PickerTarget { DATE, START, END }
 
 /** 添加或修改一项计划（面板，顶栏「取消 / 保存」）。[plan] 为 null 是新建，日期先落在 [date]。 */
 @Composable
-private fun PlanEditorSheet(plan: PlanItem?, date: LocalDate, onDismiss: () -> Unit) {
+private fun PlanEditorSheet(editor: PlanEditorState, onDismiss: () -> Unit) {
     val graph = LocalContext.current.graph
-    val original = remember(plan?.id) { plan?.draft }
-    var title by remember { mutableStateOf(plan?.title.orEmpty()) }
-    var note by remember { mutableStateOf(plan?.note.orEmpty()) }
-    var day by remember { mutableStateOf(date) }
-    var timed by remember { mutableStateOf(plan?.isTimed == true) }
-    var start by remember { mutableStateOf(plan?.start ?: DEFAULT_START) }
-    var end by remember { mutableStateOf(plan?.end ?: DEFAULT_END) }
-    var titleError by remember { mutableStateOf<String?>(null) }
+    val plan = editor.plan
+    var title by editor.title
+    var note by editor.note
+    var day by editor.day
+    var timed by editor.timed
+    var start by editor.start
+    var end by editor.end
+    var titleError by rememberSaveable { mutableStateOf<String?>(null) }
     val noteError = "内容最多 ${PlanDraft.MAX_NOTE} 字".takeIf { note.trim().length > PlanDraft.MAX_NOTE }
-    var timeError by remember { mutableStateOf<String?>(null) }
-    var picking by remember { mutableStateOf<PickerTarget?>(null) }
+    val timeError = "结束时间要晚于开始时间".takeIf { timed && !end.isAfter(start) }
+    var picking by rememberSaveable { mutableStateOf<PickerTarget?>(null) }
 
     CoBottomSheet(onDismissRequest = onDismiss, grouped = true) {
         val close = LocalCoBottomSheetClose.current
         CoPanelTitleBar(
             if (plan == null) "添加计划" else "修改计划",
-            dismiss = CoBarAction("取消", onClick = close, text = "取消"),
+            dismiss = CoBarAction("取消", onClick = { editor.closing = true; close() }, text = "取消"),
             confirm = CoBarAction("保存", text = "保存", onClick = {
+                if (editor.closing) return@CoBarAction
                 titleError = when {
                     title.isBlank() -> "请输入标题"
                     title.trim().length > PlanDraft.MAX_TITLE -> "标题最多 ${PlanDraft.MAX_TITLE} 字"
                     else -> null
                 }
-                timeError = "结束时间要晚于开始时间".takeIf { timed && !end.isAfter(start) }
                 if (titleError != null || noteError != null || timeError != null) return@CoBarAction
                 val draft = PlanDraft(
                     title = title.trim(),
@@ -251,9 +257,10 @@ private fun PlanEditorSheet(plan: PlanItem?, date: LocalDate, onDismiss: () -> U
                     start = start.takeIf { timed },
                     end = end.takeIf { timed },
                 )
+                editor.closing = true
                 graph.scope.launch {
                     if (plan == null) graph.plans.add(draft)
-                    else graph.plans.edit(plan.id, draft, checkNotNull(original))
+                    else graph.plans.edit(plan.id, draft, plan.draft)
                 }
                 close()
             }),
@@ -274,7 +281,7 @@ private fun PlanEditorSheet(plan: PlanItem?, date: LocalDate, onDismiss: () -> U
                     CoListItem("日期", p, trailing = CoTrailing.Status(Format.planDay(day, LocalToday.current)), onClick = { picking = PickerTarget.DATE })
                 }
                 row { p ->
-                    CoListItem("定时间", p, trailing = CoTrailing.Switch(timed) { timed = it; timeError = null })
+                    CoListItem("定时间", p, trailing = CoTrailing.Switch(timed) { timed = it })
                 }
                 if (timed) {
                     row { p ->
@@ -300,8 +307,8 @@ private fun PlanEditorSheet(plan: PlanItem?, date: LocalDate, onDismiss: () -> U
     when (picking) {
         null -> Unit
         PickerTarget.DATE -> DatePickerDialog(day, onPick = { day = it }, onDismiss = { picking = null })
-        PickerTarget.START -> TimePickerDialog("开始时间", start, onPick = { start = it; timeError = null }, onDismiss = { picking = null })
-        PickerTarget.END -> TimePickerDialog("结束时间", end, onPick = { end = it; timeError = null }, onDismiss = { picking = null })
+        PickerTarget.START -> TimePickerDialog("开始时间", start, onPick = { start = it }, onDismiss = { picking = null })
+        PickerTarget.END -> TimePickerDialog("结束时间", end, onPick = { end = it }, onDismiss = { picking = null })
     }
 }
 
@@ -310,12 +317,12 @@ private fun PlanEditorSheet(plan: PlanItem?, date: LocalDate, onDismiss: () -> U
 private fun DatePickerDialog(current: LocalDate, onPick: (LocalDate) -> Unit, onDismiss: () -> Unit) {
     val today = LocalToday.current
     // 日期变化时更新“今天”等文字，保持滚轮选中的实际日期。
-    val anchor = remember { today }
+    val anchor = rememberSaveable { today }
     val range = remember(current) {
         val offset = (current.toEpochDay() - anchor.toEpochDay()).toInt()
         minOf(-DATE_BEFORE, offset)..maxOf(DATE_AFTER, offset)
     }
-    var offset by remember { mutableIntStateOf((current.toEpochDay() - anchor.toEpochDay()).toInt()) }
+    var offset by rememberSaveable { mutableIntStateOf((current.toEpochDay() - anchor.toEpochDay()).toInt()) }
     CoAlertDialog(
         onDismissRequest = onDismiss,
         title = "日期",
@@ -339,8 +346,8 @@ private fun DatePickerDialog(current: LocalDate, onPick: (LocalDate) -> Unit, on
 /** 选时间：时、分两个滚轮，到头接着转。 */
 @Composable
 private fun TimePickerDialog(title: String, current: LocalTime, onPick: (LocalTime) -> Unit, onDismiss: () -> Unit) {
-    var hour by remember { mutableIntStateOf(current.hour) }
-    var minute by remember { mutableIntStateOf(current.minute) }
+    var hour by rememberSaveable { mutableIntStateOf(current.hour) }
+    var minute by rememberSaveable { mutableIntStateOf(current.minute) }
     CoAlertDialog(
         onDismissRequest = onDismiss,
         title = title,

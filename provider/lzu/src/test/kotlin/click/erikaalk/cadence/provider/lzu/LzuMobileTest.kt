@@ -1,12 +1,69 @@
 package click.erikaalk.cadence.provider.lzu
 
 import click.erikaalk.cadence.model.WeekSet
+import click.erikaalk.cadence.provider.ProviderError
+import click.erikaalk.cadence.provider.ProviderResult
+import com.sun.net.httpserver.HttpServer
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.junit.Test
+import java.net.InetSocketAddress
+import java.nio.file.Files
+import java.nio.file.Path
 import kotlin.test.*
 
 class LzuMobileTest {
+    @Test fun `传输层拒绝截断和空白响应并读取完整文档`() = runBlocking {
+        val input = Files.createTempFile(Files.createDirectories(Path.of("build", "transport-input")), "body", ".txt")
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/body.txt") { exchange ->
+            exchange.use {
+                val size = Files.size(input)
+                it.sendResponseHeaders(if (size == 0L) 204 else 200, if (size == 0L) -1 else size)
+                if (size > 0L) Files.copy(input, it.responseBody)
+            }
+        }
+        server.start()
+        try {
+            val client = OkHttpClient()
+            val transport = MobileTransport(client)
+            val request = Request.Builder().url("http://127.0.0.1:${server.address.port}/body.txt").build()
+            val post = request.newBuilder().post("".toRequestBody()).build()
+            for (text in listOf("{\"Code\":1,\"Url\":", " ", "{bad}", "")) {
+                Files.writeString(input, text)
+                val failure = assertIs<ProviderResult.Failure>(transport.execute(post))
+                assertIs<ProviderError.ParseFailed>(failure.error)
+            }
+            Files.writeString(input, "<EasyTong><Code>1</Code></EasyTong>")
+            assertEquals("1", assertIs<ProviderResult.Success<MobileBody>>(transport.execute(post)).value.xml?.selectFirst("Code")?.text())
+            val json = """{"code":1}"""
+            val mobile = MobileTransport(client, encrypted = true)
+            for (text in listOf(json, MobileCipher.encrypt(json))) {
+                Files.writeString(input, text)
+                val result = assertIs<ProviderResult.Success<MobileBody>>(mobile.execute(request))
+                assertEquals(1, result.value.json?.intOrNull("code"))
+            }
+        } finally {
+            server.stop(0)
+            Files.delete(input)
+        }
+    }
+
+    @Test fun `登录结果拒绝非文本令牌和无效请求头`() {
+        for (data in listOf(
+            """{"login_token":false,"gateway_token":"ok"}""",
+            """{"login_token":"ok","gateway_token":"abc\n"}""",
+            """{"login_token":"ok","gateway_token":"null"}""",
+        )) {
+            val result = LzuMobile.loginResponse(Json.parseToJsonElement("""{"code":1,"data":$data}""").jsonObject)
+            assertIs<click.erikaalk.cadence.provider.ProviderResult.Failure>(result)
+        }
+    }
+
     @Test fun `同一课程分教室连排时每间教室各自合并`() {
         val rows = listOf("10000000000000", "01000000000000").flatMap { mask ->
             listOf("A101", "B202").map { room ->

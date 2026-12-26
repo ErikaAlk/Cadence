@@ -12,14 +12,21 @@ value class WeekSet(val bits: Long) {
     operator fun contains(week: Int): Boolean =
         week in 1..MAX_WEEK && ((bits ushr (week - 1)) and 1L) == 1L
 
-    val isEmpty: Boolean get() = bits == 0L
-    val isNotEmpty: Boolean get() = bits != 0L
-    val count: Int get() = java.lang.Long.bitCount(bits)
+    private val validBits: Long get() = bits and WEEK_MASK
+    val isEmpty: Boolean get() = validBits == 0L
+    val isNotEmpty: Boolean get() = validBits != 0L
+    val count: Int get() = validBits.countOneBits()
 
-    fun toList(): List<Int> = (1..MAX_WEEK).filter { it in this }
+    fun toList(): List<Int> = buildList(count) {
+        var remaining = validBits
+        while (remaining != 0L) {
+            add(remaining.countTrailingZeroBits() + 1)
+            remaining = remaining and (remaining - 1) // 去掉刚读出的最低位
+        }
+    }
 
-    fun firstWeek(): Int? = toList().firstOrNull()
-    fun lastWeek(): Int? = toList().lastOrNull()
+    fun firstWeek(): Int? = if (isEmpty) null else validBits.countTrailingZeroBits() + 1
+    fun lastWeek(): Int? = if (isEmpty) null else Long.SIZE_BITS - validBits.countLeadingZeroBits()
 
     operator fun plus(other: WeekSet): WeekSet = WeekSet(bits or other.bits)
     operator fun minus(other: WeekSet): WeekSet = WeekSet(bits and other.bits.inv())
@@ -60,6 +67,7 @@ value class WeekSet(val bits: Long) {
     companion object {
         /** 位集用一个 Long，留 60 周足够——没有哪个学期上得了 60 周。 */
         const val MAX_WEEK = 60
+        private const val WEEK_MASK = (1L shl MAX_WEEK) - 1
 
         val EMPTY = WeekSet(0L)
 

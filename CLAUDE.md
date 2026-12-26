@@ -27,13 +27,13 @@ Cadence = 极简、无广告、local-first 的大学课表 App。教务系统只
    user-owned（displayName / color / note / hidden / override）**任何同步路径都不许覆盖**。
    这条**只有一处实现**：`core/domain` 的 `RemoteMerge`，也只有那一处测试。
    任何"把远端值写进本地"的代码都必须过它，不要在 DAO 里另写 UPDATE 语句绕过去。
-   落库改已有的 course / session 一律用 DAO 的 `update`（原地改），`upsert` 只写新行：
-   它是 REPLACE，先删后插，本地覆盖会被 ON DELETE CASCADE 一起删掉（改 course 时连上课安排一起），
-   编译和 `RemoteMergeTest` 都拦不住，只有 `RemoteScheduleWriterTest` 这种真数据库的测试看得见。
+   落库修改已有的 course / session 一律用 DAO 的 `update` 原地更新。新增用 `insert`，编号冲突时终止事务。
+   保留外键关系及用户覆盖，使用 `RemoteScheduleWriterTest` 在真实数据库中检查。
    教务改了用户覆盖过的那一项时覆盖不动，冲突**不另存**，从覆盖里记下的教务值（`OverrideSeen`：用户就那一项拿主意时
    教务是什么）推出来，只有 `core/domain` 的 `OverrideConflicts` 一处。所以写覆盖走 `ScheduleRepository.setOverride`
    （改了的项顺手记下教务现在的值），别直接 `overrides().upsert` 一个没带 `seen` 的覆盖：覆盖了星期、节次、周次却没记，
    推冲突时当场报错。界面在课表页提示条、“待确认的改动”面板（`OverrideConflictSheet`）、来源页和课程详情。
+   单端节次覆盖与调课出现起止倒置时，`SessionOverride.resolvePeriods` 使用本人上次确认的整段节次。同步不改覆盖，选择“保留我的”时才保存整段。
 
 4. **同步不许 delete-all + insert-all**。走 `DiffEngine`，产出
    Added / Removed / Changed / Unchanged。解析失败先保留本地，绝不先清库。
@@ -68,7 +68,7 @@ Cadence = 极简、无广告、local-first 的大学课表 App。教务系统只
     存在但翻不到——真实课表排到第 19 周，而默认是 16 周。开学日期**不要**自动改，
     程序没有判断依据。
 
-    手动课程和周次覆盖也在写入事务内调用 `ScheduleRepository.growTotalWeeks`。
+    手动课程和周次覆盖也在写入事务内调用 `ScheduleRepository.growTotalWeeks`。备份恢复时逐条统计排课和本地覆盖的末周，旧备份缺少学期时与首次初始化共用 `ensureSemester`。
     学期编辑用 `saveSemester` 按字段保存，校准本周用 `setSemesterStart`，保留打开面板后同步扩展的周数。
     同步补发的课程或排课编号通过 `RemoteMerge` 原地更新，仅编号变化时不提示调课。
 10c. **同步只在前台做**（`ForegroundSync`，打开 App 且距上次同步 ≥6 小时）。
@@ -444,8 +444,7 @@ export JAVA_TOOL_OPTIONS='-Djdk.net.unixdomain.tmpdir=C:\Windows\Temp'   # Claud
   那样面板里改的东西不刷新，拨了隐藏开关仍显示关。
 - **别的应用加的活动按应用和名字并成一门课**（`ScheduleRepository.putExternalEvent`，测试在 `ExternalEventsTest`）：
   一次活动的 session ID 固定是 `ext:<包名>:<外部 ID>`，对外接口的 `class_id` 由它拼成，别改；
-  课程 ID 是 `ext:<包名>#<名字>`。把 session 挪到别的课用 `SessionDao.update`——`upsert` 是 REPLACE，
-  先删后插，会把这次的本地覆盖级联删掉。
+  课程 ID 是 `ext:<包名>#<名字>`。把 session 挪到别的课用 `SessionDao.update` 保留本地覆盖。
 - **库组件之外自己画的可点元素走 `Modifier.cadenceClickable`**，别裸用 `clickable`：
   它给按压 12% 和焦点描边，而且按压反馈是第一次被按到才创建的 `Modifier.Node`——一页上百个课程块，
   翻周时每块现做，不能每块先挂一个协程。

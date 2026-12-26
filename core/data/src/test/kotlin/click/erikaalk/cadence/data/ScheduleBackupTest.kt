@@ -74,7 +74,7 @@ class ScheduleBackupTest {
 
     /** 本地已有一门教务课、一节课、这节课的本地覆盖和当前学期。 */
     private suspend fun seedLocal() {
-        db.courses().upsert(listOf(Course(
+        db.courses().insert(listOf(Course(
             id = "c1",
             sourceId = "school",
             sourceCourseId = "k1",
@@ -84,7 +84,7 @@ class ScheduleBackupTest {
             createdAt = Instant.ofEpochMilli(1_000),
             updatedAt = Instant.ofEpochMilli(1_000),
         ).toEntity()))
-        db.sessions().upsert(listOf(
+        db.sessions().insert(listOf(
             CourseSession("s1", "c1", "r1", DayOfWeek.MONDAY, 3, 4, WeekSet.range(1, 16), "张老师", "天山堂A503").toEntity(),
         ))
         repo.setOverride(SessionOverride("s1", location = "A101"))
@@ -93,7 +93,7 @@ class ScheduleBackupTest {
 
     /** 导入 [json] 抛出 [T]，之后本地课程、上课安排、本地覆盖、学期都和导入前一样。 */
     private suspend inline fun <reified T : Throwable> assertRejectedAndUntouched(json: String) {
-        seedLocal()
+        if (db.courses().byId("c1") == null) seedLocal()
         val courses = db.courses().getAll()
         val sessions = db.sessions().getAll()
         val overrides = db.overrides().getAll()
@@ -140,6 +140,34 @@ class ScheduleBackupTest {
     }
 
     @Test
+    fun `恢复的学期能翻到排课和本地覆盖的最后一周`() = runTest {
+        val schedule = JSONObject(file())
+        schedule.getJSONArray("sessions").getJSONObject(0).put("weeks", "1,19")
+        backup.import(schedule.toString())
+        assertEquals(19, repo.activeSemester()?.totalWeeks)
+        schedule.getJSONArray("overrides").put(JSONObject().put("sessionId", "s2").put("weeks", "23"))
+        backup.import(schedule.toString())
+        assertEquals(23, repo.activeSemester()?.totalWeeks)
+        assertEquals(20000L, repo.activeSemester()?.startDate?.toEpochDay())
+        schedule.getJSONObject("semester").put("totalWeeks", 26)
+        backup.import(schedule.toString())
+        assertEquals(26, repo.activeSemester()?.totalWeeks)
+    }
+
+    @Test
+    fun `旧备份未写学期时按排课扩展并保留已有开学日期`() = runTest {
+        val schedule = JSONObject(file())
+        schedule.remove("semester")
+        schedule.getJSONArray("sessions").getJSONObject(0).put("weeks", "19")
+        backup.import(schedule.toString())
+        assertEquals(19, repo.activeSemester()?.totalWeeks)
+        repo.setActiveSemester(checkNotNull(repo.activeSemester()).copy(startDate = monday, totalWeeks = 17))
+        backup.import(schedule.toString())
+        assertEquals(monday, repo.activeSemester()?.startDate)
+        assertEquals(19, repo.activeSemester()?.totalWeeks)
+    }
+
+    @Test
     fun `首次启动前导入也会恢复学期且默认初始化不能覆盖`() = runTest {
         backup.import(file())
         assertEquals(20000L, db.semesters().activeNow()?.startEpochDay)
@@ -160,8 +188,8 @@ class ScheduleBackupTest {
         val session = db.sessions().byId("s1")!!
         val local = db.overrides().bySession("s1")!!
         val range = 2..140
-        db.courses().upsert(range.map { course.copy(id = "c$it") })
-        db.sessions().upsert(range.map { session.copy(id = "s$it", courseId = "c$it", note = "备注$it") })
+        db.courses().insert(range.map { course.copy(id = "c$it") })
+        db.sessions().insert(range.map { session.copy(id = "s$it", courseId = "c$it", note = "备注$it") })
         range.forEach { db.overrides().upsert(local.copy(sessionId = "s$it")) }
         PlanRepository(db).add(PlanDraft("计划", null, monday))
         val plan = db.plans().getAll().single()
@@ -296,7 +324,7 @@ class ScheduleBackupTest {
 
     @Test
     fun `超出周次和时间戳范围的学期不能替换课表`() = runTest {
-        for ((key, value) in listOf("totalWeeks" to Int.MAX_VALUE, "startEpochDay" to LocalDate.MAX.toEpochDay())) {
+        for ((key, value) in listOf("totalWeeks" to 0, "totalWeeks" to Int.MAX_VALUE, "startEpochDay" to LocalDate.MAX.toEpochDay())) {
             val root = JSONObject(file())
             root.getJSONObject("semester").put(key, value)
             assertRejectedAndUntouched<JSONException>(root.toString())
@@ -467,6 +495,63 @@ class ScheduleBackupTest {
     }
 
     @Test
+    fun `旧计划只剩一个分钟时能备份恢复并重新设置时间`() = runTest {
+        val plans = PlanRepository(db)
+        val draft = PlanDraft("早读", "第二章", monday)
+        val id = plans.add(draft)
+        val row = checkNotNull(db.plans().byId(id)).copy(startMinute = 570, endMinute = 570)
+        db.plans().upsert(listOf(row))
+        val exported = backup.export()
+        db.plans().deleteAll()
+        backup.import(exported)
+
+        assertEquals(row, db.plans().byId(id))
+        val stored = allPlans().first().single()
+        assertEquals(draft, stored.draft)
+        assertEquals(false, stored.isTimed)
+        assertEquals(LocalTime.of(9, 30), stored.unconfirmedTime)
+        plans.setDone(id, true)
+        assertEquals(570, db.plans().byId(id)?.startMinute)
+        val fixed = draft.copy(start = LocalTime.of(9, 30), end = LocalTime.of(10, 0))
+        plans.edit(id, fixed)
+        assertEquals(fixed, allPlans().first().single().draft)
+        assertEquals(null, allPlans().first().single().unconfirmedTime)
+    }
+
+    @Test
+    fun `直接恢复旧版同分钟备份并按原格式再次导出`() = runTest {
+        val item = JSONObject().put("id", "p").put("source", "user").put("title", "早读").put("date", "2026-09-10")
+            .put("start", "09:30").put("end", "09:30")
+            .put("done", false).put("edited", false).put("createdAt", 0).put("updatedAt", 0)
+        val json = JSONObject(file()).put("plans", JSONArray().put(item)).toString()
+        backup.import(json)
+        assertEquals(LocalTime.of(9, 30), allPlans().first().single().unconfirmedTime)
+        val saved = JSONObject(backup.export()).getJSONArray("plans").getJSONObject(0)
+        assertEquals("09:30", saved.getString("start"))
+        assertEquals("09:30", saved.getString("end"))
+    }
+
+    @Test
+    fun `起止相等但包含秒数仍拒绝导入`() = runTest {
+        val item = JSONObject().put("id", "p").put("source", "user").put("title", "早读").put("date", "2026-09-10")
+            .put("start", "09:30:01").put("end", "09:30:01")
+            .put("done", false).put("edited", false).put("createdAt", 0).put("updatedAt", 0)
+        assertRejectedAndUntouched<IllegalArgumentException>(JSONObject(file()).put("plans", JSONArray().put(item)).toString())
+    }
+
+    @Test
+    fun `计划起止在同一分钟内时拒绝导入并保留原课表与计划`() = runTest {
+        PlanRepository(db).add(PlanDraft("原计划", null, monday))
+        val local = allPlans().first()
+        val item = JSONObject().put("id", "p").put("source", "user").put("title", "早读").put("date", "2026-09-10")
+            .put("start", "09:30:01").put("end", "09:30:59").put("done", false).put("edited", false)
+            .put("createdAt", 0).put("updatedAt", 0)
+        val json = JSONObject(file()).put("plans", JSONArray().put(item)).toString()
+        assertRejectedAndUntouched<IllegalArgumentException>(json)
+        assertEquals(local, allPlans().first())
+    }
+
+    @Test
     fun `计划里有坏数据，导入失败，本地课表和计划原封不动`() = runTest {
         PlanRepository(db).add(PlanDraft("本地的", null, monday))
         val json = JSONObject(file()).put(
@@ -524,6 +609,24 @@ class ScheduleBackupTest {
     }
 
     @Test
+    fun `单端覆盖与当时的排课倒置时拒绝导入`() = runTest {
+        val local = """[{"sessionId":"s2","endPeriod":2,"seen":{"startPeriod":4,"endPeriod":5}}]"""
+        assertRejectedAndUntouched<JSONException>(file(overrides = local))
+    }
+
+    @Test
+    fun `单端节次覆盖与调课冲突时备份仍可往返`() = runTest {
+        val local = """[{"sessionId":"s2","startPeriod":4,"seen":{"startPeriod":3,"endPeriod":5}}]"""
+        backup.import(file(overrides = local))
+        val before = pending().single()
+        assertEquals("第 4-5 节", before.mine)
+        assertEquals("第 1-2 节", before.remote)
+        backup.import(backup.export())
+        assertEquals(before, pending().single())
+        assertEquals(null, checkNotNull(db.overrides().bySession("s2")).endPeriod)
+    }
+
+    @Test
     fun `没拿主意的冲突导出再导入还在`() = runTest {
         seedLocal()
         // 教务把教室从 A503 改成了 B202，用户覆盖的 A101 还没拿主意
@@ -538,8 +641,8 @@ class ScheduleBackupTest {
 
     @Test
     fun `周次是空集合的也能原样导出再导入，不当成没有`() = runTest {
-        db.courses().upsert(listOf(Course("c1", "school", "k1", "数据结构").toEntity()))
-        db.sessions().upsert(listOf(CourseSession("s1", "c1", "r1", DayOfWeek.MONDAY, 3, 4, WeekSet.EMPTY, "张老师", "天山堂B202").toEntity()))
+        db.courses().insert(listOf(Course("c1", "school", "k1", "数据结构").toEntity()))
+        db.sessions().insert(listOf(CourseSession("s1", "c1", "r1", DayOfWeek.MONDAY, 3, 4, WeekSet.EMPTY, "张老师", "天山堂B202").toEntity()))
         val override = SessionOverride("s1", weeks = WeekSet.EMPTY, location = "A101", seen = OverrideSeen(weeks = WeekSet.EMPTY, location = "天山堂A503"))
         db.overrides().upsert(override.toEntity())
 

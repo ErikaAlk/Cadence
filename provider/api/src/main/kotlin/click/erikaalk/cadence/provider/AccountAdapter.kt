@@ -1,5 +1,6 @@
 package click.erikaalk.cadence.provider
 
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.time.LocalDate
 
 interface AccountAdapter {
@@ -24,8 +25,20 @@ data class CampusRechargeOptions(val available: Boolean, val message: String,
     val wallets: List<CampusRechargeWallet> = emptyList(), val channels: List<CampusRechargeChannel> = emptyList(), val accountKey: String = "")
 data class CampusRechargeWallet(val id: String, val name: String, val limitMinor: Long)
 data class CampusRechargeChannel(val id: String, val name: String)
-class CampusRechargePayment(val url: String) {
+class CampusRechargePayment private constructor(val url: String) {
     override fun toString() = "CampusRechargePayment(redacted)"
+
+    companion object {
+        /** 校验新订单和本机留存的地址，支付参数按学校返回的原文打开。 */
+        fun fromUrl(url: String?): CampusRechargePayment? {
+            val parsed = url?.toHttpUrlOrNull() ?: return null
+            val prefix = "${parsed.scheme}://"
+            if (!url.startsWith(prefix) || url.getOrNull(prefix.length) == '/') return null
+            if (url.any { it.isWhitespace() || it.isISOControl() || it == '\\' }) return null
+            if (parsed.username.isNotEmpty() || parsed.password.isNotEmpty()) return null
+            return CampusRechargePayment(url)
+        }
+    }
 }
 
 data class CampusTransaction(
@@ -40,6 +53,14 @@ data class CampusTransaction(
 )
 
 data class CampusTransactionPage(val accountKey: String, val records: List<CampusTransaction>, val total: Int, val nextOffset: Int?)
+
+/** 同页含不完整记录时，已识别的充值仅用于阻止重复支付。 */
+class CampusCredits(val accountKey: String, val records: List<CampusTransaction>) {
+    init {
+        require(records.isNotEmpty() && records.all { it.kind == "RECHARGE" && it.id.isNotBlank() })
+    }
+    override fun toString() = "CampusCredits(redacted)"
+}
 
 data class CampusWalletSnapshot(val wallets: List<CampusWallet>, val updatedAt: Long)
 

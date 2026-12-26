@@ -26,7 +26,7 @@ class LzuMobile : AccountAdapter {
     private val client = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS).readTimeout(20, TimeUnit.SECONDS)
         .followRedirects(false).build()
-    private val transport = MobileTransport(client)
+    private val transport = MobileTransport(client, encrypted = true)
 
     override suspend fun login(username: String, password: String): ProviderResult<ProviderSession> =
         withContext(Dispatchers.IO) {
@@ -72,7 +72,7 @@ class LzuMobile : AccountAdapter {
         val builder = Request.Builder().url(url.build()).header("Transfer-Encrypt", "true")
             .header("User-Agent", USER_AGENT)
         if (session != null) {
-            val token = session.extras[GATEWAY]?.takeIf { it.isNotBlank() }
+            val token = session.extras[GATEWAY]?.takeIf { it.isUsableToken() }
                 ?: return ProviderResult.Failure(ProviderError.AuthExpired)
             builder.header("Authorization", token)
         }
@@ -80,14 +80,7 @@ class LzuMobile : AccountAdapter {
             else MobileCipher.encrypt(body.toString()).toRequestBody("application/json;charset=UTF-8".toMediaType()))
         val response = transport.execute(builder.build())
         if (response is ProviderResult.Failure) return response
-        val raw = (response as ProviderResult.Success).value.trim()
-        val json = if (raw.startsWith("{")) raw else {
-            if (raw.isEmpty() || raw.length % 32 != 0 || raw.any { it !in "0123456789abcdefABCDEF" })
-                return mobileParseFailure("学校接口没有返回可识别的加密响应")
-            MobileCipher.decrypt(raw)
-        }
-        if (!json.startsWith("{")) return mobileParseFailure("学校接口响应不是 JSON 对象")
-        val root = Json.parseToJsonElement(json) as? JsonObject
+        val root = (response as ProviderResult.Success).value.json
             ?: return mobileParseFailure("学校接口响应不是 JSON 对象")
         return ProviderResult.Success(root)
     }
@@ -103,8 +96,8 @@ class LzuMobile : AccountAdapter {
             val code = root.intOrNull("code") ?: return mobileParseFailure("登录响应缺少状态码")
             if (code != 1) return ProviderResult.Failure(ProviderError.AuthExpired)
             val data = root["data"] as? JsonObject ?: return mobileParseFailure("登录响应缺少认证信息")
-            val login = data.nonBlankText("login_token")
-            val gateway = data.nonBlankText("gateway_token")
+            val login = data.requiredText("login_token")?.takeIf { it.isUsableToken() }
+            val gateway = data.requiredText("gateway_token")?.takeIf { it.isUsableToken() }
             if (login == null || gateway == null) return mobileParseFailure("学校未返回完整登录凭据，请检查账号是否需要进一步验证")
             return ProviderResult.Success(ProviderSession(emptyMap(), mapOf(LOGIN to login, GATEWAY to gateway)))
         }
@@ -154,9 +147,9 @@ class LzuMobile : AccountAdapter {
     }
 }
 
-internal fun JsonObject.text(key: String): String = getValue(key).jsonPrimitive.content.also { require(it != "null") }
-internal fun JsonObject.int(key: String): Int = getValue(key).jsonPrimitive.int
-internal fun JsonObject.optionalText(key: String): String? = get(key)?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+internal fun String.isUsableToken() = isNotBlank() && this != "null" && all { it in ' '..'~' }
+internal fun JsonObject.requiredText(key: String) =
+    (get(key) as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() && it != "null" }
 internal fun JsonObject.nonBlankText(key: String): String? = (get(key) as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
 internal fun JsonObject.intOrNull(key: String): Int? = (get(key) as? JsonPrimitive)?.intOrNull
 internal fun mobileParseFailure(detail: String) = ProviderResult.Failure(ProviderError.ParseFailed(detail))

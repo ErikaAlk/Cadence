@@ -17,6 +17,15 @@ class PlanDraftTest {
     }
 
     @Test
+    fun `定时计划必须能按整分钟存取`() {
+        val start = LocalTime.of(9, 30)
+        val end = start.plusMinutes(1)
+        assertFailsWith<IllegalArgumentException> { PlanDraft("早读", null, day, start.plusSeconds(1), end) }
+        assertFailsWith<IllegalArgumentException> { PlanDraft("早读", null, day, start, end.plusNanos(1)) }
+        assertEquals(end, PlanDraft("早读", null, day, start, end).end)
+    }
+
+    @Test
     fun `不合规矩的内容当场报错`() {
         assertFailsWith<IllegalArgumentException> { PlanDraft("  ", null, day) }
         assertFailsWith<IllegalArgumentException> { PlanDraft("字".repeat(PlanDraft.MAX_TITLE + 1), null, day) }

@@ -2,6 +2,9 @@ package click.erikaalk.cadence.data
 
 import click.erikaalk.cadence.provider.CampusTransaction
 import click.erikaalk.cadence.provider.CampusTransactionPage
+import click.erikaalk.cadence.provider.CampusCredits
+import click.erikaalk.cadence.provider.ProviderError
+import click.erikaalk.cadence.provider.ProviderResult
 import click.erikaalk.cadence.data.CampusRechargeReviews.Review
 import java.time.LocalDate
 import java.time.ZoneId
@@ -26,6 +29,13 @@ class RechargeReceiptsTest {
 
     private fun checkOf(value: AuthStore.RechargeAttempt, account: String = "a", revision: Long = 1) =
         SchoolAccounts.RechargeCheck(value, "school", account, revision)
+
+    @Test
+    fun savedInvalidPaymentAddressCannotBeOpenedAgain() {
+        val pending = AuthStore.RechargeAttempt(1000, 100_700, "https://")
+        assertNull(checkOf(pending).paymentUrl)
+        assertTrue(checkOf(pending).sameRequest(checkOf(pending)))
+    }
 
     @Test
     fun singleReceiptStopsPaymentWithoutBookkeeping() {
@@ -59,7 +69,7 @@ class RechargeReceiptsTest {
 
     @Test
     fun unknownCreditOfSameAmountBlocksPaymentWithoutConfirmingReceipt() {
-        val day = LocalDate.of(2026, 1, 1)
+        val day = LocalDate.of(1970, 1, 1)
         val history = RechargeHistory("a", day, day, checkOf(attempt))
         val unknown = record("unknown", 100_000, kind = "OTHER")
         assertFalse(history.accept(CampusTransactionPage("a", listOf(unknown), 1, null)))
@@ -71,7 +81,7 @@ class RechargeReceiptsTest {
 
     @Test
     fun oldRequestIsCheckedFromItsFirstDayWithoutGaps() {
-        val from = LocalDate.of(2026, 1, 1)
+        val from = LocalDate.of(1970, 1, 1)
         val history = RechargeHistory("a", from, from.plusDays(31), checkOf(attempt))
         assertEquals(from, history.start)
         assertEquals(from.plusDays(30), history.end)
@@ -86,8 +96,65 @@ class RechargeReceiptsTest {
     }
 
     @Test
+    fun parsingFailureOnlyRetainsEligibleCreditsAndNeverCompletesHistory() {
+        val day = LocalDate.of(1970, 1, 1)
+        val check = checkOf(attempt)
+        val history = RechargeHistory("a", day, day, check)
+        val records = listOf(record("credit", 110_000), record("prior", 99_000), record("later", 86_400_000))
+        fun failure(account: String) = ProviderResult.Failure(ProviderError.ParseFailed("流水不完整", CampusCredits(account, records)))
+        val result = history.record(failure("a"), check)
+        assertFalse(result.accepted)
+        assertFalse(history.complete)
+        assertEquals("credit", result.check.receipts?.uniqueId)
+        assertNull(result.check.paymentUrl)
+        assertNull(history.record(failure("other"), check).check.receipts)
+        assertNull(history.record(failure("a"), checkOf(attempt, revision = 2)).check.receipts)
+    }
+
+    @Test
+    fun invalidPageKeepsValidSameAccountReceiptsEvenIfTheyDisappearOnRetry() {
+        val day = LocalDate.of(1970, 1, 1)
+        val check = checkOf(attempt)
+        val credit = record("credit", 110_000)
+        val invalid = record("another-day", 86_400_000)
+        val mixed = CampusTransactionPage("a", listOf(credit, invalid), 2, null)
+        val history = RechargeHistory("a", day, day, check)
+        val result = history.record(ProviderResult.Success(mixed), check)
+        assertFalse(result.accepted)
+        assertFalse(history.complete)
+        assertEquals("credit", result.check.receipts?.uniqueId)
+        val retry = RechargeHistory("a", day, day, result.check)
+        val retried = retry.record(ProviderResult.Success(CampusTransactionPage("a", emptyList(), 0, null)), result.check)
+        assertTrue(retried.accepted)
+        assertNull(retried.check.paymentUrl)
+        assertNull(history.record(ProviderResult.Success(mixed.copy(accountKey = "other")), check).check.receipts)
+        assertNull(history.record(ProviderResult.Success(mixed), checkOf(attempt, revision = 2)).check.receipts)
+    }
+
+    @Test
+    fun historyRejectsRecordsOutsideTheRequestedDatesAndReusedIdsAcrossMonths() {
+        val from = LocalDate.of(1970, 1, 1)
+        val last = from.plusDays(31)
+        val midnight = last.atStartOfDay(ZoneId.of("Asia/Shanghai")).toInstant().toEpochMilli()
+        val history = RechargeHistory("a", from, last, checkOf(attempt))
+        val january = record("original", midnight - 1000, -100, "CONSUMPTION")
+        val february = record("next", midnight, -100, "CONSUMPTION")
+        fun acceptOne(transaction: CampusTransaction) =
+            history.accept(CampusTransactionPage("a", listOf(transaction), 1, null))
+
+        assertTrue(acceptOne(january))
+        assertFalse(acceptOne(january))
+        assertFalse(acceptOne(january.copy(id = "other")))
+        assertFalse(acceptOne(february.copy(id = january.id)))
+        assertFalse(acceptOne(february.copy(occurredAt = midnight + 86_400_000)))
+        assertFalse(history.complete)
+        assertTrue(acceptOne(february))
+        assertTrue(history.complete)
+    }
+
+    @Test
     fun incompleteOrShiftedPagesCannotEnablePayment() {
-        val day = LocalDate.of(2026, 1, 1)
+        val day = LocalDate.of(1970, 1, 1)
         val first = CampusTransactionPage("a", listOf(record("1", 110_000)), 2, 1)
         for (last in listOf(
             first.copy(accountKey = "b", nextOffset = null),

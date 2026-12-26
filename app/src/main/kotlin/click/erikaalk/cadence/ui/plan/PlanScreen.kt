@@ -11,6 +11,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import click.erikaalk.cadence.designsystem.component.CadencePage
 import click.erikaalk.cadence.designsystem.component.CardGroup
 import click.erikaalk.cadence.domain.planAgenda
@@ -29,7 +30,7 @@ import click.erikaalk.coloroskit.components.CoEmptyState
 fun PlanScreen(onBack: () -> Unit) {
     val graph = LocalContext.current.graph
     val plans by graph.plans.observeAll().collectAsStateWithLifecycle(initialValue = null)
-    val sheets = rememberPlanSheetState()
+    val sheets = viewModel<PlanSheetState>(key = "planPage")
     val today = LocalToday.current
     val agenda = remember(plans, today) { plans?.let { planAgenda(it, today) } }
 
@@ -59,7 +60,7 @@ fun PlanScreen(onBack: () -> Unit) {
         }
     }
 
-    PlanSheets(sheets, plans.orEmpty())
+    plans?.let { PlanSheets(sheets, it) }
 }
 
 @Composable

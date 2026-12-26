@@ -32,6 +32,9 @@ interface CourseDao {
     @Query("SELECT sourceId FROM course WHERE id = :id")
     suspend fun sourceIdOf(id: String): String?
 
+    @Query("SELECT DISTINCT colorIndex FROM course")
+    suspend fun usedColorIndices(): List<Int>
+
     /** 旧版外部活动的课程和上课安排共用同一个 ID。 */
     @Query("""
         SELECT c.* FROM course c JOIN session s ON s.id = c.id AND s.courseId = c.id
@@ -43,9 +46,9 @@ interface CourseDao {
     """)
     suspend fun legacyEvents(sourceId: String, prefix: String): List<CourseEntity>
 
-    /** 只用来写新行。改已有的行用 [update]：REPLACE 先删后插，这门课的上课安排连同本地覆盖会被级联删掉。 */
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsert(courses: List<CourseEntity>)
+    /** 新课程编号冲突时终止事务，修改已有课程用 [update]。 */
+    @Insert
+    suspend fun insert(courses: List<CourseEntity>)
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertRestored(course: CourseEntity): Long
@@ -74,14 +77,14 @@ interface SessionDao {
     @Query("SELECT * FROM session WHERE id = :id")
     suspend fun byId(id: String): SessionEntity?
 
-    /** 只用来写新行。改已有的行用 [update]。 */
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsert(sessions: List<SessionEntity>)
+    /** 新排课编号冲突时终止事务，保留原安排及本地覆盖。 */
+    @Insert
+    suspend fun insert(sessions: List<SessionEntity>)
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertRestored(session: SessionEntity): Long
 
-    /** 原地改一行。upsert 是 REPLACE（先删后插），会把这次上课安排的本地覆盖级联删掉。 */
+    /** 原地修改，保留本地覆盖。 */
     @Update
     suspend fun update(session: SessionEntity)
 

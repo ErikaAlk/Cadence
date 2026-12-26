@@ -7,6 +7,22 @@ import org.junit.Test
 
 class WeekSetTest {
     @Test
+    fun `周次数量及首尾周只统计支持范围内的位`() {
+        val unused = WeekSet(Long.MIN_VALUE or (1L shl WeekSet.MAX_WEEK))
+        assertTrue(unused.isEmpty)
+        assertFalse(unused.isNotEmpty)
+        assertEquals(0, unused.count)
+        assertEquals(null, unused.firstWeek())
+        assertEquals(null, unused.lastWeek())
+        for (week in 1..WeekSet.MAX_WEEK) {
+            val weeks = unused + WeekSet.of(week, WeekSet.MAX_WEEK)
+            assertEquals(week, weeks.firstWeek())
+            assertEquals(WeekSet.MAX_WEEK, weeks.lastWeek())
+            assertEquals(weeks.toList().size, weeks.count)
+        }
+    }
+
+    @Test
     fun `手动输入拒绝部分无效和越界的周次`() {
         for (text in listOf("2,abc", "2,,4", "3,61", "0-3", "58-61", "2,3-999999999999")) {
             assertEquals(text, WeekSet.EMPTY, WeekSet.parseInput(text))

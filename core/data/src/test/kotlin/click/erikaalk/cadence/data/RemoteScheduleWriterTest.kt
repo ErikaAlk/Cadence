@@ -97,6 +97,39 @@ class RemoteScheduleWriterTest {
     private suspend fun pending() = OverrideConflicts.pending(repo.currentSchedule().sessions)
 
     @Test
+    fun `调课后结束早于本地开始时保留上次确认的节次直到本人处理`() = runTest {
+        sync(monday)
+        val id = db.sessions().getAll().single().id
+        repo.setOverride(SessionOverride(id, startPeriod = 4, location = "A101"))
+        val original = override(id)
+        val conflict = sync(monday.copy(startPeriod = 1, endPeriod = 2)).single()
+        assertEquals("第 4 节", conflict.mine)
+        assertEquals("第 1-2 节", conflict.remote)
+        assertEquals(1, repo.currentSchedule().sessions.single().periodCount)
+        assertEquals(original, override(id))
+        repo.keepOverride(conflict)
+        assertEquals(emptyList(), pending())
+        assertEquals(4, repo.currentSchedule().sessions.single().endPeriod)
+        assertEquals("A101", override(id)?.location)
+        val next = sync(monday.copy(startPeriod = 7, endPeriod = 8)).single()
+        assertEquals("第 4 节", next.mine)
+    }
+
+    @Test
+    fun `调课后开始晚于本地结束时可采用教务新安排`() = runTest {
+        sync(monday)
+        val id = db.sessions().getAll().single().id
+        repo.setOverride(SessionOverride(id, endPeriod = 3))
+        val conflict = sync(monday.copy(startPeriod = 7, endPeriod = 8)).single()
+        assertEquals("第 3 节", conflict.mine)
+        assertEquals(1, repo.currentSchedule().sessions.single().periodCount)
+        repo.useRemote(conflict)
+        assertNull(override(id))
+        assertEquals(7, repo.currentSchedule().sessions.single().startPeriod)
+        assertEquals(8, repo.currentSchedule().sessions.single().endPeriod)
+    }
+
+    @Test
     fun `两次无编号排课同时调课时保留各自的覆盖`() = runTest {
         val first = monday.copy(sourceSessionId = null, dayOfWeek = DayOfWeek.TUESDAY,
             startPeriod = 1, endPeriod = 2, location = "A")
@@ -174,6 +207,20 @@ class RemoteScheduleWriterTest {
             assertEquals(item.course.officialName.replace("课程", "教室"), item.sessions.single().location)
         }
         assertEquals(SyncOutcome.NoChanges, writer.commit(schedule))
+    }
+
+    @Test
+    fun `重复使用手动排课编号不会移走原课程或清除本地修改`() = runTest {
+        val draft = ManualSessionDraft(dayOfWeek = DayOfWeek.MONDAY, startPeriod = 3, endPeriod = 4, weeks = WeekSet.of(7))
+        val original = repo.addManualCourse("原课程", sessions = listOf(draft))
+        repo.setOverride(SessionOverride(draft.id, location = "A101"))
+        val before = repo.currentSchedule()
+        assertFailsWith<SQLiteConstraintException> {
+            repo.addManualCourse("新课程", sessions = listOf(draft.copy(id = "new"), draft))
+        }
+        assertEquals(listOf(original), db.courses().getAll().map { it.id })
+        assertEquals(before.sessions, repo.currentSchedule().sessions)
+        assertEquals("A101", override(draft.id)?.location)
     }
 
     @Test

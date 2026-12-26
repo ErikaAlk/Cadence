@@ -69,8 +69,11 @@ object OverrideConflicts {
      * 冲突里选“保留我的”：这一项记下教务现在的值，覆盖值不动，课表显示的也不变。
      * 这一项已经不覆盖了（别处先拿了主意）就原样返回。
      */
-    fun keepMine(override: SessionOverride, field: OverrideField, remote: CourseSession): SessionOverride =
-        if (field.isSet(override)) override.withSeen(field, remote.asSeen()) else override
+    fun keepMine(override: SessionOverride, field: OverrideField, remote: CourseSession): SessionOverride {
+        if (!field.isSet(override)) return override
+        val selected = if (field == OverrideField.PERIODS) override.resolvePeriods(remote) else override
+        return selected.withSeen(field, remote.asSeen())
+    }
 
     /**
      * 从别处读进来、自带 [SessionOverride.seen] 的覆盖（导入的文件）先过这一道：覆盖着星期、节次、周次却没记下当时教务的值，
@@ -117,7 +120,7 @@ object OverrideConflicts {
         val remote = s.session
         return when (field) {
             OverrideField.DAY -> o.dayOfWeek?.let { Sides(it, o.seen.dayOfWeek.required(field), remote.dayOfWeek, ::dayText) }
-            // 只覆盖了起止之一时，没覆盖的那一端跟着教务走，所以「我的」取覆盖后的整段
+            // 「我的」取课表实际显示的整段，包含单端修改与新排课冲突的情况。
             OverrideField.PERIODS -> if (!field.isSet(o)) null else Sides(
                 s.startPeriod to s.endPeriod,
                 o.seen.startPeriod.required(field) to o.seen.endPeriod.required(field),

@@ -2,6 +2,8 @@ package click.erikaalk.cadence.data
 
 import click.erikaalk.cadence.provider.CampusTransaction
 import click.erikaalk.cadence.provider.CampusTransactionPage
+import click.erikaalk.cadence.provider.ProviderError
+import click.erikaalk.cadence.provider.ProviderResult
 import click.erikaalk.cadence.data.CampusRechargeReviews.Review
 import java.time.Instant
 import java.time.LocalDate
@@ -11,10 +13,10 @@ import org.json.JSONObject
 
 /** 按学校接口的日期范围逐段核对。分页途中新增流水会使偏移失效，需要重新查询。 */
 class RechargeHistory(
-    private val accountKey: String,
+    internal val accountKey: String,
     private val from: LocalDate,
     private val today: LocalDate,
-    private val request: SchoolAccounts.RechargeCheck,
+    internal val request: SchoolAccounts.RechargeCheck,
 ) {
     var start = from
         private set
@@ -27,9 +29,35 @@ class RechargeHistory(
     private var total: Int? = null
     private val seen = mutableSetOf<String>()
     private val matches = mutableMapOf<String, Long>()
+    private val zone = ZoneId.of("Asia/Shanghai")
+
+    class PageResult internal constructor(val check: SchoolAccounts.RechargeCheck, val accepted: Boolean)
+
+    internal fun record(result: ProviderResult<CampusTransactionPage>, current: SchoolAccounts.RechargeCheck): PageResult {
+        if (complete || !current.sameRequest(request)) return PageResult(current, false)
+        val partial = when (result) {
+            is ProviderResult.Success -> {
+                val page = result.value
+                if (page.accountKey != accountKey) return PageResult(current, false)
+                if (accept(page)) return PageResult(current.withRecords(page.records), true)
+                page.records
+            }
+            is ProviderResult.Failure -> {
+                val credits = (result.error as? ProviderError.ParseFailed)?.credits
+                if (credits == null || credits.accountKey != accountKey) return PageResult(current, false)
+                credits.records
+            }
+        }
+        // 同一页的其他异常记录会阻止继续支付，已查到的有效到账仍需保存。
+        val dates = requestedDates()
+        val records = partial.filter { it.id.isNotBlank() && it.occurredAt in dates }
+        return PageResult(current.withRecords(records), false)
+    }
+
+    private fun requestedDates() = start.atStartOfDay(zone).toInstant().toEpochMilli()..<
+        end.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
 
     internal fun validFor(source: String, account: String, expected: SchoolAccounts.RechargeCheck): Boolean {
-        val zone = ZoneId.of("Asia/Shanghai")
         return complete && account == accountKey && request.belongsTo(source, account) && request.sameRequest(expected) &&
             from == Instant.ofEpochMilli(request.createdAt).atZone(zone).toLocalDate() && today == LocalDate.now(zone) &&
             expected.receipts?.recordIds.orEmpty().containsAll(matches.keys)
@@ -43,24 +71,34 @@ class RechargeHistory(
         } else receipts
     }
 
-    fun accept(page: CampusTransactionPage): Boolean {
+    internal fun accept(page: CampusTransactionPage): Boolean {
         if (complete || page.accountKey != accountKey || (total != null && total != page.total)) return false
-        // 未知类别不能作为充值回执，也不能据此认定尚未到账。
-        if (page.records.any { it.kind == "OTHER" && request.attempt.sameAmountSinceRequest(it) }) return false
+        val newOffset = offset + page.records.size
+        if (newOffset > page.total || newOffset < offset) return false
+        if (newOffset == page.total) {
+            if (page.nextOffset != null) return false
+        } else if (page.records.isEmpty() || page.nextOffset != newOffset) return false
+
+        val dates = requestedDates()
+        val incoming = mutableSetOf<String>()
+        for (record in page.records) {
+            if (record.occurredAt !in dates) return false
+            if (record.id.isBlank() || record.id in seen || !incoming.add(record.id)) return false
+            // 未知类别不能作为充值回执，也不能据此认定尚未到账。
+            if (record.kind == "OTHER" && request.attempt.sameAmountSinceRequest(record)) return false
+        }
+        // 分段统计本段的记录数，流水编号在整次核对中唯一。
+        seen.addAll(incoming)
         total = page.total
-        if (page.records.any { !seen.add(it.id) }) return false
         if (page.nextOffset != null) {
-            if (seen.size <= offset || seen.size >= page.total || page.nextOffset != seen.size) return false
-            offset = seen.size
+            offset = newOffset
         } else {
-            if (seen.size != page.total) return false
             if (end == today) {
                 complete = true
             } else {
                 start = end.plusDays(1)
                 end = minOf(start.plusDays(30), today)
                 total = null
-                seen.clear()
                 offset = 0
             }
         }

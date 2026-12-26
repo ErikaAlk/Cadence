@@ -198,27 +198,18 @@ private fun RechargeDialog(sourceId: String, onTransactions: () -> Unit, onDismi
         val history = RechargeHistory(key, from, today, attempt)
         var resultCheck = attempt
         while (!history.complete) {
-            when (val result = graph.accounts.transactions(sourceId, history.start, history.end, history.offset, 100)) {
-                is ProviderResult.Failure -> {
-                    message = "充值记录读取失败，请核对上次支付结果。"
-                    checkingReview = false
-                    return@LaunchedEffect
+            val result = graph.accounts.transactions(sourceId, history.start, history.end, history.offset, 100)
+            val updated = graph.accounts.recordRechargeReceipts(sourceId, history, result)
+            if (updated == null || !updated.accepted) {
+                message = when {
+                    updated == null -> "充值请求已变化，请重新打开充值。"
+                    result is ProviderResult.Failure -> "充值记录读取失败，请核对上次支付结果。"
+                    else -> "账户或交易记录发生变化，请重新核对。"
                 }
-                is ProviderResult.Success -> {
-                    if (!history.accept(result.value)) {
-                        message = "账户或交易记录发生变化，请重新核对。"
-                        checkingReview = false
-                        return@LaunchedEffect
-                    }
-                    val updated = graph.accounts.recordRechargeReceipts(sourceId, key, attempt, result.value.records)
-                    if (updated == null) {
-                        message = "充值请求已变化，请重新打开充值。"
-                        checkingReview = false
-                        return@LaunchedEffect
-                    }
-                    resultCheck = updated
-                }
+                checkingReview = false
+                return@LaunchedEffect
             }
+            resultCheck = updated.check
         }
         if (today != java.time.LocalDate.now(zone)) {
             message = "日期已变化，请重新核对充值记录。"

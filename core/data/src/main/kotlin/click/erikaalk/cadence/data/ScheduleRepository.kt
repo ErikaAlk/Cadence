@@ -10,6 +10,7 @@ import click.erikaalk.cadence.domain.EventSlot
 import click.erikaalk.cadence.domain.eventSlot
 import click.erikaalk.cadence.domain.OverrideConflicts
 import click.erikaalk.cadence.domain.OverrideConflict
+import click.erikaalk.cadence.domain.TeachingWeeks
 import click.erikaalk.cadence.model.Course
 import click.erikaalk.cadence.model.CourseSession
 import click.erikaalk.cadence.model.CourseWithSessions
@@ -144,7 +145,12 @@ class ScheduleRepository(
         val override = edit(previous ?: SessionOverride(sessionId))
         require(override.sessionId == sessionId)
         override.weeks?.lastWeek()?.let { growTotalWeeks(it) }
-        writeOverride(OverrideConflicts.stamp(previous, override, remote))
+        val stamped = OverrideConflicts.stamp(previous, override, remote)
+        val periods = stamped.resolvePeriods(remote)
+        require((periods.startPeriod ?: remote.startPeriod) in 1..(periods.endPeriod ?: remote.endPeriod)) {
+            "结束节次不能早于开始节次"
+        }
+        writeOverride(stamped)
     }
 
     suspend fun clearOverride(sessionId: String) = db.overrides().delete(sessionId)
@@ -213,15 +219,15 @@ class ScheduleRepository(
             createdAt = now,
             updatedAt = now,
         )
-        db.courses().upsert(listOf(course.toEntity()))
-        db.sessions().upsert(sessions.map { it.toSession(id).toEntity() })
+        db.courses().insert(listOf(course.toEntity()))
+        db.sessions().insert(sessions.map { it.toSession(id).toEntity() })
         growTotalWeeks(sessions.maxOf { checkNotNull(it.weeks.lastWeek()) })
         id
     }
 
     /** 当前已经被占用的课程色，用来给新课程避开撞色。 */
     private suspend fun usedColors(): Set<Int> =
-        db.courses().getAll().map { it.colorIndex }.toSet()
+        db.courses().usedColorIndices().toSet()
 
     // ── 别的应用加的活动（拾笺的讲座、晚自习） ─────────────────────
 
@@ -260,7 +266,7 @@ class ScheduleRepository(
             val previous = existing?.courseId?.takeIf { it != courseId }?.let { db.courses().byId(it)?.toModel() }
             if (db.courses().byId(courseId) == null) {
                 val now = Instant.now()
-                db.courses().upsert(listOf(Course(
+                db.courses().insert(listOf(Course(
                     id = courseId,
                     sourceId = Course.SOURCE_MANUAL,
                     sourceCourseId = "$app#$title",
@@ -276,14 +282,14 @@ class ScheduleRepository(
                 ).toEntity()))
             }
             when {
-                existing == null -> db.sessions().upsert(listOf(session.toEntity()))
+                existing == null -> db.sessions().insert(listOf(session.toEntity()))
                 // 时段和地点没变，只是换了课：原地改，用户对这次的本地调整留着
                 existing.copy(courseId = courseId) == session ->
                     if (existing.courseId != courseId) db.sessions().update(session.toEntity())
                 // 时段或地点变了：对旧时段的本地调整一起作废
                 else -> {
                     db.sessions().deleteByIds(listOf(sessionId))
-                    db.sessions().upsert(listOf(session.toEntity()))
+                    db.sessions().insert(listOf(session.toEntity()))
                 }
             }
             previous?.let { deleteIfEmpty(it.id) }
@@ -335,7 +341,7 @@ class ScheduleRepository(
                         hidden = existing?.hidden != false && members.all { it.hidden },
                         updatedAt = maxOf(existing?.updatedAt ?: Long.MIN_VALUE, members.maxOf { it.updatedAt }),
                     )
-                    if (existing == null) db.courses().upsert(listOf(group)) else db.courses().update(group)
+                    if (existing == null) db.courses().insert(listOf(group)) else db.courses().update(group)
                     merging = courseId
                 }
                 val ids = members.map { it.id }
@@ -360,6 +366,17 @@ class ScheduleRepository(
     suspend fun setActiveSemester(semester: Semester) = db.semesters().setActive(semester.toEntity())
 
     suspend fun activeSemester(): Semester? = db.semesters().activeNow()?.toModel()
+
+    /** 首次启动或旧备份缺少学期时共用，已有的开学日期不变。 */
+    suspend fun ensureSemester(minimumWeeks: Int = 0) = db.withTransaction<Unit> {
+        val current = activeSemester()
+        if (current == null) {
+            val monday = TeachingWeeks.mondayOf(LocalDate.now())
+            check(saveSemester(null, "当前学期", monday, maxOf(DEFAULT_TOTAL_WEEKS, minimumWeeks)))
+        } else if (current.totalWeeks < minimumWeeks) {
+            growTotalWeeks(minimumWeeks)
+        }
+    }
 
     /** 面板打开期间可能发生同步。只把相对初始表单改过的字段写入最新学期。 */
     suspend fun saveSemester(
@@ -396,11 +413,13 @@ class ScheduleRepository(
     internal suspend fun growTotalWeeks(maxWeek: Int): Boolean {
         val semester = activeSemester() ?: return false
         if (maxWeek <= semester.totalWeeks) return false
+        require(Semester.supports(semester.startDate, maxWeek)) { "延长后的学期超出日期范围" }
         setActiveSemester(semester.copy(totalWeeks = maxWeek))
         return true
     }
 
     companion object {
+        const val DEFAULT_TOTAL_WEEKS = 16
         const val MANUAL_SOURCE_NAME = "手动添加"
 
         private const val EXTERNAL_PREFIX = "ext:"

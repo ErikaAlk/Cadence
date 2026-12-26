@@ -39,6 +39,7 @@ object Format {
 
     /** 计划的时间（「19:00-20:30」），当天待办是 null。 */
     fun planTime(plan: PlanItem): String? {
+        plan.unconfirmedTime?.let { return "${PlanText.time(it)}，结束时间待确认" }
         val start = plan.start ?: return null
         val end = plan.end ?: return null
         return PlanText.time(start) + "-" + PlanText.time(end)

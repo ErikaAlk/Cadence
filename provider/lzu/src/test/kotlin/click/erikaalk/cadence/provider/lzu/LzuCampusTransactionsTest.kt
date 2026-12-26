@@ -28,6 +28,58 @@ class LzuCampusTransactionsTest {
 
     private fun response(body: String) = Jsoup.parse("<EasyTong>$body</EasyTong>", "", Parser.xmlParser())
 
+    @Test fun `兑换前校验校园卡票据和状态`() {
+        fun ticket(body: String) = LzuCampusCard.parseTicket(kotlinx.serialization.json.Json.parseToJsonElement(body) as kotlinx.serialization.json.JsonObject)
+        assertIs<ProviderResult.Success<*>>(ticket("""{"code":1,"data":"abc"}"""))
+        for (body in listOf("""{"code":1,"data":true}""", """{"code":1}""", """{"code":1,"data":" "}""", "{}")) {
+            assertIs<ProviderError.ParseFailed>(assertIs<ProviderResult.Failure>(ticket(body)).error)
+        }
+    }
+
+    @Test fun `校园卡会话必须有账户和可用于请求头的令牌`() {
+        fun parseSession(body: String) = LzuCampusCard.parseCardSession(MobileBody.decode(body), ProviderSession(emptyMap()), 1)
+        assertIs<ProviderResult.Success<*>>(parseSession("""{"code":1,"accNum":"001","token":"abc"}"""))
+        for (body in listOf(
+            """{"code":1,"accNum":"","token":"abc"}""", """{"code":1,"accNum":"a","token":[]}""",
+            """{"code":1,"accNum":"a","token":"abc\r\n"}""", """{"code":1,"accNum":"a"}""", "[]",
+        )) assertIs<ProviderError.ParseFailed>(assertIs<ProviderResult.Failure>(parseSession(body)).error)
+    }
+
+    @Test fun `付款码只接受非空字符串且保留开头的零`() {
+        val valid = LzuCampusCard.parsePaymentCode(MobileBody.decode("""{"code":1,"qRCode":"00123"}"""))
+        assertEquals("00123", assertIs<ProviderResult.Success<CampusPaymentCode>>(valid).value.value)
+        for (code in listOf("123", "true", "null", "[]", "{}", "\"  \"", "\"null\"")) {
+            val result = LzuCampusCard.parsePaymentCode(MobileBody.decode("""{"code":1,"qRCode":$code}"""))
+            assertIs<ProviderError.ParseFailed>(assertIs<ProviderResult.Failure>(result).error)
+        }
+    }
+
+    @Test fun `付款码缺字段时不触发重新登录`() {
+        for (body in listOf("""{"code":1}""", """{"code":{}}""", "[]", "", "<html></html>")) {
+            assertIs<ProviderError.ParseFailed>(assertIs<ProviderResult.Failure>(LzuCampusCard.parsePaymentCode(MobileBody.decode(body))).error)
+        }
+        val expired = LzuCampusCard.parsePaymentCode(MobileBody.decode("""{"code":40014}"""))
+        assertIs<ProviderError.AuthExpired>(assertIs<ProviderResult.Failure>(expired).error)
+    }
+
+    @Test fun `支付地址须包含有效主机并原样保留支付参数`() {
+        val url = "https://example.org/path?id=a%2Bb&channel=3"
+        for (body in listOf(
+            """{"Code":1,"Url":"$url"}""",
+            "<EasyTong><Code>1</Code><Url>https://example.org/path?id=a%2Bb&amp;channel=3</Url></EasyTong>",
+        )) assertEquals(url, assertIs<ProviderResult.Success<CampusRechargePayment>>(LzuCampusCard.parsePayment(MobileBody.decode(body))).value.url)
+        for (urlValue in listOf("https://", "https://bad host/", "http://account@example.org/", "https://example.org:99999/")) {
+            val body = MobileBody.decode("""{"Code":1,"Url":"$urlValue"}""")
+            assertIs<ProviderResult.Failure>(LzuCampusCard.parsePayment(body))
+        }
+    }
+
+    @Test fun `支付响应字段类型不正确时返回解析失败`() {
+        for (body in listOf("""{"Code":1,"Url":{}}""", """{"Code":[],"Url":"https://example.org"}""")) {
+            assertIs<ProviderError.ParseFailed>(assertIs<ProviderResult.Failure>(LzuCampusCard.parsePayment(MobileBody.decode(body))).error)
+        }
+    }
+
     @Test fun `账户标识缺失时终止查询`() {
         assertIs<ProviderResult.Failure>(LzuCampusCard.parseAccountId(response("<Code>1</Code>")))
         assertIs<ProviderResult.Failure>(LzuCampusCard.parseAccountId(response("")))
@@ -86,6 +138,21 @@ class LzuCampusTransactionsTest {
         val xml = """<EasyTong><AllRecSum>1</AllRecSum><Row><Month>202611</Month><Table><Day>17日</Day><Time>12:19:28</Time><Money>20.00元</Money><PayRecNum>credit</PayRecNum><Unit>元</Unit></Table></Row></EasyTong>"""
         val doc = Jsoup.parse(xml, "", Parser.xmlParser())
         assertIs<ProviderResult.Failure>(LzuCampusCard.parseTransactions(doc, "account", 0))
+    }
+
+    @Test fun `异常分页仍保留同页可确认的充值记录`() {
+        val credit = "<Table><Day>17日</Day><Time>12:19:28</Time><Money>20.00元</Money>" +
+            "<PayRecNum>credit</PayRecNum><Unit>元</Unit><FeeCategory>2</FeeCategory></Table>"
+        val broken = "<Table><Day>17日</Day><Time>12:19:29</Time><Money>-2.00元</Money>" +
+            "<PayRecNum>other</PayRecNum><Unit>元</Unit></Table>"
+        for (rows in listOf(credit + broken, broken + credit, credit + credit)) {
+            val doc = response("<Code>1</Code><AllRecSum>2</AllRecSum><Row><Month>202611</Month>$rows</Row>")
+            val failure = assertIs<ProviderResult.Failure>(LzuCampusCard.parseTransactions(doc, "account", 0))
+            val credits = assertNotNull(assertIs<ProviderError.ParseFailed>(failure.error).credits)
+            assertEquals("account", credits.accountKey)
+            assertEquals("credit", credits.records.single().id)
+            assertEquals(2000L, credits.records.single().amountMinor)
+        }
     }
     @Test fun `金额多余有效小数与溢出明确失败`() {
         assertIs<ProviderResult.Failure>(parse("-1.239元"))

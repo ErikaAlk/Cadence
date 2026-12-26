@@ -93,8 +93,8 @@ class ScheduleBackup(
                 name("title").value(plan.title)
                 name("note").value(plan.note)
                 name("date").value(plan.date.toString())
-                name("start").value(plan.start?.toString())
-                name("end").value(plan.end?.toString())
+                name("start").value((plan.start ?: plan.unconfirmedTime)?.toString())
+                name("end").value((plan.end ?: plan.unconfirmedTime)?.toString())
                 name("done").value(plan.done)
                 name("edited").value(plan.edited)
                 name("createdAt").value(row.createdAt)
@@ -251,6 +251,7 @@ class ScheduleBackup(
                 // 在提交前走实际的 CursorWindow 读取，超出该设备行容量时整份事务撤销。
                 check(db.courses().byId(id) == entity)
             }
+            var lastWeek = 0
             prepared.each("sessions") { row ->
                 val id = row.id()
                 val session = CourseSession(
@@ -266,6 +267,7 @@ class ScheduleBackup(
                     note = row.optionalText("note"),
                 )
                 checkPeriods(session, null)
+                lastWeek = maxOf(lastWeek, session.weeks.lastWeek() ?: 0)
                 val entity = session.toEntity()
                 if (db.sessions().insertRestored(entity) == -1L) duplicate()
                 check(db.sessions().byId(id) == entity)
@@ -275,15 +277,20 @@ class ScheduleBackup(
                 val session = db.sessions().byId(id)?.toModel() ?: throw NoSuchElementException("找不到覆盖对应的课程安排")
                 val local = row.overrideFor(session)
                 checkPeriods(session, local)
+                lastWeek = maxOf(lastWeek, local.weeks?.lastWeek() ?: 0)
                 val entity = local.toEntity()
                 if (db.overrides().insertRestored(entity) == -1L) duplicate()
                 check(db.overrides().bySession(id) == entity)
             }
-            prepared.semester?.let { sem ->
+            val sem = prepared.semester
+            if (sem == null) {
+                repo.ensureSemester(lastWeek)
+            } else {
                 val name = sem.text("name")
                 val start = LocalDate.ofEpochDay(sem.long("startEpochDay"))
-                val weeks = sem.int("totalWeeks")
-                if (!Semester.supports(start, weeks)) throw JSONException("学期日期或总周数超出范围")
+                val declared = sem.int("totalWeeks")
+                val weeks = maxOf(declared, lastWeek)
+                if (declared < 1 || !Semester.supports(start, weeks)) throw JSONException("学期日期或总周数超出范围")
                 val current = db.semesters().activeNow()
                 if (current == null) {
                     check(repo.saveSemester(null, name, start, weeks))
@@ -343,12 +350,16 @@ class ScheduleBackup(
     }
 
     private fun JsonObject.plan(id: String): PlanItem {
+        val start = optionalText("start")?.let(LocalTime::parse)
+        val end = optionalText("end")?.let(LocalTime::parse)
+        // 旧版从数据库导出的同一分钟，和数据库一样保留为待确认时间。
+        val unconfirmed = start?.takeIf { it == end }
         val draft = PlanDraft(
             title = text("title"),
             note = optionalText("note"),
             date = LocalDate.parse(text("date")),
-            start = optionalText("start")?.let(LocalTime::parse),
-            end = optionalText("end")?.let(LocalTime::parse),
+            start = start.takeIf { unconfirmed == null },
+            end = end.takeIf { unconfirmed == null },
         )
         return PlanItem(
             id = id,
@@ -359,6 +370,7 @@ class ScheduleBackup(
             date = draft.date,
             start = draft.start,
             end = draft.end,
+            unconfirmedTime = unconfirmed,
             done = boolean("done"),
             edited = boolean("edited"),
             createdAt = Instant.ofEpochMilli(long("createdAt")),
@@ -368,11 +380,16 @@ class ScheduleBackup(
 
     private suspend fun checkPeriods(session: CourseSession, local: SessionOverride?) {
         val source = db.courses().sourceIdOf(session.courseId) ?: return // 外键约束检查缺失课程
-        val start = local?.startPeriod ?: session.startPeriod
-        val end = local?.endPeriod ?: session.endPeriod
-        // 旧版编辑器允许手动课排到第 20 节。
-        if (source == Course.SOURCE_MANUAL && start in 1..20 && end in start..20) return
-        if (!repo.supportsPeriods(source, start, end)) throw JSONException("备份中的上课节次与当前作息不符")
+        fun validate(start: Int, end: Int) {
+            // 旧版编辑器允许手动课排到第 20 节。
+            if (source == Course.SOURCE_MANUAL && start in 1..20 && end in start..20) return
+            if (!repo.supportsPeriods(source, start, end)) throw JSONException("备份中的上课节次与当前作息不符")
+        }
+        if (local != null && (local.startPeriod == null) != (local.endPeriod == null)) {
+            validate(local.startPeriod ?: checkNotNull(local.seen.startPeriod), local.endPeriod ?: checkNotNull(local.seen.endPeriod))
+        }
+        val periods = local?.resolvePeriods(session)
+        validate(periods?.startPeriod ?: session.startPeriod, periods?.endPeriod ?: session.endPeriod)
     }
 
     private fun Reader.strictJson() = JsonReader(this).apply { strictness = Strictness.STRICT }
