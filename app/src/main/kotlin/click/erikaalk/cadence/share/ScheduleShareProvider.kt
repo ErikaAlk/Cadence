@@ -18,7 +18,6 @@ import click.erikaalk.cadence.domain.PLAN_ORDER
 import click.erikaalk.cadence.domain.PlanText
 import click.erikaalk.cadence.domain.calendarDaysBetween
 import click.erikaalk.cadence.domain.classesBetween
-import click.erikaalk.cadence.domain.eventSlot
 import click.erikaalk.cadence.domain.planPeriods
 import click.erikaalk.cadence.model.PlanDraft
 import kotlinx.coroutines.runBlocking
@@ -186,11 +185,12 @@ class ScheduleShareProvider : ContentProvider() {
         val zone = ZoneId.systemDefault()
         val graph = graph()
         return runBlocking {
-            val slot = graph.repository.currentResolver().eventSlot(
+            val written = graph.repository.putExternalEvent(
+                app, externalId, title, location,
                 LocalDateTime.ofInstant(Instant.ofEpochMilli(start), zone),
                 LocalDateTime.ofInstant(Instant.ofEpochMilli(end), zone),
-            ) ?: return@runBlocking null
-            graph.repository.putExternalEvent(app, externalId, title, location, slot)
+            )
+            if (!written) return@runBlocking null
             graph.postCommit.onScheduleChanged()
             uri.buildUpon().appendPath(externalId).build()
         }

@@ -7,6 +7,7 @@ import click.erikaalk.cadence.domain.ActiveSessionResolver
 import androidx.room.withTransaction
 import click.erikaalk.cadence.domain.CoursePalette
 import click.erikaalk.cadence.domain.EventSlot
+import click.erikaalk.cadence.domain.eventSlot
 import click.erikaalk.cadence.domain.OverrideConflicts
 import click.erikaalk.cadence.domain.OverrideConflict
 import click.erikaalk.cadence.model.Course
@@ -26,6 +27,7 @@ import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.map
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.util.UUID
 
 /**
@@ -231,7 +233,15 @@ class ScheduleRepository(
      * 一次一门的话课表里是几十门同名的课，颜色各不相同，隐藏也只能一周一周地隐藏。
      * 手动课程同步永不删（不变量 5）；用户给这门课改的显示名、颜色、备注、隐藏，再写也不会改回去。
      */
-    suspend fun putExternalEvent(app: String, externalId: String, title: String, location: String?, slot: EventSlot) {
+    suspend fun putExternalEvent(
+        app: String, externalId: String, title: String, location: String?, start: LocalDateTime, end: LocalDateTime,
+    ): Boolean = db.withTransaction {
+        val slot = calendarResolver(activeSemester()).eventSlot(start, end) ?: return@withTransaction false
+        putExternalEvent(app, externalId, title, location, slot)
+        true
+    }
+
+    internal suspend fun putExternalEvent(app: String, externalId: String, title: String, location: String?, slot: EventSlot) {
         val sessionId = externalSessionId(app, externalId)
         val courseId = externalCourseId(app, title)
         val session = ManualSessionDraft(

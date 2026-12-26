@@ -60,6 +60,18 @@ class ExternalEventsTest {
     private suspend fun course(id: String) = db.courses().byId(id)!!.toModel()
 
     @Test
+    fun `外部活动按写入时的学期落在指定日期`() = runTest {
+        val day = java.time.LocalDate.of(2026, 9, 14)
+        val start = day.atTime(8, 0)
+        val end = day.atTime(8, 45)
+        assertTrue(repo.saveSemester(null, "秋季", day.minusWeeks(1), 16))
+        assertTrue(repo.setSemesterStart(checkNotNull(repo.activeSemester()).id, day))
+        assertTrue(repo.putExternalEvent(app, "task-1", "晚自习", null, start, end))
+        assertFalse(repo.putExternalEvent(app, "task-1", "晚自习", null, start.minusWeeks(1), end.minusWeeks(1)))
+        assertEquals(listOf(week7), repo.currentResolver().classesOn(day).map { it.session.id })
+    }
+
+    @Test
     fun `手动课程写入安排失败时不留下空课程`() = runTest {
         db.openHelper.writableDatabase.execSQL(
             "CREATE TRIGGER reject_session BEFORE INSERT ON session BEGIN SELECT RAISE(ABORT, 'reject'); END",
