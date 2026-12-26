@@ -44,6 +44,16 @@ class LzuCampusTransactionsTest {
         assertEquals("1.20", (wallets("1.20") as ProviderResult.Success).value.single().balance)
     }
 
+    @Test fun `支付渠道字段类型错误时停止读取`() {
+        fun channels(table: String) = LzuCampusCard.parseChannels(
+            kotlinx.serialization.json.Json.parseToJsonElement("""{"Code":1,"Table":$table}""") as kotlinx.serialization.json.JsonObject
+        )
+        for (table in listOf("[null]", """{"PayChannelId":{}}""", """{"PayChannelId":"000001","ChildChannelId":[]}""")) {
+            assertIs<ProviderResult.Failure>(channels(table))
+        }
+        assertIs<ProviderResult.Success<*>>(channels("""[{"PayChannelId":"000001"}]"""))
+    }
+
     @Test fun `学校新增未知支付渠道时不给出可选支付名称`() {
         kotlin.test.assertNull(LzuCampusCard.rechargeChannelName("999999"))
     }

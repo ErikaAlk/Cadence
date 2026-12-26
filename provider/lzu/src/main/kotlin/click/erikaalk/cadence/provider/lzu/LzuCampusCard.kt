@@ -165,17 +165,9 @@ class LzuCampusCard(private val mobile: LzuMobile) : CampusCardAdapter {
         val channelsBody = (channelsResult as ProviderResult.Success).value
         val channels: List<CampusRechargeChannel>
         if (channelsBody.trimStart().startsWith("{")) {
-            val root = Json.parseToJsonElement(channelsBody).jsonObject
-            val code = (root["Code"] ?: root["code"])?.jsonPrimitive?.content
-            if (code != "1") return mobileParseFailure("学校支付渠道不可用（$code）：" + (root["Msg"] ?: root["msg"])?.jsonPrimitive?.content.orEmpty())
-            val table = root["Table"]
-            val rows = when (table) { is JsonArray -> table; is JsonObject -> listOf(table); else -> emptyList() }
-            channels = rows.map { item ->
-                val row = item.jsonObject
-                val channel = row["PayChannelId"]?.jsonPrimitive?.content ?: return mobileParseFailure("学校支付渠道缺少编号")
-                val name = rechargeChannelName(channel) ?: return mobileParseFailure("学校返回未支持的支付渠道")
-                CampusRechargeChannel(channel + ":" + row["ChildChannelId"]?.jsonPrimitive?.content.orEmpty(), name)
-            }
+            val parsed = parseChannels(Json.parseToJsonElement(channelsBody).jsonObject)
+            if (parsed is ProviderResult.Failure) return parsed
+            channels = (parsed as ProviderResult.Success).value
         } else {
             val channelsDoc = xml(channelsBody)
             if (channelsDoc.selectFirst("Code")?.text() != "1") return mobileParseFailure("学校支付渠道不可用：" + channelsDoc.selectFirst("Msg")?.text().orEmpty())
@@ -284,6 +276,32 @@ class LzuCampusCard(private val mobile: LzuMobile) : CampusCardAdapter {
                 "Url" to "http://app.lzu.edu.cn:8080/easytong_webapp/#/rechargeResult?cardAccNum=$cardId&isOtherPay=true")
             beforeSend()
             return ProviderResult.Success(fields)
+        }
+
+        internal fun parseChannels(root: JsonObject): ProviderResult<List<CampusRechargeChannel>> {
+            val code = ((root["Code"] ?: root["code"]) as? JsonPrimitive)?.contentOrNull
+                ?: return mobileParseFailure("学校支付渠道缺少状态")
+            if (code != "1") return mobileParseFailure("学校支付渠道不可用（$code）：" +
+                ((root["Msg"] ?: root["msg"]) as? JsonPrimitive)?.contentOrNull.orEmpty())
+            val table = root["Table"]
+            val rows = when (table) {
+                is JsonArray -> table
+                is JsonObject -> listOf(table)
+                null, JsonNull -> emptyList()
+                else -> return mobileParseFailure("学校支付渠道列表无效")
+            }
+            return ProviderResult.Success(rows.map { item ->
+                val row = item as? JsonObject ?: return mobileParseFailure("学校支付渠道记录无效")
+                val channel = (row["PayChannelId"] as? JsonPrimitive)?.contentOrNull
+                    ?: return mobileParseFailure("学校支付渠道缺少编号")
+                val name = rechargeChannelName(channel) ?: return mobileParseFailure("学校返回未支持的支付渠道")
+                val child = when (val value = row["ChildChannelId"]) {
+                    null, JsonNull -> ""
+                    is JsonPrimitive -> value.content
+                    else -> return mobileParseFailure("学校支付子渠道编号无效")
+                }
+                CampusRechargeChannel("$channel:$child", name)
+            })
         }
 
         // 渠道编号与名称来自学校公开 static/config.js。
