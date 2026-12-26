@@ -2,7 +2,6 @@ package click.erikaalk.cadence.data
 
 import androidx.room.withTransaction
 import click.erikaalk.cadence.data.db.CadenceDatabase
-import click.erikaalk.cadence.data.db.SemesterEntity
 import click.erikaalk.cadence.data.db.toEntity
 import click.erikaalk.cadence.data.db.toModel
 import click.erikaalk.cadence.domain.OverrideConflicts
@@ -11,336 +10,371 @@ import click.erikaalk.cadence.model.CourseSession
 import click.erikaalk.cadence.model.OverrideSeen
 import click.erikaalk.cadence.model.PlanDraft
 import click.erikaalk.cadence.model.PlanItem
-import click.erikaalk.cadence.model.SessionOverride
 import click.erikaalk.cadence.model.Semester
+import click.erikaalk.cadence.model.SessionOverride
 import click.erikaalk.cadence.model.WeekSet
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import org.json.JSONArray
-import org.json.JSONException
-import org.json.JSONObject
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
+import com.google.gson.JsonPrimitive
+import com.google.gson.Strictness
+import com.google.gson.stream.JsonReader
+import com.google.gson.stream.JsonToken
+import com.google.gson.stream.JsonWriter
+import java.io.Closeable
+import java.io.File
+import java.io.InterruptedIOException
+import java.io.Reader
+import java.io.Writer
+import java.nio.channels.Channels
+import java.nio.channels.FileChannel
+import java.nio.file.StandardOpenOption
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
+import java.util.UUID
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import org.json.JSONException
 
-/**
- * 本地导出 / 导入。**不含任何认证信息**——只有课表本身和用户自己的设置。
- * 导入是全量替换，所以调用方必须先跟用户确认。
- */
-class ScheduleBackup(private val db: CadenceDatabase, private val repo: ScheduleRepository) {
-
-    private data class Snapshot(
-        val courses: List<Course>,
-        val sessions: List<CourseSession>,
-        val overrides: List<SessionOverride>,
-        val plans: List<PlanItem>,
-        val semester: SemesterEntity?,
-    )
-
-    suspend fun export(): String = withContext(Dispatchers.Default) {
-        // 同步可能同时改动多张表，读完同一份快照就释放事务，再序列化。
-        val snapshot = db.withTransaction {
-            Snapshot(
-                db.courses().getAll().map { it.toModel() },
-                db.sessions().getAll().map { it.toModel() },
-                db.overrides().getAll().map { it.toModel() },
-                db.plans().getAll().map { it.toModel() },
-                db.semesters().activeNow(),
-            )
+/** 文件备份只包含课程、覆盖、计划和学期，不包含凭据。调用方负责关闭传入的流。 */
+class ScheduleBackup(
+    private val db: CadenceDatabase,
+    private val repo: ScheduleRepository,
+    private val cacheDir: File,
+) {
+    /** 在同一事务内按主键翻页，使各表来自同一时刻。目标应为本机文件。 */
+    suspend fun exportTo(writer: Writer) {
+        val out = JsonWriter(writer)
+        db.withTransaction {
+            out.beginObject().name("version").value(VERSION)
+            out.records("courses", db.courses()::backupPage, { it.id }) { row ->
+                name("sourceId").value(row.sourceId)
+                name("sourceCourseId").value(row.sourceCourseId)
+                name("officialName").value(row.officialName)
+                name("displayName").value(row.displayName)
+                name("colorIndex").value(row.colorIndex)
+                name("note").value(row.note)
+                name("hidden").value(row.hidden)
+            }
+            out.records("sessions", db.sessions()::backupPage, { it.id }) { row ->
+                name("courseId").value(row.courseId)
+                name("sourceSessionId").value(row.sourceSessionId)
+                name("dayOfWeek").value(row.dayOfWeek)
+                name("startPeriod").value(row.startPeriod)
+                name("endPeriod").value(row.endPeriod)
+                name("weeks").value(WeekSet(row.weeksBits).format())
+                name("teacher").value(row.teacher)
+                name("location").value(row.location)
+                name("note").value(row.note)
+            }
+            out.records("overrides", db.overrides()::backupPage, { it.sessionId }, "sessionId") { row ->
+                name("dayOfWeek").value(row.dayOfWeek)
+                name("startPeriod").value(row.startPeriod)
+                name("endPeriod").value(row.endPeriod)
+                name("weeks").value(row.weeksBits?.let { WeekSet(it).format() })
+                name("teacher").value(row.teacher)
+                name("location").value(row.location)
+                name("seen").beginObject()
+                name("dayOfWeek").value(row.seenDayOfWeek)
+                name("startPeriod").value(row.seenStartPeriod)
+                name("endPeriod").value(row.seenEndPeriod)
+                name("weeks").value(row.seenWeeksBits?.let { WeekSet(it).format() })
+                name("teacher").value(row.seenTeacher)
+                name("location").value(row.seenLocation)
+                endObject()
+            }
+            out.records("plans", db.plans()::backupPage, { it.id }) { row ->
+                val plan = row.toModel()
+                name("source").value(plan.source)
+                name("sourceName").value(plan.sourceName)
+                name("title").value(plan.title)
+                name("note").value(plan.note)
+                name("date").value(plan.date.toString())
+                name("start").value(plan.start?.toString())
+                name("end").value(plan.end?.toString())
+                name("done").value(plan.done)
+                name("edited").value(plan.edited)
+                name("createdAt").value(row.createdAt)
+                name("updatedAt").value(row.updatedAt)
+            }
+            db.semesters().activeNow()?.let { semester ->
+                out.name("semester").beginObject()
+                out.name("id").value(semester.id)
+                out.name("name").value(semester.name)
+                out.name("startEpochDay").value(semester.startEpochDay)
+                out.name("totalWeeks").value(semester.totalWeeks)
+                out.endObject()
+            }
+            out.endObject()
+            out.flush()
         }
-        val root = JSONObject()
-        root.put("version", VERSION)
-
-        val courses = JSONArray()
-        snapshot.courses.forEach { c ->
-            courses.put(
-                JSONObject().apply {
-                    put("id", c.id)
-                    put("sourceId", c.sourceId)
-                    put("sourceCourseId", c.sourceCourseId ?: JSONObject.NULL)
-                    put("officialName", c.officialName)
-                    put("displayName", c.displayName ?: JSONObject.NULL)
-                    put("colorIndex", c.colorIndex)
-                    put("note", c.note ?: JSONObject.NULL)
-                    put("hidden", c.hidden)
-                },
-            )
-        }
-        root.put("courses", courses)
-
-        val sessions = JSONArray()
-        snapshot.sessions.forEach { s ->
-            sessions.put(
-                JSONObject().apply {
-                    put("id", s.id)
-                    put("courseId", s.courseId)
-                    put("sourceSessionId", s.sourceSessionId ?: JSONObject.NULL)
-                    put("dayOfWeek", s.dayOfWeek.value)
-                    put("startPeriod", s.startPeriod)
-                    put("endPeriod", s.endPeriod)
-                    put("weeks", s.weeks.format())
-                    put("teacher", s.teacher ?: JSONObject.NULL)
-                    put("location", s.location ?: JSONObject.NULL)
-                },
-            )
-        }
-        root.put("sessions", sessions)
-
-        val overrides = JSONArray()
-        snapshot.overrides.forEach { o ->
-            overrides.put(
-                JSONObject().apply {
-                    put("sessionId", o.sessionId)
-                    put("dayOfWeek", o.dayOfWeek?.value ?: JSONObject.NULL)
-                    put("startPeriod", o.startPeriod ?: JSONObject.NULL)
-                    put("endPeriod", o.endPeriod ?: JSONObject.NULL)
-                    put("weeks", o.weeks?.format() ?: JSONObject.NULL)
-                    put("teacher", o.teacher ?: JSONObject.NULL)
-                    put("location", o.location ?: JSONObject.NULL)
-                    // 用户拿主意时教务的值：没拿主意的冲突导到别的手机上还在
-                    put(
-                        "seen",
-                        JSONObject().apply {
-                            put("dayOfWeek", o.seen.dayOfWeek?.value ?: JSONObject.NULL)
-                            put("startPeriod", o.seen.startPeriod ?: JSONObject.NULL)
-                            put("endPeriod", o.seen.endPeriod ?: JSONObject.NULL)
-                            put("weeks", o.seen.weeks?.format() ?: JSONObject.NULL)
-                            put("teacher", o.seen.teacher ?: JSONObject.NULL)
-                            put("location", o.seen.location ?: JSONObject.NULL)
-                        },
-                    )
-                },
-            )
-        }
-        root.put("overrides", overrides)
-
-        val plans = JSONArray()
-        snapshot.plans.forEach { p ->
-            plans.put(
-                JSONObject().apply {
-                    put("id", p.id)
-                    put("source", p.source)
-                    put("sourceName", p.sourceName ?: JSONObject.NULL)
-                    put("title", p.title)
-                    put("note", p.note ?: JSONObject.NULL)
-                    put("date", p.date.toString())
-                    put("start", p.start?.toString() ?: JSONObject.NULL)
-                    put("end", p.end?.toString() ?: JSONObject.NULL)
-                    put("done", p.done)
-                    put("edited", p.edited)
-                    // 同一天的待办靠它排先后，导出再导入顺序不能变
-                    put("createdAt", p.createdAt.toEpochMilli())
-                    put("updatedAt", p.updatedAt.toEpochMilli())
-                },
-            )
-        }
-        root.put("plans", plans)
-
-        snapshot.semester?.let { sem ->
-            root.put(
-                "semester",
-                JSONObject().apply {
-                    put("id", sem.id)
-                    put("name", sem.name)
-                    put("startEpochDay", sem.startEpochDay)
-                    put("totalWeeks", sem.totalWeeks)
-                },
-            )
-        }
-
-        root.toString(2)
     }
 
-    /**
-     * 全量替换。先把整份文件解析完，再在一个事务里清库、写入、合并旧版的外部活动
-     * （[ScheduleRepository.mergeExternalEvents]，v0.2.3 之前导出的文件里还是一次活动一门课）。
-     * 解析不出来、写库撞上约束，都在这里抛异常，本地课表原封不动。
-     */
-    suspend fun import(json: String): Unit = withContext(Dispatchers.Default) {
-        val root = JSONObject(json)
-        if (root.get("version") != VERSION) throw JSONException("不支持的课表备份版本")
-        val courses = root.records("courses")
-        val sessions = root.records("sessions")
-        val overrides = root.records("overrides", "sessionId")
+    private suspend fun <T> JsonWriter.records(
+        key: String,
+        fetch: suspend (String, Int) -> List<T>,
+        id: (T) -> String,
+        idKey: String = "id",
+        write: JsonWriter.(T) -> Unit,
+    ) {
+        name(key).beginArray()
+        var after = ""
+        do {
+            val page = fetch(after, PAGE_SIZE)
+            for (row in page) {
+                currentCoroutineContext().ensureActive()
+                after = id(row)
+                beginObject().name(idKey).value(after)
+                write(row)
+                endObject()
+            }
+        } while (page.size == PAGE_SIZE)
+        endArray()
+    }
 
-        val parsedCourses = (0 until courses.length()).map { i ->
-            val o = courses.getJSONObject(i)
-            Course(
-                id = o.getString("id"),
-                sourceId = o.field<String>("sourceId"),
-                sourceCourseId = o.optStringOrNull("sourceCourseId"),
-                officialName = o.field<String>("officialName"),
-                displayName = o.optStringOrNull("displayName"),
-                colorIndex = if (o.has("colorIndex")) o.field<Int>("colorIndex") else 0,
-                note = o.optStringOrNull("note"),
-                hidden = if (o.has("hidden")) o.field<Boolean>("hidden") else false,
-                createdAt = Instant.now(),
-                updatedAt = Instant.now(),
-            )
-        }
-        val parsedSessions = (0 until sessions.length()).map { i ->
-            val o = sessions.getJSONObject(i)
-            CourseSession(
-                id = o.getString("id"),
-                courseId = o.field<String>("courseId"),
-                sourceSessionId = o.optStringOrNull("sourceSessionId"),
-                dayOfWeek = DayOfWeek.of(o.field<Int>("dayOfWeek")),
-                startPeriod = o.field<Int>("startPeriod"),
-                endPeriod = o.field<Int>("endPeriod"),
-                weeks = o.weeks("weeks"),
-                teacher = o.optStringOrNull("teacher"),
-                location = o.optStringOrNull("location"),
-            )
-        }
-        val sessionsById = parsedSessions.associateBy { it.id }
-        val parsedOverrides = (0 until overrides.length()).map { i ->
-            val o = overrides.getJSONObject(i)
-            val override = SessionOverride(
-                sessionId = o.getString("sessionId"),
-                dayOfWeek = o.optDayOrNull("dayOfWeek"),
-                startPeriod = o.optIntOrNull("startPeriod"),
-                endPeriod = o.optIntOrNull("endPeriod"),
-                weeks = o.optWeeksOrNull("weeks"),
-                teacher = o.optStringOrNull("teacher"),
-                location = o.optStringOrNull("location"),
-            )
-            val seen = if (o.has("seen")) o.getJSONObject("seen") else null
-            if (seen != null) {
-                OverrideConflicts.requireSeen(
-                    override.copy(
-                        seen = OverrideSeen(
-                            dayOfWeek = seen.optDayOrNull("dayOfWeek"),
-                            startPeriod = seen.optIntOrNull("startPeriod"),
-                            endPeriod = seen.optIntOrNull("endPeriod"),
-                            weeks = seen.optWeeksOrNull("weeks"),
-                            teacher = seen.optStringOrNull("teacher"),
-                            location = seen.optStringOrNull("location"),
-                        ),
-                    ),
-                )
-            } else {
-                // v0.2.4 之前导出的文件没有这一段：按文件里教务的值记下，导进来不带冲突
-                OverrideConflicts.stamp(null, override, sessionsById.getValue(override.sessionId))
-            }
-        }
-        val sources = parsedCourses.associate { it.id to it.sourceId }
-        val overridesById = parsedOverrides.associateBy { it.sessionId }
-        for (session in parsedSessions) {
-            val source = sources[session.courseId] ?: continue // 缺少课程由数据库外键拒绝
-            val local = overridesById[session.id]
-            if (!canImportPeriods(source, session.startPeriod, session.endPeriod) ||
-                (local != null && !canImportPeriods(
-                    source, local.startPeriod ?: session.startPeriod, local.endPeriod ?: session.endPeriod,
-                ))
-            ) throw JSONException("备份中的上课节次与当前作息不符")
-        }
-        // 导出时没有学期就不写这一项，导入时也就不动本地的
-        val parsedSemester = if (root.has("semester")) {
-            val sem = root.getJSONObject("semester")
-            ImportedSemester(
-                name = sem.field<String>("name"),
-                startDate = LocalDate.ofEpochDay(sem.integer("startEpochDay")),
-                totalWeeks = sem.field<Int>("totalWeeks"),
-            ).also {
-                if (!Semester.supports(it.startDate, it.totalWeeks)) throw JSONException("学期日期或总周数超出范围")
-            }
-        } else null
-        // v0.3.0 之前导出的文件没有计划：这一项不写就不动本地的（同上面的学期）
-        val parsedPlans = if (root.has("plans")) {
-            val plans = root.records("plans")
-            (0 until plans.length()).map { i ->
-                val o = plans.getJSONObject(i)
-                val draft = PlanDraft(
-                    title = o.field<String>("title"),
-                    note = o.optStringOrNull("note"),
-                    date = LocalDate.parse(o.field<String>("date")),
-                    start = o.optStringOrNull("start")?.let { LocalTime.parse(it) },
-                    end = o.optStringOrNull("end")?.let { LocalTime.parse(it) },
-                )
-                PlanItem(
-                    id = o.getString("id"),
-                    source = o.field<String>("source"),
-                    sourceName = o.optStringOrNull("sourceName"),
-                    title = draft.title,
-                    note = draft.note,
-                    date = draft.date,
-                    start = draft.start,
-                    end = draft.end,
-                    done = o.field<Boolean>("done"),
-                    edited = o.field<Boolean>("edited"),
-                    createdAt = Instant.ofEpochMilli(o.integer("createdAt")),
-                    updatedAt = Instant.ofEpochMilli(o.integer("updatedAt")),
-                )
-            }
-        } else null
+    /** 每个数组各自暂存，允许任意字段顺序。并发导入不共享文件。 */
+    class PreparedImport internal constructor() : Closeable {
+        internal val sections = mutableMapOf<String, FileChannel>()
+        internal var semester: JsonObject? = null
 
-        db.withTransaction {
-            db.courses().deleteByIds(db.courses().getAll().map { it.id })
-            db.courses().upsert(parsedCourses.map { it.toEntity() })
-            db.sessions().upsert(parsedSessions.map { it.toEntity() })
-            parsedOverrides.forEach { db.overrides().upsert(it.toEntity()) }
-            // 学期 ID 和来源还是本地那个，只换名字、开学日期和总周数
-            parsedSemester?.let { sem ->
-                db.semesters().activeNow()?.toModel()?.let { current ->
-                    db.semesters().setActive(
-                        current.copy(name = sem.name, startDate = sem.startDate, totalWeeks = sem.totalWeeks).toEntity(),
-                    )
+        override fun close() {
+            sections.values.forEach { it.close() }
+        }
+    }
+
+    /** 不持有数据库事务等待外部文件。取消或读取失败时自动清理已写入的片段。 */
+    fun prepareImport(reader: Reader, cacheDir: File = this.cacheDir): PreparedImport {
+        val prepared = PreparedImport()
+        var completed = false
+        try {
+            reader.strictJson().let { input ->
+                if (input.peek() != JsonToken.BEGIN_OBJECT) throw JSONException("课表备份格式错误")
+                input.beginObject()
+                val found = mutableSetOf<String>()
+                while (input.hasNext()) {
+                    checkInterrupted()
+                    val key = input.nextName()
+                    if (key !in FIELDS) {
+                        input.skipValue()
+                        continue
+                    }
+                    if (!found.add(key)) throw JSONException("课表备份字段重复")
+                    when (key) {
+                        "version" -> if (input.peek() != JsonToken.NUMBER || input.nextString() != VERSION.toString()) {
+                            throw JSONException("不支持的课表备份版本")
+                        }
+                        "semester" -> prepared.semester = input.record()
+                        else -> {
+                            if (input.peek() != JsonToken.BEGIN_ARRAY) throw JSONException("备份中的列表格式错误")
+                            input.beginArray()
+                            // Android 打开后就解除目录项，进程终止时由系统释放，不遗留课表内容。
+                            val channel = FileChannel.open(
+                                cacheDir.resolve("cadence-$key-${UUID.randomUUID()}").toPath(),
+                                StandardOpenOption.CREATE_NEW, StandardOpenOption.READ,
+                                StandardOpenOption.WRITE, StandardOpenOption.DELETE_ON_CLOSE,
+                            )
+                            prepared.sections[key] = channel
+                            val out = JsonWriter(Channels.newWriter(channel, Charsets.UTF_8.newEncoder(), -1).buffered())
+                            out.beginArray()
+                            while (input.hasNext()) {
+                                checkInterrupted()
+                                out.jsonValue(input.record().toString())
+                            }
+                            out.endArray().flush()
+                            channel.position(0)
+                            input.endArray()
+                        }
+                    }
+                }
+                input.endObject()
+                if (input.peek() != JsonToken.END_DOCUMENT || !found.containsAll(REQUIRED)) {
+                    throw JSONException("课表备份不完整")
                 }
             }
-            parsedPlans?.let { plans ->
+            checkInterrupted()
+            completed = true
+            return prepared
+        } finally {
+            if (!completed) prepared.close()
+        }
+    }
+
+    private fun checkInterrupted() {
+        if (Thread.currentThread().isInterrupted) throw InterruptedIOException("已取消读取课表")
+    }
+
+    /** 按外键依赖顺序逐条检查和写入，任何错误均使整个事务撤销。 */
+    suspend fun restore(prepared: PreparedImport) {
+        db.withTransaction {
+            db.courses().deleteAll()
+            prepared.each("courses") { row ->
+                val id = row.id()
+                if (db.courses().byId(id) != null) duplicate()
+                val now = Instant.now()
+                val course = Course(
+                    id = id,
+                    sourceId = row.text("sourceId"),
+                    sourceCourseId = row.optionalText("sourceCourseId"),
+                    officialName = row.text("officialName"),
+                    displayName = row.optionalText("displayName"),
+                    colorIndex = if (row.has("colorIndex")) row.int("colorIndex") else 0,
+                    note = row.optionalText("note"),
+                    hidden = if (row.has("hidden")) row.boolean("hidden") else false,
+                    createdAt = now,
+                    updatedAt = now,
+                )
+                db.courses().upsert(listOf(course.toEntity()))
+            }
+            prepared.each("sessions") { row ->
+                val id = row.id()
+                if (db.sessions().byId(id) != null) duplicate()
+                val session = CourseSession(
+                    id = id,
+                    courseId = row.text("courseId"),
+                    sourceSessionId = row.optionalText("sourceSessionId"),
+                    dayOfWeek = DayOfWeek.of(row.int("dayOfWeek")),
+                    startPeriod = row.int("startPeriod"),
+                    endPeriod = row.int("endPeriod"),
+                    weeks = row.weeks("weeks"),
+                    teacher = row.optionalText("teacher"),
+                    location = row.optionalText("location"),
+                    note = row.optionalText("note"),
+                )
+                checkPeriods(session, null)
+                db.sessions().upsert(listOf(session.toEntity()))
+            }
+            prepared.each("overrides") { row ->
+                val id = row.id("sessionId")
+                if (db.overrides().bySession(id) != null) duplicate()
+                val session = db.sessions().byId(id)?.toModel() ?: throw NoSuchElementException("找不到覆盖对应的课程安排")
+                val local = row.overrideFor(session)
+                checkPeriods(session, local)
+                db.overrides().upsert(local.toEntity())
+            }
+            prepared.semester?.let { sem ->
+                val name = sem.text("name")
+                val start = LocalDate.ofEpochDay(sem.long("startEpochDay"))
+                val weeks = sem.int("totalWeeks")
+                if (!Semester.supports(start, weeks)) throw JSONException("学期日期或总周数超出范围")
+                db.semesters().activeNow()?.let { current ->
+                    db.semesters().setActive(current.copy(name = name, startEpochDay = start.toEpochDay(), totalWeeks = weeks))
+                }
+            }
+            // v0.3.0 之前没有计划，保留本地已有计划。明确的空列表仍会清空计划。
+            if ("plans" in prepared.sections) {
                 db.plans().deleteAll()
-                db.plans().upsert(plans.map { it.toEntity() })
+                prepared.each("plans") { row ->
+                    val id = row.id()
+                    if (db.plans().byId(id) != null) duplicate()
+                    db.plans().upsert(listOf(row.plan(id).toEntity()))
+                }
             }
             repo.mergeExternalEvents()
         }
     }
 
-    private data class ImportedSemester(val name: String, val startDate: LocalDate, val totalWeeks: Int)
-
-    // 旧版编辑器允许手动课排到第 20 节。保留原始节次，不为它猜测上课时间。
-    private fun canImportPeriods(source: String, start: Int, end: Int): Boolean =
-        repo.supportsPeriods(source, start, end) ||
-            (source == Course.SOURCE_MANUAL && start in 1..20 && end in start..20)
-
-    private fun JSONObject.records(key: String, idKey: String = "id"): JSONArray {
-        val records = getJSONArray(key)
-        val ids = HashSet<String>()
-        for (index in 0 until records.length()) {
-            val id = records.getJSONObject(index).field<String>(idKey)
-            if (id.isBlank() || !ids.add(id)) throw JSONException("$key 中的标识为空或重复")
+    private suspend fun PreparedImport.each(key: String, consume: suspend (JsonObject) -> Unit) {
+        Channels.newReader(sections.getValue(key), Charsets.UTF_8.newDecoder(), -1).buffered().use { reader ->
+            val input = reader.strictJson()
+            input.beginArray()
+            while (input.hasNext()) {
+                currentCoroutineContext().ensureActive()
+                consume(input.record())
+            }
+            input.endArray()
+            if (input.peek() != JsonToken.END_DOCUMENT) throw JSONException("备份暂存文件损坏")
         }
-        return records
     }
 
-    // JSONObject 的 getString、getInt 等会自动转换类型，导入时只接受导出格式。
-    private inline fun <reified T> JSONObject.field(key: String): T =
-        get(key) as? T ?: throw JSONException("$key 类型错误")
-
-    private fun JSONObject.integer(key: String): Long = when (val value = get(key)) {
-        is Int -> value.toLong()
-        is Long -> value
-        else -> throw JSONException("$key 必须是整数")
+    private fun JsonObject.overrideFor(session: CourseSession): SessionOverride {
+        val local = SessionOverride(
+            sessionId = session.id,
+            dayOfWeek = optionalInt("dayOfWeek")?.let(DayOfWeek::of),
+            startPeriod = optionalInt("startPeriod"),
+            endPeriod = optionalInt("endPeriod"),
+            weeks = optionalWeeks(),
+            teacher = optionalText("teacher"),
+            location = optionalText("location"),
+        )
+        if (!has("seen")) return OverrideConflicts.stamp(null, local, session)
+        val seen = get("seen") as? JsonObject ?: throw JSONException("课程覆盖格式错误")
+        return OverrideConflicts.requireSeen(local.copy(seen = OverrideSeen(
+            dayOfWeek = seen.optionalInt("dayOfWeek")?.let(DayOfWeek::of),
+            startPeriod = seen.optionalInt("startPeriod"),
+            endPeriod = seen.optionalInt("endPeriod"),
+            weeks = seen.optionalWeeks(),
+            teacher = seen.optionalText("teacher"),
+            location = seen.optionalText("location"),
+        )))
     }
 
-    private fun JSONObject.optStringOrNull(key: String): String? =
-        if (isNull(key)) null else field<String>(key).takeIf { it.isNotEmpty() }
+    private fun JsonObject.plan(id: String): PlanItem {
+        val draft = PlanDraft(
+            title = text("title"),
+            note = optionalText("note"),
+            date = LocalDate.parse(text("date")),
+            start = optionalText("start")?.let(LocalTime::parse),
+            end = optionalText("end")?.let(LocalTime::parse),
+        )
+        return PlanItem(
+            id = id,
+            source = text("source"),
+            sourceName = optionalText("sourceName"),
+            title = draft.title,
+            note = draft.note,
+            date = draft.date,
+            start = draft.start,
+            end = draft.end,
+            done = boolean("done"),
+            edited = boolean("edited"),
+            createdAt = Instant.ofEpochMilli(long("createdAt")),
+            updatedAt = Instant.ofEpochMilli(long("updatedAt")),
+        )
+    }
 
-    private fun JSONObject.optIntOrNull(key: String): Int? = if (isNull(key)) null else field<Int>(key)
+    private suspend fun checkPeriods(session: CourseSession, local: SessionOverride?) {
+        val source = db.courses().byId(session.courseId)?.sourceId ?: return // 外键约束检查缺失课程
+        val start = local?.startPeriod ?: session.startPeriod
+        val end = local?.endPeriod ?: session.endPeriod
+        // 旧版编辑器允许手动课排到第 20 节。
+        if (source == Course.SOURCE_MANUAL && start in 1..20 && end in start..20) return
+        if (!repo.supportsPeriods(source, start, end)) throw JSONException("备份中的上课节次与当前作息不符")
+    }
 
-    /** 周次。空集合导出成空串，读回来仍是空集合：只有没这个键、或者是 null 才算没有。 */
-    private fun JSONObject.optWeeksOrNull(key: String): WeekSet? = if (isNull(key)) null else weeks(key)
+    private fun Reader.strictJson() = JsonReader(this).apply { strictness = Strictness.STRICT }
 
-    private fun JSONObject.weeks(key: String): WeekSet {
-        val text = field<String>(key)
-        val weeks = WeekSet.parse(text)
-        if (weeks.format() != text) throw JSONException("备份中的周次格式无效")
+    private fun JsonReader.record(): JsonObject {
+        if (peek() != JsonToken.BEGIN_OBJECT) throw JSONException("备份记录格式错误")
+        return JsonParser.parseReader(this).asJsonObject
+    }
+
+    private fun duplicate(): Nothing = throw JSONException("备份记录标识重复")
+    private fun JsonObject.id(key: String = "id") = text(key).takeIf { it.isNotBlank() }
+        ?: throw JSONException("备份记录标识为空")
+    private fun JsonObject.text(key: String) = (get(key) as? JsonPrimitive)?.takeIf { it.isString }?.asString
+        ?: throw JSONException("$key 必须是文本")
+    private fun JsonObject.boolean(key: String) = (get(key) as? JsonPrimitive)?.takeIf { it.isBoolean }?.asBoolean
+        ?: throw JSONException("$key 必须是布尔值")
+    private fun JsonObject.long(key: String) = (get(key) as? JsonPrimitive)?.takeIf { it.isNumber }?.asString?.toLongOrNull()
+        ?: throw JSONException("$key 必须是整数")
+    private fun JsonObject.int(key: String) = (get(key) as? JsonPrimitive)?.takeIf { it.isNumber }?.asString?.toIntOrNull()
+        ?: throw JSONException("$key 必须是整数")
+    private fun JsonObject.absent(key: String) = !has(key) || get(key).isJsonNull
+    private fun JsonObject.optionalText(key: String) = if (absent(key)) null else text(key).takeIf { it.isNotEmpty() }
+    private fun JsonObject.optionalInt(key: String) = if (absent(key)) null else int(key)
+    private fun JsonObject.optionalWeeks() = if (absent("weeks")) null else weeks("weeks")
+    private fun JsonObject.weeks(key: String): WeekSet {
+        val raw = text(key)
+        val weeks = WeekSet.parse(raw)
+        if (weeks.format() != raw) throw JSONException("备份中的周次格式无效")
         return weeks
     }
 
-    private fun JSONObject.optDayOrNull(key: String): DayOfWeek? = optIntOrNull(key)?.let { DayOfWeek.of(it) }
-
     private companion object {
         const val VERSION = 1
+        const val PAGE_SIZE = 64
+        val REQUIRED = setOf("version", "courses", "sessions", "overrides")
+        val FIELDS = REQUIRED + setOf("plans", "semester")
     }
 }

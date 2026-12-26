@@ -20,6 +20,12 @@ interface CourseDao {
     @Query("SELECT * FROM course")
     suspend fun getAll(): List<CourseEntity>
 
+    @Query("SELECT * FROM course WHERE id > :after ORDER BY id LIMIT :limit")
+    suspend fun backupPage(after: String, limit: Int): List<CourseEntity>
+
+    @Query("DELETE FROM course")
+    suspend fun deleteAll()
+
     @Query("SELECT * FROM course WHERE id = :id")
     suspend fun byId(id: String): CourseEntity?
 
@@ -49,6 +55,9 @@ interface SessionDao {
     @Query("SELECT * FROM session")
     suspend fun getAll(): List<SessionEntity>
 
+    @Query("SELECT * FROM session WHERE id > :after ORDER BY id LIMIT :limit")
+    suspend fun backupPage(after: String, limit: Int): List<SessionEntity>
+
     @Query("SELECT * FROM session WHERE courseId = :courseId")
     suspend fun byCourse(courseId: String): List<SessionEntity>
 
@@ -77,6 +86,9 @@ interface OverrideDao {
 
     @Query("SELECT * FROM session_override")
     suspend fun getAll(): List<OverrideEntity>
+
+    @Query("SELECT * FROM session_override WHERE sessionId > :after ORDER BY sessionId LIMIT :limit")
+    suspend fun backupPage(after: String, limit: Int): List<OverrideEntity>
 
     @Query("SELECT * FROM session_override WHERE sessionId = :sessionId")
     suspend fun bySession(sessionId: String): OverrideEntity?
@@ -143,6 +155,9 @@ interface PlanDao {
 
     @Query("SELECT * FROM plan_item")
     suspend fun getAll(): List<PlanEntity>
+
+    @Query("SELECT * FROM plan_item WHERE id > :after ORDER BY id LIMIT :limit")
+    suspend fun backupPage(after: String, limit: Int): List<PlanEntity>
 
     @Query("SELECT * FROM plan_item WHERE epochDay >= :from AND epochDay < :until")
     suspend fun between(from: Long, until: Long): List<PlanEntity>

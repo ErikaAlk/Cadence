@@ -52,6 +52,11 @@ class ScheduleBackupTest {
     private lateinit var repo: ScheduleRepository
     private lateinit var backup: ScheduleBackup
 
+    private suspend fun ScheduleBackup.export(): String =
+        java.io.StringWriter().also { exportTo(it) }.toString()
+
+    private suspend fun ScheduleBackup.import(json: String) = prepareImport(json.reader()).use { restore(it) }
+
     private val app = "top.shijian.app"
     private val week7 = externalSessionId(app, "task-1")
     private val week8 = externalSessionId(app, "task-2")
@@ -61,7 +66,7 @@ class ScheduleBackupTest {
         db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), CadenceDatabase::class.java).build()
         val periods = PeriodSchedule("p", "作息", (1..12).map { PeriodDefinition(it, LocalTime.of(7 + it, 0), LocalTime.of(7 + it, 45)) })
         repo = ScheduleRepository(db, periods, emptyMap())
-        backup = ScheduleBackup(db, repo)
+        backup = ScheduleBackup(db, repo, ApplicationProvider.getApplicationContext<android.content.Context>().cacheDir)
     }
 
     @AfterTest
