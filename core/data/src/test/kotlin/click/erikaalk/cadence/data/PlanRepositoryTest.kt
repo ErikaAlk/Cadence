@@ -71,6 +71,26 @@ class PlanRepositoryTest {
     }
 
     @Test
+    fun `打开面板后外部改期直接保存保留新日期和编辑权限`() = runTest {
+        write(PlanWrite.Put("p1", evening))
+        val moved = evening.copy(date = monday.plusDays(1))
+        write(PlanWrite.Put("p1", moved))
+        plans.edit(id, evening, original = evening)
+        assertEquals(moved, item().draft)
+        assertFalse(item().edited)
+    }
+
+    @Test
+    fun `只修改备注时保留外部更新的时间和标题`() = runTest {
+        write(PlanWrite.Put("p1", evening))
+        val moved = PlanDraft("今天复习", null, monday.plusDays(1))
+        write(PlanWrite.Put("p1", moved))
+        plans.edit(id, evening.copy(note = "第四章"), original = evening)
+        assertEquals(moved.copy(note = "第四章"), item().draft)
+        assertTrue(item().edited)
+    }
+
+    @Test
     fun `当天待办没有时间，存取都还是没有时间`() = runTest {
         write(PlanWrite.Put("p1", PlanDraft("交报告", null, monday)))
 

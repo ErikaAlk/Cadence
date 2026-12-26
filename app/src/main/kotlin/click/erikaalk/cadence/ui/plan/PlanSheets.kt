@@ -219,6 +219,7 @@ private enum class PickerTarget { DATE, START, END }
 @Composable
 private fun PlanEditorSheet(plan: PlanItem?, date: LocalDate, onDismiss: () -> Unit) {
     val graph = LocalContext.current.graph
+    val original = remember(plan?.id) { plan?.draft }
     var title by remember { mutableStateOf(plan?.title.orEmpty()) }
     var note by remember { mutableStateOf(plan?.note.orEmpty()) }
     var day by remember { mutableStateOf(date) }
@@ -249,7 +250,10 @@ private fun PlanEditorSheet(plan: PlanItem?, date: LocalDate, onDismiss: () -> U
                     start = start.takeIf { timed },
                     end = end.takeIf { timed },
                 )
-                graph.scope.launch { if (plan == null) graph.plans.add(draft) else graph.plans.edit(plan.id, draft) }
+                graph.scope.launch {
+                    if (plan == null) graph.plans.add(draft)
+                    else graph.plans.edit(plan.id, draft, checkNotNull(original))
+                }
                 close()
             }),
         )
