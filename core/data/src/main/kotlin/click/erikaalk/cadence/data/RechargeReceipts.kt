@@ -27,9 +27,9 @@ class RechargeHistory(
     private var total: Int? = null
     private val seen = mutableSetOf<String>()
     private val matches = mutableMapOf<String, Long>()
+    private val zone = ZoneId.of("Asia/Shanghai")
 
     internal fun validFor(source: String, account: String, expected: SchoolAccounts.RechargeCheck): Boolean {
-        val zone = ZoneId.of("Asia/Shanghai")
         return complete && account == accountKey && request.belongsTo(source, account) && request.sameRequest(expected) &&
             from == Instant.ofEpochMilli(request.createdAt).atZone(zone).toLocalDate() && today == LocalDate.now(zone) &&
             expected.receipts?.recordIds.orEmpty().containsAll(matches.keys)
@@ -45,22 +45,33 @@ class RechargeHistory(
 
     fun accept(page: CampusTransactionPage): Boolean {
         if (complete || page.accountKey != accountKey || (total != null && total != page.total)) return false
-        // 未知类别不能作为充值回执，也不能据此认定尚未到账。
-        if (page.records.any { it.kind == "OTHER" && request.attempt.sameAmountSinceRequest(it) }) return false
+        val newOffset = offset + page.records.size
+        if (newOffset > page.total || newOffset < offset) return false
+        if (newOffset == page.total) {
+            if (page.nextOffset != null) return false
+        } else if (page.records.isEmpty() || page.nextOffset != newOffset) return false
+
+        val firstMillis = start.atStartOfDay(zone).toInstant().toEpochMilli()
+        val limitMillis = end.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+        val incoming = mutableSetOf<String>()
+        for (record in page.records) {
+            if (record.occurredAt !in firstMillis..<limitMillis) return false
+            if (record.id.isBlank() || record.id in seen || !incoming.add(record.id)) return false
+            // 未知类别不能作为充值回执，也不能据此认定尚未到账。
+            if (record.kind == "OTHER" && request.attempt.sameAmountSinceRequest(record)) return false
+        }
+        // 分段统计本段的记录数，流水编号在整次核对中唯一。
+        seen.addAll(incoming)
         total = page.total
-        if (page.records.any { !seen.add(it.id) }) return false
         if (page.nextOffset != null) {
-            if (seen.size <= offset || seen.size >= page.total || page.nextOffset != seen.size) return false
-            offset = seen.size
+            offset = newOffset
         } else {
-            if (seen.size != page.total) return false
             if (end == today) {
                 complete = true
             } else {
                 start = end.plusDays(1)
                 end = minOf(start.plusDays(30), today)
                 total = null
-                seen.clear()
                 offset = 0
             }
         }

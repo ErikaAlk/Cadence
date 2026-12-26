@@ -59,7 +59,7 @@ class RechargeReceiptsTest {
 
     @Test
     fun unknownCreditOfSameAmountBlocksPaymentWithoutConfirmingReceipt() {
-        val day = LocalDate.of(2026, 1, 1)
+        val day = LocalDate.of(1970, 1, 1)
         val history = RechargeHistory("a", day, day, checkOf(attempt))
         val unknown = record("unknown", 100_000, kind = "OTHER")
         assertFalse(history.accept(CampusTransactionPage("a", listOf(unknown), 1, null)))
@@ -71,7 +71,7 @@ class RechargeReceiptsTest {
 
     @Test
     fun oldRequestIsCheckedFromItsFirstDayWithoutGaps() {
-        val from = LocalDate.of(2026, 1, 1)
+        val from = LocalDate.of(1970, 1, 1)
         val history = RechargeHistory("a", from, from.plusDays(31), checkOf(attempt))
         assertEquals(from, history.start)
         assertEquals(from.plusDays(30), history.end)
@@ -86,8 +86,29 @@ class RechargeReceiptsTest {
     }
 
     @Test
+    fun historyRejectsRecordsOutsideTheRequestedDatesAndReusedIdsAcrossMonths() {
+        val from = LocalDate.of(1970, 1, 1)
+        val last = from.plusDays(31)
+        val midnight = last.atStartOfDay(ZoneId.of("Asia/Shanghai")).toInstant().toEpochMilli()
+        val history = RechargeHistory("a", from, last, checkOf(attempt))
+        val january = record("original", midnight - 1000, -100, "CONSUMPTION")
+        val february = record("next", midnight, -100, "CONSUMPTION")
+        fun acceptOne(transaction: CampusTransaction) =
+            history.accept(CampusTransactionPage("a", listOf(transaction), 1, null))
+
+        assertTrue(acceptOne(january))
+        assertFalse(acceptOne(january))
+        assertFalse(acceptOne(january.copy(id = "other")))
+        assertFalse(acceptOne(february.copy(id = january.id)))
+        assertFalse(acceptOne(february.copy(occurredAt = midnight + 86_400_000)))
+        assertFalse(history.complete)
+        assertTrue(acceptOne(february))
+        assertTrue(history.complete)
+    }
+
+    @Test
     fun incompleteOrShiftedPagesCannotEnablePayment() {
-        val day = LocalDate.of(2026, 1, 1)
+        val day = LocalDate.of(1970, 1, 1)
         val first = CampusTransactionPage("a", listOf(record("1", 110_000)), 2, 1)
         for (last in listOf(
             first.copy(accountKey = "b", nextOffset = null),
