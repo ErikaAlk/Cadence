@@ -30,6 +30,7 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.json.JSONArray
@@ -127,6 +128,53 @@ class ScheduleBackupTest {
     private val monday = LocalDate.of(2026, 11, 9)
 
     private fun allPlans() = PlanRepository(db).observeAll()
+
+    @Test
+    fun `无关文件或结构错误不能覆盖本地课表`() = runTest {
+        assertRejectedAndUntouched<JSONException>("{}")
+        for (key in listOf("version", "courses", "sessions", "overrides", "plans", "semester")) {
+            assertRejectedAndUntouched<JSONException>(JSONObject(file()).put(key, false).toString())
+        }
+        assertRejectedAndUntouched<JSONException>(JSONObject(file()).put("version", 2).toString())
+        assertRejectedAndUntouched<JSONException>(file(overrides = """[{"sessionId":"s2","seen":[]}]"""))
+        val badCourse = JSONObject(file())
+        badCourse.getJSONArray("courses").getJSONObject(0).put("hidden", "false")
+        assertRejectedAndUntouched<JSONException>(badCourse.toString())
+    }
+
+    @Test
+    fun `同一份备份中重复的标识不能覆盖另一条记录`() = runTest {
+        seedLocal()
+        PlanRepository(db).add(PlanDraft("本地的", null, monday))
+        val json = backup.export()
+        for (key in listOf("courses", "sessions", "overrides", "plans")) {
+            val root = JSONObject(json)
+            root.getJSONArray(key).apply { put(getJSONObject(0)) }
+            assertRejectedAndUntouched<JSONException>(root.toString())
+        }
+    }
+
+    @Test
+    fun `情侣课表缓存无法写入时保留原有状态`() = runTest {
+        seedLocal()
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val settings = SettingsStore(context)
+        val couple = CoupleRepository(context, settings, AuthStore(context))
+        val text = couple.exportForPartner(repo.currentSchedule())
+        val path = context.filesDir.resolve("partner-timetable.mikcb")
+        check(path.mkdir())
+        try {
+            assertNotNull(couple.importFromText(text))
+            assertEquals(null, couple.partner.value)
+            assertEquals(0L, settings.current().couple.updatedAt)
+        } finally {
+            check(path.delete())
+        }
+        assertEquals(null, couple.importFromText(text))
+        val reopened = CoupleRepository(context, settings, AuthStore(context))
+        reopened.restore()
+        assertEquals(assertNotNull(couple.partner.value), reopened.partner.value)
+    }
 
     @Test
     fun `计划导出再导入，内容、时间、完成状态和本人改过的标记都还在`() = runTest {

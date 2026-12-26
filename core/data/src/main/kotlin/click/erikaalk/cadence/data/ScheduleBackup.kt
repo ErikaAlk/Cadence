@@ -2,6 +2,7 @@ package click.erikaalk.cadence.data
 
 import androidx.room.withTransaction
 import click.erikaalk.cadence.data.db.CadenceDatabase
+import click.erikaalk.cadence.data.db.SemesterEntity
 import click.erikaalk.cadence.data.db.toEntity
 import click.erikaalk.cadence.data.db.toModel
 import click.erikaalk.cadence.domain.OverrideConflicts
@@ -12,7 +13,10 @@ import click.erikaalk.cadence.model.PlanDraft
 import click.erikaalk.cadence.model.PlanItem
 import click.erikaalk.cadence.model.SessionOverride
 import click.erikaalk.cadence.model.WeekSet
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
 import java.time.DayOfWeek
 import java.time.Instant
@@ -25,12 +29,30 @@ import java.time.LocalTime
  */
 class ScheduleBackup(private val db: CadenceDatabase, private val repo: ScheduleRepository) {
 
-    suspend fun export(): String {
+    private data class Snapshot(
+        val courses: List<Course>,
+        val sessions: List<CourseSession>,
+        val overrides: List<SessionOverride>,
+        val plans: List<PlanItem>,
+        val semester: SemesterEntity?,
+    )
+
+    suspend fun export(): String = withContext(Dispatchers.Default) {
+        // 同步可能同时改动多张表，读完同一份快照就释放事务，再序列化。
+        val snapshot = db.withTransaction {
+            Snapshot(
+                db.courses().getAll().map { it.toModel() },
+                db.sessions().getAll().map { it.toModel() },
+                db.overrides().getAll().map { it.toModel() },
+                db.plans().getAll().map { it.toModel() },
+                db.semesters().activeNow(),
+            )
+        }
         val root = JSONObject()
         root.put("version", VERSION)
 
         val courses = JSONArray()
-        db.courses().getAll().map { it.toModel() }.forEach { c ->
+        snapshot.courses.forEach { c ->
             courses.put(
                 JSONObject().apply {
                     put("id", c.id)
@@ -47,7 +69,7 @@ class ScheduleBackup(private val db: CadenceDatabase, private val repo: Schedule
         root.put("courses", courses)
 
         val sessions = JSONArray()
-        db.sessions().getAll().map { it.toModel() }.forEach { s ->
+        snapshot.sessions.forEach { s ->
             sessions.put(
                 JSONObject().apply {
                     put("id", s.id)
@@ -65,7 +87,7 @@ class ScheduleBackup(private val db: CadenceDatabase, private val repo: Schedule
         root.put("sessions", sessions)
 
         val overrides = JSONArray()
-        db.overrides().getAll().map { it.toModel() }.forEach { o ->
+        snapshot.overrides.forEach { o ->
             overrides.put(
                 JSONObject().apply {
                     put("sessionId", o.sessionId)
@@ -93,7 +115,7 @@ class ScheduleBackup(private val db: CadenceDatabase, private val repo: Schedule
         root.put("overrides", overrides)
 
         val plans = JSONArray()
-        db.plans().getAll().map { it.toModel() }.forEach { p ->
+        snapshot.plans.forEach { p ->
             plans.put(
                 JSONObject().apply {
                     put("id", p.id)
@@ -114,7 +136,7 @@ class ScheduleBackup(private val db: CadenceDatabase, private val repo: Schedule
         }
         root.put("plans", plans)
 
-        db.semesters().activeNow()?.let { sem ->
+        snapshot.semester?.let { sem ->
             root.put(
                 "semester",
                 JSONObject().apply {
@@ -126,7 +148,7 @@ class ScheduleBackup(private val db: CadenceDatabase, private val repo: Schedule
             )
         }
 
-        return root.toString(2)
+        root.toString(2)
     }
 
     /**
@@ -134,23 +156,24 @@ class ScheduleBackup(private val db: CadenceDatabase, private val repo: Schedule
      * （[ScheduleRepository.mergeExternalEvents]，v0.2.3 之前导出的文件里还是一次活动一门课）。
      * 解析不出来、写库撞上约束，都在这里抛异常，本地课表原封不动。
      */
-    suspend fun import(json: String) {
+    suspend fun import(json: String): Unit = withContext(Dispatchers.Default) {
         val root = JSONObject(json)
-        val courses = root.optJSONArray("courses") ?: JSONArray()
-        val sessions = root.optJSONArray("sessions") ?: JSONArray()
-        val overrides = root.optJSONArray("overrides") ?: JSONArray()
+        if (root.get("version") != VERSION) throw JSONException("不支持的课表备份版本")
+        val courses = root.records("courses")
+        val sessions = root.records("sessions")
+        val overrides = root.records("overrides", "sessionId")
 
         val parsedCourses = (0 until courses.length()).map { i ->
             val o = courses.getJSONObject(i)
             Course(
                 id = o.getString("id"),
-                sourceId = o.getString("sourceId"),
+                sourceId = o.field<String>("sourceId"),
                 sourceCourseId = o.optStringOrNull("sourceCourseId"),
-                officialName = o.getString("officialName"),
+                officialName = o.field<String>("officialName"),
                 displayName = o.optStringOrNull("displayName"),
-                colorIndex = o.optInt("colorIndex", 0),
+                colorIndex = if (o.has("colorIndex")) o.field<Int>("colorIndex") else 0,
                 note = o.optStringOrNull("note"),
-                hidden = o.optBoolean("hidden", false),
+                hidden = if (o.has("hidden")) o.field<Boolean>("hidden") else false,
                 createdAt = Instant.now(),
                 updatedAt = Instant.now(),
             )
@@ -159,12 +182,12 @@ class ScheduleBackup(private val db: CadenceDatabase, private val repo: Schedule
             val o = sessions.getJSONObject(i)
             CourseSession(
                 id = o.getString("id"),
-                courseId = o.getString("courseId"),
+                courseId = o.field<String>("courseId"),
                 sourceSessionId = o.optStringOrNull("sourceSessionId"),
-                dayOfWeek = DayOfWeek.of(o.getInt("dayOfWeek")),
-                startPeriod = o.getInt("startPeriod"),
-                endPeriod = o.getInt("endPeriod"),
-                weeks = WeekSet.parse(o.optString("weeks")),
+                dayOfWeek = DayOfWeek.of(o.field<Int>("dayOfWeek")),
+                startPeriod = o.field<Int>("startPeriod"),
+                endPeriod = o.field<Int>("endPeriod"),
+                weeks = WeekSet.parse(o.field<String>("weeks")),
                 teacher = o.optStringOrNull("teacher"),
                 location = o.optStringOrNull("location"),
             )
@@ -181,7 +204,7 @@ class ScheduleBackup(private val db: CadenceDatabase, private val repo: Schedule
                 teacher = o.optStringOrNull("teacher"),
                 location = o.optStringOrNull("location"),
             )
-            val seen = o.optJSONObject("seen")
+            val seen = if (o.has("seen")) o.getJSONObject("seen") else null
             if (seen != null) {
                 OverrideConflicts.requireSeen(
                     override.copy(
@@ -201,40 +224,42 @@ class ScheduleBackup(private val db: CadenceDatabase, private val repo: Schedule
             }
         }
         // 导出时没有学期就不写这一项，导入时也就不动本地的
-        val parsedSemester = root.optJSONObject("semester")?.let { sem ->
+        val parsedSemester = if (root.has("semester")) {
+            val sem = root.getJSONObject("semester")
             ImportedSemester(
-                name = sem.getString("name"),
-                startDate = LocalDate.ofEpochDay(sem.getLong("startEpochDay")),
-                totalWeeks = sem.getInt("totalWeeks"),
+                name = sem.field<String>("name"),
+                startDate = LocalDate.ofEpochDay(sem.integer("startEpochDay")),
+                totalWeeks = sem.field<Int>("totalWeeks"),
             )
-        }
+        } else null
         // v0.3.0 之前导出的文件没有计划：这一项不写就不动本地的（同上面的学期）
-        val parsedPlans = root.optJSONArray("plans")?.let { plans ->
+        val parsedPlans = if (root.has("plans")) {
+            val plans = root.records("plans")
             (0 until plans.length()).map { i ->
                 val o = plans.getJSONObject(i)
                 val draft = PlanDraft(
-                    title = o.getString("title"),
+                    title = o.field<String>("title"),
                     note = o.optStringOrNull("note"),
-                    date = LocalDate.parse(o.getString("date")),
+                    date = LocalDate.parse(o.field<String>("date")),
                     start = o.optStringOrNull("start")?.let { LocalTime.parse(it) },
                     end = o.optStringOrNull("end")?.let { LocalTime.parse(it) },
                 )
                 PlanItem(
                     id = o.getString("id"),
-                    source = o.getString("source"),
+                    source = o.field<String>("source"),
                     sourceName = o.optStringOrNull("sourceName"),
                     title = draft.title,
                     note = draft.note,
                     date = draft.date,
                     start = draft.start,
                     end = draft.end,
-                    done = o.getBoolean("done"),
-                    edited = o.getBoolean("edited"),
-                    createdAt = Instant.ofEpochMilli(o.getLong("createdAt")),
-                    updatedAt = Instant.ofEpochMilli(o.getLong("updatedAt")),
+                    done = o.field<Boolean>("done"),
+                    edited = o.field<Boolean>("edited"),
+                    createdAt = Instant.ofEpochMilli(o.integer("createdAt")),
+                    updatedAt = Instant.ofEpochMilli(o.integer("updatedAt")),
                 )
             }
-        }
+        } else null
 
         db.withTransaction {
             db.courses().deleteByIds(db.courses().getAll().map { it.id })
@@ -259,13 +284,33 @@ class ScheduleBackup(private val db: CadenceDatabase, private val repo: Schedule
 
     private data class ImportedSemester(val name: String, val startDate: LocalDate, val totalWeeks: Int)
 
-    private fun JSONObject.optStringOrNull(key: String): String? =
-        if (isNull(key)) null else optString(key).takeIf { it.isNotEmpty() }
+    private fun JSONObject.records(key: String, idKey: String = "id"): JSONArray {
+        val records = getJSONArray(key)
+        val ids = HashSet<String>()
+        for (index in 0 until records.length()) {
+            val id = records.getJSONObject(index).field<String>(idKey)
+            if (id.isBlank() || !ids.add(id)) throw JSONException("$key 中的标识为空或重复")
+        }
+        return records
+    }
 
-    private fun JSONObject.optIntOrNull(key: String): Int? = if (isNull(key)) null else getInt(key)
+    // JSONObject 的 getString、getInt 等会自动转换类型，导入时只接受导出格式。
+    private inline fun <reified T> JSONObject.field(key: String): T =
+        get(key) as? T ?: throw JSONException("$key 类型错误")
+
+    private fun JSONObject.integer(key: String): Long = when (val value = get(key)) {
+        is Int -> value.toLong()
+        is Long -> value
+        else -> throw JSONException("$key 必须是整数")
+    }
+
+    private fun JSONObject.optStringOrNull(key: String): String? =
+        if (isNull(key)) null else field<String>(key).takeIf { it.isNotEmpty() }
+
+    private fun JSONObject.optIntOrNull(key: String): Int? = if (isNull(key)) null else field<Int>(key)
 
     /** 周次。空集合导出成空串，读回来仍是空集合：只有没这个键、或者是 null 才算没有。 */
-    private fun JSONObject.optWeeksOrNull(key: String): WeekSet? = if (isNull(key)) null else WeekSet.parse(getString(key))
+    private fun JSONObject.optWeeksOrNull(key: String): WeekSet? = if (isNull(key)) null else WeekSet.parse(field<String>(key))
 
     private fun JSONObject.optDayOrNull(key: String): DayOfWeek? = optIntOrNull(key)?.let { DayOfWeek.of(it) }
 
