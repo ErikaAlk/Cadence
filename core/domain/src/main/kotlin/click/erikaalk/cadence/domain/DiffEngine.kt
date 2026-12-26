@@ -86,7 +86,7 @@ data class ScheduleDiff(
  *
  * 匹配策略，从强到弱：
  * 1. 远端稳定 ID（sourceCourseId / sourceSessionId）
- * 2. 课程按 officialName；session 按相似度打分贪心配对
+ * 2. 课程按 officialName；排课按相似度配对，存在遗漏时查找增广路径
  *
  * 打分而不是精确匹配，是因为调课本身就会改星期或节次——
  * 精确匹配会把「改了教室的同一节课」看成一删一增，通知就变成噪音了。
@@ -193,7 +193,7 @@ object DiffEngine {
     private fun displayOrUnset(v: String?): String = v.orEmpty().trim().ifBlank { "未填" }
 
     /**
-     * 先按远端 session ID 配对，剩下的按相似度贪心配。
+     * 先固定远端编号和完全一致的排课，再按相似度匹配。
      * 分数低于 [MIN_SCORE] 的安排分别计入删除和新增。
      */
     private fun matchSessions(
@@ -213,7 +213,19 @@ object DiffEngine {
             takenRemote[ri] = true
         }
 
-        // 稳定的贪心：所有候选按 (分数降序, 本地序, 远端序) 排一次，从头拿不冲突的。
+        // 先固定未调整的课，避免为了多配一对而挪走原本完全一致的安排。
+        for ((li, l) in local.withIndex()) {
+            if (takenLocal[li]) continue
+            val ri = remote.indices.firstOrNull {
+                !takenRemote[it] && l.dayOfWeek == remote[it].dayOfWeek &&
+                    l.startPeriod == remote[it].startPeriod && l.endPeriod == remote[it].endPeriod &&
+                    l.weeks == remote[it].weeks && compareSession(l, remote[it]).isEmpty()
+            } ?: continue
+            pairs += l to remote[ri]
+            takenLocal[li] = true
+            takenRemote[ri] = true
+        }
+
         val candidates = mutableListOf<Candidate>()
         for ((li, l) in local.withIndex()) {
             if (takenLocal[li]) continue
@@ -228,13 +240,56 @@ object DiffEngine {
                 .thenBy { it.localIndex }
                 .thenBy { it.remoteIndex },
         )
+        val owner = IntArray(remote.size) { -1 }
         for (c in candidates) {
             if (takenLocal[c.localIndex] || takenRemote[c.remoteIndex]) continue
             takenLocal[c.localIndex] = true
             takenRemote[c.remoteIndex] = true
-            pairs += local[c.localIndex] to remote[c.remoteIndex]
+            owner[c.remoteIndex] = c.localIndex
+        }
+        if (takenLocal.contains(false) && takenRemote.contains(false)) {
+            val choices = candidates.groupBy { it.localIndex }
+            for (li in local.indices) {
+                if (!takenLocal[li] && li in choices) augment(li, choices, owner, takenRemote)
+            }
+        }
+        for ((ri, li) in owner.withIndex()) {
+            if (li >= 0) pairs += local[li] to remote[ri]
         }
         return SessionMatches(pairs, remote.filterIndexed { index, _ -> !takenRemote[index] })
+    }
+
+    /** 从未配对的本地排课开始，找到空位后沿原路重排。找不到时保留全部原匹配。 */
+    private fun augment(
+        start: Int,
+        choices: Map<Int, List<Candidate>>,
+        owner: IntArray,
+        takenRemote: BooleanArray,
+    ) {
+        val queue = ArrayDeque<Pair<Int, Int>>()
+        val parent = IntArray(owner.size) { -1 }
+        val previous = IntArray(owner.size) { -1 }
+        queue.addLast(start to -1)
+        while (queue.isNotEmpty()) {
+            val (li, from) = queue.removeFirst()
+            for (candidate in choices[li].orEmpty()) {
+                val ri = candidate.remoteIndex
+                if (parent[ri] >= 0) continue
+                parent[ri] = li
+                previous[ri] = from
+                if (owner[ri] >= 0) {
+                    queue.addLast(owner[ri] to ri)
+                    continue
+                }
+                takenRemote[ri] = true
+                var slot = ri
+                while (slot >= 0) {
+                    owner[slot] = parent[slot]
+                    slot = previous[slot]
+                }
+                return
+            }
+        }
     }
 
     private data class SessionMatches(

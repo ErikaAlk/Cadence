@@ -97,6 +97,21 @@ class RemoteScheduleWriterTest {
     private suspend fun pending() = OverrideConflicts.pending(repo.currentSchedule().sessions)
 
     @Test
+    fun `两次无编号排课同时调课时保留各自的覆盖`() = runTest {
+        val first = monday.copy(sourceSessionId = null, dayOfWeek = DayOfWeek.TUESDAY,
+            startPeriod = 1, endPeriod = 2, location = "A")
+        val second = monday.copy(sourceSessionId = null, location = "B")
+        sync(first, second)
+        val ids = db.sessions().getAll().associate { it.startPeriod to it.id }
+        for ((period, id) in ids) repo.setOverride(SessionOverride(id, location = "自选$period"))
+
+        sync(second.copy(dayOfWeek = DayOfWeek.FRIDAY, location = "C"),
+            first.copy(dayOfWeek = DayOfWeek.MONDAY, location = "B"))
+        assertEquals(ids, db.sessions().getAll().associate { it.startPeriod to it.id })
+        for ((period, id) in ids) assertEquals("自选$period", override(id)?.location)
+    }
+
+    @Test
     fun `补发编号后改名和调课仍保留用户覆盖`() = runTest {
         val anonymous = NormalizedCourse(null, "数据结构", listOf(monday.copy(sourceSessionId = null)))
         writer.commit(NormalizedSchedule("school", null, listOf(anonymous)))
