@@ -495,6 +495,39 @@ class ScheduleBackupTest {
     }
 
     @Test
+    fun `旧计划只剩一个分钟时能备份恢复并重新设置时间`() = runTest {
+        val plans = PlanRepository(db)
+        val draft = PlanDraft("早读", "第二章", monday)
+        val id = plans.add(draft)
+        val row = checkNotNull(db.plans().byId(id)).copy(startMinute = 570, endMinute = 570)
+        db.plans().upsert(listOf(row))
+        val exported = backup.export()
+        db.plans().deleteAll()
+        backup.import(exported)
+
+        assertEquals(row, db.plans().byId(id))
+        val stored = allPlans().first().single()
+        assertEquals(draft, stored.draft)
+        assertEquals(false, stored.isTimed)
+        assertEquals(LocalTime.of(9, 30), stored.unconfirmedTime)
+        plans.setDone(id, true)
+        assertEquals(570, db.plans().byId(id)?.startMinute)
+        val fixed = draft.copy(start = LocalTime.of(9, 30), end = LocalTime.of(10, 0))
+        plans.edit(id, fixed)
+        assertEquals(fixed, allPlans().first().single().draft)
+        assertEquals(null, allPlans().first().single().unconfirmedTime)
+    }
+
+    @Test
+    fun `待确认时间不能与正常起止时间并存`() = runTest {
+        val item = JSONObject().put("id", "p").put("source", "user").put("title", "早读").put("date", "2026-09-10")
+            .put("start", "09:30").put("end", "10:00").put("unconfirmedTime", "09:30")
+            .put("done", false).put("edited", false).put("createdAt", 0).put("updatedAt", 0)
+        val json = JSONObject(file()).put("plans", JSONArray().put(item)).toString()
+        assertRejectedAndUntouched<IllegalArgumentException>(json)
+    }
+
+    @Test
     fun `计划起止在同一分钟内时拒绝导入并保留原课表与计划`() = runTest {
         PlanRepository(db).add(PlanDraft("原计划", null, monday))
         val local = allPlans().first()

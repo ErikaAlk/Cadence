@@ -26,7 +26,16 @@ data class PlanItem(
     val edited: Boolean = false,
     val createdAt: Instant,
     val updatedAt: Instant,
+    /** 旧版导入精度丢失后只剩的分钟。确认结束时间之前按当天待办处理。 */
+    val unconfirmedTime: LocalTime? = null,
 ) {
+    init {
+        if (unconfirmedTime != null) {
+            require(start == null && end == null) { "待确认时间不能与起止时间并存" }
+            require(unconfirmedTime.second == 0 && unconfirmedTime.nano == 0) { "待确认时间必须精确到分钟" }
+        }
+    }
+
     val isTimed: Boolean get() = start != null
 
     val isFromApp: Boolean get() = source != SOURCE_USER

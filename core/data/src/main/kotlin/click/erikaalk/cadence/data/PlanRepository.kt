@@ -88,8 +88,9 @@ class PlanRepository(private val db: CadenceDatabase) {
             start = if (timeChanged) draft.start else current.start,
             end = if (timeChanged) draft.end else current.end,
         )
-        if (current.draft == merged) return@withTransaction
-        db.plans().upsert(listOf(current.with(merged).copy(edited = current.isFromApp, updatedAt = Instant.now()).toEntity()))
+        val changed = current.with(merged)
+        if (current == changed) return@withTransaction
+        db.plans().upsert(listOf(changed.copy(edited = current.isFromApp, updatedAt = Instant.now()).toEntity()))
     }
 
     suspend fun setDone(id: String, done: Boolean) = db.withTransaction {
@@ -176,4 +177,5 @@ private fun PlanItem.with(draft: PlanDraft) = copy(
     date = draft.date,
     start = draft.start,
     end = draft.end,
+    unconfirmedTime = null,
 )

@@ -5,6 +5,7 @@ import click.erikaalk.cadence.data.db.CadenceDatabase
 import click.erikaalk.cadence.data.db.toEntity
 import click.erikaalk.cadence.data.db.toModel
 import click.erikaalk.cadence.domain.OverrideConflicts
+import click.erikaalk.cadence.domain.PlanText
 import click.erikaalk.cadence.model.Course
 import click.erikaalk.cadence.model.CourseSession
 import click.erikaalk.cadence.model.OverrideSeen
@@ -95,6 +96,7 @@ class ScheduleBackup(
                 name("date").value(plan.date.toString())
                 name("start").value(plan.start?.toString())
                 name("end").value(plan.end?.toString())
+                plan.unconfirmedTime?.let { name("unconfirmedTime").value(PlanText.time(it)) }
                 name("done").value(plan.done)
                 name("edited").value(plan.edited)
                 name("createdAt").value(row.createdAt)
@@ -366,6 +368,7 @@ class ScheduleBackup(
             date = draft.date,
             start = draft.start,
             end = draft.end,
+            unconfirmedTime = nullableText("unconfirmedTime")?.let(PlanText::time),
             done = boolean("done"),
             edited = boolean("edited"),
             createdAt = Instant.ofEpochMilli(long("createdAt")),
@@ -465,7 +468,7 @@ class ScheduleBackup(
             "sessions" to SESSION_FIELDS + setOf("id", "courseId", "sourceSessionId", "note"),
             "overrides" to SESSION_FIELDS + setOf("sessionId", "seen"),
             "seen" to SESSION_FIELDS,
-            "plans" to setOf("id", "source", "sourceName", "title", "note", "date", "start", "end", "done", "edited", "createdAt", "updatedAt"),
+            "plans" to setOf("id", "source", "sourceName", "title", "note", "date", "start", "end", "unconfirmedTime", "done", "edited", "createdAt", "updatedAt"),
             "semester" to setOf("id", "name", "startEpochDay", "totalWeeks"),
         )
     }

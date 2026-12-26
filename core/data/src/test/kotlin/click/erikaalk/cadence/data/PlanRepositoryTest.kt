@@ -91,6 +91,17 @@ class PlanRepositoryTest {
     }
 
     @Test
+    fun `本人将旧版起止分钟相同的安排改为待办`() = runTest {
+        write(PlanWrite.Put("p1", evening))
+        db.plans().upsert(listOf(checkNotNull(db.plans().byId(id)).copy(endMinute = 19 * 60)))
+        val todo = evening.copy(start = null, end = null)
+        plans.edit(id, todo)
+        assertTrue(item().edited)
+        assertNull(db.plans().byId(id)?.startMinute)
+        assertNull(db.plans().byId(id)?.endMinute)
+    }
+
+    @Test
     fun `当天待办没有时间，存取都还是没有时间`() = runTest {
         write(PlanWrite.Put("p1", PlanDraft("交报告", null, monday)))
 

@@ -223,12 +223,12 @@ private fun PlanEditorSheet(plan: PlanItem?, date: LocalDate, onDismiss: () -> U
     var title by remember { mutableStateOf(plan?.title.orEmpty()) }
     var note by remember { mutableStateOf(plan?.note.orEmpty()) }
     var day by remember { mutableStateOf(date) }
-    var timed by remember { mutableStateOf(plan?.isTimed == true) }
-    var start by remember { mutableStateOf(plan?.start ?: DEFAULT_START) }
-    var end by remember { mutableStateOf(plan?.end ?: DEFAULT_END) }
+    var timed by remember { mutableStateOf(plan?.isTimed == true || plan?.unconfirmedTime != null) }
+    var start by remember { mutableStateOf(plan?.start ?: plan?.unconfirmedTime ?: DEFAULT_START) }
+    var end by remember { mutableStateOf(plan?.end ?: plan?.unconfirmedTime ?: DEFAULT_END) }
     var titleError by remember { mutableStateOf<String?>(null) }
     val noteError = "内容最多 ${PlanDraft.MAX_NOTE} 字".takeIf { note.trim().length > PlanDraft.MAX_NOTE }
-    var timeError by remember { mutableStateOf<String?>(null) }
+    val timeError = "结束时间要晚于开始时间".takeIf { timed && !end.isAfter(start) }
     var picking by remember { mutableStateOf<PickerTarget?>(null) }
 
     CoBottomSheet(onDismissRequest = onDismiss, grouped = true) {
@@ -242,7 +242,6 @@ private fun PlanEditorSheet(plan: PlanItem?, date: LocalDate, onDismiss: () -> U
                     title.trim().length > PlanDraft.MAX_TITLE -> "标题最多 ${PlanDraft.MAX_TITLE} 字"
                     else -> null
                 }
-                timeError = "结束时间要晚于开始时间".takeIf { timed && !end.isAfter(start) }
                 if (titleError != null || noteError != null || timeError != null) return@CoBarAction
                 val draft = PlanDraft(
                     title = title.trim(),
@@ -274,7 +273,7 @@ private fun PlanEditorSheet(plan: PlanItem?, date: LocalDate, onDismiss: () -> U
                     CoListItem("日期", p, trailing = CoTrailing.Status(Format.planDay(day, LocalToday.current)), onClick = { picking = PickerTarget.DATE })
                 }
                 row { p ->
-                    CoListItem("定时间", p, trailing = CoTrailing.Switch(timed) { timed = it; timeError = null })
+                    CoListItem("定时间", p, trailing = CoTrailing.Switch(timed) { timed = it })
                 }
                 if (timed) {
                     row { p ->
@@ -300,8 +299,8 @@ private fun PlanEditorSheet(plan: PlanItem?, date: LocalDate, onDismiss: () -> U
     when (picking) {
         null -> Unit
         PickerTarget.DATE -> DatePickerDialog(day, onPick = { day = it }, onDismiss = { picking = null })
-        PickerTarget.START -> TimePickerDialog("开始时间", start, onPick = { start = it; timeError = null }, onDismiss = { picking = null })
-        PickerTarget.END -> TimePickerDialog("结束时间", end, onPick = { end = it; timeError = null }, onDismiss = { picking = null })
+        PickerTarget.START -> TimePickerDialog("开始时间", start, onPick = { start = it }, onDismiss = { picking = null })
+        PickerTarget.END -> TimePickerDialog("结束时间", end, onPick = { end = it }, onDismiss = { picking = null })
     }
 }
 
