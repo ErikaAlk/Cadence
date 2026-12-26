@@ -1,12 +1,27 @@
 package click.erikaalk.cadence.domain
 
 import java.time.Instant
+import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.ZoneOffset
 
 /** 查询和返回给调用方的上课、下课时刻必须一致。 */
 data class ClassInterval(val lesson: ScheduledClass, val start: Instant, val end: Instant)
+
+private val byTime = compareBy<ClassInterval>({ it.start }, { it.end })
+
+/** 回拨时取第一次出现的钟点。整天被跳过或起止倒置的课程没有可用区间。 */
+private fun ScheduledClass.intervalIn(zone: ZoneId): ClassInterval? {
+    val begins = start.atZone(zone)
+    if (begins.toLocalDate() != date) return null
+    val ends = end.atZone(zone).toInstant()
+    if (begins.toInstant() >= ends) return null
+    return ClassInterval(this, begins.toInstant(), ends)
+}
+
+internal fun ActiveSessionResolver.intervalsOn(date: LocalDate, zone: ZoneId): List<ClassInterval> =
+    classesOn(date).mapNotNull { it.intervalIn(zone) }.sortedWith(byTime)
 
 /**
  * [from, to) 这段时间里真正要上的课：和这段时间有重叠的都算，按开始时间排序。
@@ -23,12 +38,11 @@ fun ActiveSessionResolver.classesBetween(from: Instant, to: Instant, zone: ZoneI
     val out = mutableListOf<ClassInterval>()
     for (date in datesInZone(first, until, zone)) {
         for (lesson in classesOn(date)) {
-            val start = lesson.start.atZone(zone).toInstant()
-            val end = lesson.end.atZone(zone).toInstant()
-            if (start < end && start < to && end > from) out += ClassInterval(lesson, start, end)
+            val interval = lesson.intervalIn(zone) ?: continue
+            if (interval.start < to && interval.end > from) out += interval
         }
     }
-    out.sortWith(compareBy({ it.start }, { it.end }))
+    out.sortWith(byTime)
     return out
 }
 

@@ -10,6 +10,8 @@ import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
+import java.time.ZoneOffset
+import java.time.ZonedDateTime
 import java.time.temporal.ChronoUnit
 
 /**
@@ -267,23 +269,29 @@ class ActiveSessionResolver(val schedule: Schedule) {
     fun agendaDayAt(at: LocalDateTime): LocalDate = agendaAt(at).first
 
     fun agendaAt(at: LocalDateTime, maxRows: Int = Int.MAX_VALUE): Pair<LocalDate, List<ScheduledClass>> {
+        val (day, intervals) = agendaAt(at.atZone(ZoneOffset.UTC), maxRows)
+        return day to intervals.map { it.lesson }
+    }
+
+    fun agendaAt(at: ZonedDateTime, maxRows: Int = Int.MAX_VALUE): Pair<LocalDate, List<ClassInterval>> {
         require(maxRows > 0)
         val today = at.toLocalDate()
-        val classes = classesOn(today)
-        if (classes.any { it.end.isAfter(at) }) {
+        val now = at.toInstant()
+        val classes = intervalsOn(today, at.zone)
+        if (classes.any { it.end > now }) {
             if (classes.size <= maxRows) return today to classes
             // 按开始时间排列的课可能彼此重叠，优先移除已经结束的课程。
             var excess = classes.size - maxRows
             val rows = classes.asSequence().filter { item ->
-                if (excess > 0 && !item.end.isAfter(at)) {
+                if (excess > 0 && item.end <= now) {
                     excess--
                     false
                 } else true
             }.take(maxRows).toList()
             return today to rows
         }
-        val tomorrow = today.plusDays(1)
-        val next = classesOn(tomorrow)
+        val tomorrow = today.plusDays(1).atStartOfDay(at.zone).toLocalDate()
+        val next = intervalsOn(tomorrow, at.zone)
         return tomorrow to if (next.size > maxRows) next.take(maxRows) else next
     }
 
