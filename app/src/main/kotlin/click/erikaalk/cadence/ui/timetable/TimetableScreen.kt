@@ -53,6 +53,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import click.erikaalk.cadence.core.designsystem.R as DesignR
 import click.erikaalk.cadence.data.CadenceSettings
 import click.erikaalk.cadence.data.CoupleSettings
@@ -86,8 +87,8 @@ import click.erikaalk.cadence.ui.Format
 import click.erikaalk.cadence.ui.LocalToday
 import click.erikaalk.cadence.ui.detail.CourseDetailSheet
 import click.erikaalk.cadence.ui.detail.OverrideConflictSheet
+import click.erikaalk.cadence.ui.plan.PlanSheetState
 import click.erikaalk.cadence.ui.plan.PlanSheets
-import click.erikaalk.cadence.ui.plan.rememberPlanSheetState
 import click.erikaalk.coloroskit.components.CoBarAction
 import click.erikaalk.coloroskit.components.CoButton
 import click.erikaalk.coloroskit.components.CoButtonSize
@@ -313,7 +314,7 @@ private fun TimetableContent(
     // 隐藏的课照样在 schedule.sessions 里（只是 resolver 不让它出现在网格上），所以面板不会因为隐藏而关掉
     var detailSessionId by remember { mutableStateOf<String?>(null) }
     val detailSession = detailSessionId?.let { id -> schedule.sessions.firstOrNull { it.id == id } }
-    val planSheets = rememberPlanSheetState()
+    val planSheets = viewModel<PlanSheetState>(key = "timetable")
 
     // 停稳的那一页：没在滚、并且对齐了。分页器自带的 settledPage 不能用——拖动和松手后的惯性
     // 是两次 scroll，惯性一开始它就换成了 currentPage，惯性还在滑，下一周就开工了。
