@@ -6,6 +6,8 @@ import click.erikaalk.cadence.model.PartnerSchedule
 import click.erikaalk.cadence.model.Schedule
 import click.erikaalk.cadence.provider.ProviderLog
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -63,7 +65,7 @@ class CoupleRepository(
     /** 启动时把上次拉到的读回来，别等这次同步成功才有得看。 */
     suspend fun restore() = withContext(Dispatchers.IO) {
         cacheMutex.withLock {
-            val text = runCatching { cacheFile.takeIf { it.exists() }?.readText() }.getOrNull()
+            val text = runCatching { cacheFile.takeIf { it.exists() }?.reader()?.use { it.readPartnerText() } }.getOrNull()
                 ?: return@withLock
             _partner.value = runCatching { MikcbFormat.decode(text) }.getOrNull()
         }
@@ -133,15 +135,23 @@ class CoupleRepository(
     }
 
     /** 从文件导入 TA 的课表。解析不了就原样返回那句话，本地缓存不动。 */
-    suspend fun importFromText(text: String): String? = withContext(Dispatchers.IO) {
+    suspend fun importFromText(text: String): String? = importFromFile { text }
+
+    suspend fun importFromFile(read: suspend () -> String): String? = withContext(Dispatchers.IO) {
+        val expected = cacheMutex.withLock { revision }
+        val text = runCatching { read() }.getOrElse {
+            currentCoroutineContext().ensureActive()
+            return@withContext if (it is PartnerFileTooLarge) TOO_LARGE else "无法读取这个文件"
+        }
         val parsed = runCatching { MikcbFormat.decode(text) }
             .getOrElse { return@withContext it.message ?: "这份文件读不懂" }
-        savePartner(text, parsed)
+        currentCoroutineContext().ensureActive()
+        savePartner(text, parsed, expected)
     }
 
-    private suspend fun savePartner(text: String, parsed: PartnerSchedule, expected: Long? = null): String? =
+    private suspend fun savePartner(text: String, parsed: PartnerSchedule, expected: Long): String? =
         cacheMutex.withLock {
-            if (expected != null && expected != revision) return@withLock "绑定或课表已更改，本次拉取已取消"
+            if (expected != revision) return@withLock "绑定或课表已更改，本次更新已取消"
             withContext(NonCancellable) {
                 // 临时文件和缓存位于同一目录，写入中断时保留原来的课表。
                 val result = runCatching {
@@ -215,7 +225,7 @@ class CoupleRepository(
                 when {
                     response.code == 404 -> return@withContext PARTNER_MISSING
                     !response.isSuccessful -> return@withContext "拉取失败：坚果云返回 " + response.code
-                    else -> response.body?.byteStream()?.reader()?.use { it.readText(MAX_CHARS) }
+                    else -> response.body?.byteStream()?.reader()?.use { it.readPartnerText() }
                 }
             }
         }.getOrElse { return@withContext networkMessage(it) }
@@ -269,7 +279,11 @@ class CoupleRepository(
 
     /** 网络异常不给用户看类名。同时避免把 URL 或凭据带进消息里。 */
     private fun networkMessage(error: Throwable): String =
-        if (error is IOException) "连不上坚果云，检查网络" else "同步出错了"
+        when (error) {
+            is PartnerFileTooLarge -> TOO_LARGE
+            is IOException -> "连不上坚果云，检查网络"
+            else -> "同步出错了"
+        }
 
     companion object {
         const val NOT_CONNECTED = "还没连接坚果云"
@@ -287,19 +301,20 @@ class CoupleRepository(
 
         private val JSON = "application/json; charset=utf-8".toMediaType()
 
-        /** 别让一个畸形的大文件把内存吃光。一份课表几十 KB，4 MB 已经很宽了。 */
-        private const val MAX_CHARS = 4 * 1024 * 1024
     }
 }
 
-/** [readText] 没有带上限的重载，自己截。超出上限的部分直接丢，解析会失败并给出提示。 */
-private fun java.io.Reader.readText(limit: Int): String {
-    val buffer = CharArray(limit)
-    var total = 0
-    while (total < limit) {
-        val read = read(buffer, total, limit - total)
-        if (read < 0) break
-        total += read
+private const val MAX_PARTNER_CHARS = 4 * 1024 * 1024
+private const val TOO_LARGE = "情侣课表文件过大，最多支持 $MAX_PARTNER_CHARS 个字符"
+private class PartnerFileTooLarge : IOException(TOO_LARGE)
+
+/** 本地文件、缓存和网盘共用相同上限，超限时整份拒收。 */
+fun java.io.Reader.readPartnerText(): String = buildString {
+    val buffer = CharArray(DEFAULT_BUFFER_SIZE)
+    while (true) {
+        val count = this@readPartnerText.read(buffer)
+        if (count < 0) break
+        if (length + count > MAX_PARTNER_CHARS) throw PartnerFileTooLarge()
+        appendRange(buffer, 0, count)
     }
-    return String(buffer, 0, total)
 }

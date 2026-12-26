@@ -15,13 +15,13 @@ import click.erikaalk.cadence.model.NormalizedSession
 object RemoteMerge {
 
     /**
-     * 课程：只更新 officialName。
+     * 课程同步更新教务名称和有效编号。
      * displayName / colorIndex / note / hidden 是用户的，原样保留。
      */
     fun mergeCourse(local: Course, remote: NormalizedCourse, updatedAt: java.time.Instant): Course =
         local.copy(
             officialName = remote.officialName,
-            sourceCourseId = remote.sourceCourseId ?: local.sourceCourseId,
+            sourceCourseId = remote.sourceCourseId?.takeIf { it.isNotBlank() } ?: local.sourceCourseId,
             updatedAt = updatedAt,
             // ↓ 显式列出来，是为了让"这几项不许动"在代码里看得见
             displayName = local.displayName,
@@ -36,7 +36,7 @@ object RemoteMerge {
      */
     fun mergeSession(local: CourseSession, remote: NormalizedSession): CourseSession =
         local.copy(
-            sourceSessionId = remote.sourceSessionId ?: local.sourceSessionId,
+            sourceSessionId = remote.sourceSessionId?.takeIf { it.isNotBlank() } ?: local.sourceSessionId,
             dayOfWeek = remote.dayOfWeek,
             startPeriod = remote.startPeriod,
             endPeriod = remote.endPeriod,

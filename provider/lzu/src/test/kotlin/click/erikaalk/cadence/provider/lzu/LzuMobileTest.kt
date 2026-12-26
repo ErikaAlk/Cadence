@@ -7,6 +7,19 @@ import org.junit.Test
 import kotlin.test.*
 
 class LzuMobileTest {
+    @Test fun `同一课程分教室连排时每间教室各自合并`() {
+        val rows = listOf("10000000000000", "01000000000000").flatMap { mask ->
+            listOf("A101", "B202").map { room ->
+                Json.parseToJsonElement("""{"kcmc":"物理实验","jc":"$mask","skjsl":"$room","skxql":"1","week":"2"}""").jsonObject
+            }
+        }
+        val result = assertIs<click.erikaalk.cadence.provider.ProviderResult.Success<click.erikaalk.cadence.model.NormalizedSchedule>>(LzuMobile.normalize(rows))
+        val sessions = result.value.courses.single().sessions
+        assertEquals(2, sessions.size)
+        assertEquals(setOf("A101", "B202"), sessions.map { it.location }.toSet())
+        assertTrue(sessions.all { it.startPeriod == 1 && it.endPeriod == 2 })
+    }
+
     @Test fun `学校节次为空时返回解析失败并保留同步调用`() {
         val row = Json.parseToJsonElement("""{"kcmc":"通信原理","jsxm":"张冠茂","jc":null,"skjsl":"秦岭堂B404","skxql":"2","week":"1,2,3"}""").jsonObject
         val result = assertIs<click.erikaalk.cadence.provider.ProviderResult.Failure>(LzuMobile.normalize(listOf(row)))

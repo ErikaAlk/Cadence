@@ -5,6 +5,7 @@
 """
 
 import http.client
+from contextlib import ExitStack, closing
 import threading
 import unittest
 from http.server import ThreadingHTTPServer
@@ -13,6 +14,21 @@ import keepalive
 
 
 class RegistrationTest(unittest.TestCase):
+    def test_registration_capacity_keeps_health_available(self):
+        with ThreadingHTTPServer(("127.0.0.1", 0), keepalive.Handler) as server, ExitStack() as cleanup:
+            worker = threading.Thread(target=server.serve_forever)
+            worker.start()
+            cleanup.callback(worker.join)
+            cleanup.callback(server.shutdown)
+            for _ in range(keepalive.MAX_REGISTRATIONS):
+                self.assertTrue(keepalive._registration_slots.acquire(blocking=False))
+                cleanup.callback(keepalive._registration_slots.release)
+            with closing(http.client.HTTPConnection(*server.server_address, timeout=5)) as client:
+                client.request("GET", "/health")
+                with client.getresponse() as response:
+                    self.assertEqual(200, response.status)
+            self.assertEqual(503, post(server.server_port, "registration-capacity"))
+
     def test_invalid_length(self):
         with ThreadingHTTPServer(("127.0.0.1", 0), keepalive.Handler) as server:
             worker = threading.Thread(target=server.handle_request)
@@ -25,9 +41,10 @@ class RegistrationTest(unittest.TestCase):
 
 
 def post(port, body):
-    c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
-    c.request("POST", "/keepalive", body.encode())
-    return c.getresponse().status
+    with closing(http.client.HTTPConnection("127.0.0.1", port, timeout=5)) as c:
+        c.request("POST", "/keepalive", body.encode())
+        with c.getresponse() as response:
+            return response.status
 
 
 def main():

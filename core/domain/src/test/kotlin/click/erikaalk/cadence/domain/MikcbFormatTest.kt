@@ -180,6 +180,21 @@ class MikcbFormatTest {
     }
 
     @Test
+    fun `缺少课表结构或全部课程损坏时不能当成空课表`() {
+        for (body in listOf(
+            """"settings":{}""",
+            """"courses":[]""",
+            """"settings":[],"courses":[]""",
+            """"settings":{},"courses":{}""",
+            """"settings":{},"courses":[{}]""",
+            """"settings":{},"courses":[{"name":"晚课","dayOfWeek":2,"startTime":"23:59","endTime":"23:00"}]""",
+        )) {
+            val json = """{"app":"mikcb","schemaVersion":1,$body}"""
+            assertTrue(body, runCatching { MikcbFormat.decode(json, zone) }.exceptionOrNull() is IllegalArgumentException)
+        }
+    }
+
+    @Test
     fun `对方没填开学日期时 firstMonday 为空，宁可不显示也不猜`() {
         val back = MikcbFormat.decode(
             """{"app":"mikcb","schemaVersion":1,"settings":{},"courses":[]}""",

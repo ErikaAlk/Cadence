@@ -61,6 +61,30 @@ class DiffEngineTest {
     }
 
     @Test
+    fun `新增同名课程排在前面也保留原课编号匹配`() {
+        val original = local("c1", "工程制图", sessions = listOf(localSession("s1", "c1")))
+        val extra = NormalizedCourse(null, "工程制图", listOf(remoteSession(day = DayOfWeek.FRIDAY)))
+        val existing = NormalizedCourse("c1", "工程制图", listOf(remoteSession(remoteId = "s1")))
+        for (schedule in listOf(remote(extra, existing), remote(existing, extra))) {
+            val diff = DiffEngine.diff(listOf(original), schedule)
+            assertEquals(listOf(extra), diff.addedCourses)
+            assertEquals(1, diff.unchangedCourseCount)
+            assertTrue(diff.changedCourses.isEmpty())
+            assertTrue(diff.removedCourses.isEmpty())
+        }
+    }
+
+    @Test
+    fun `内容一致的多次安排分别匹配并保留数量`() {
+        val single = localSession("s1", "c1", remoteId = null)
+        val duplicate = single.copy(id = "s2")
+        val schedule = remote(NormalizedCourse("c1", "工程制图", List(2) { remoteSession() }))
+        val one = local("c1", "工程制图", sessions = listOf(single))
+        assertEquals(listOf(remoteSession()), DiffEngine.diff(listOf(one), schedule).changedCourses.single().addedSessions)
+        assertFalse(DiffEngine.diff(listOf(one.copy(sessions = listOf(single, duplicate))), schedule).hasChanges)
+    }
+
+    @Test
     fun `新增课程`() {
         val d = DiffEngine.diff(
             emptyList(),

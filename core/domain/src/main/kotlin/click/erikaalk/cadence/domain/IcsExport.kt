@@ -66,9 +66,8 @@ object IcsExport {
 
         // 按日期升序收集的，所以每组天然按日期递增，不用再排
         for ((_, group) in occurrences.groupBy { it.session.id }) {
-            for (run in runsOf(group)) {
+            for (run in runsOf(group, zone)) {
                 val first = run.first()
-                val interval = if (run.size > 1) weeksBetween(first, run[1]) ?: 1 else 1
                 // 平常的课 UID 照旧按周次，重新导入时日历认得出是同一条；
                 // 调休那天的课带实际日期——它的周次是被换过来那天的，会和原位那节撞
                 val key = if (resolver.adjustmentOn(first.date) == null) "-w" + first.week else "-" + first.date
@@ -78,6 +77,7 @@ object IcsExport {
                 out.fold("DTSTART:" + utc(first.start, zone))
                 out.fold("DTEND:" + utc(first.end, zone))
                 if (run.size > 1) {
+                    val interval = ChronoUnit.WEEKS.between(first.date, run[1].date)
                     // UNTIL 取最后一次的开始时刻，RFC 里是闭区间，正好落在最后一次上
                     out.fold(
                         "RRULE:FREQ=WEEKLY;INTERVAL=" + interval +
@@ -119,12 +119,12 @@ object IcsExport {
      * 公差按**实际日期**算，不按 `week`：调休那天上的是别的星期的课，`week` 是被换过来那天的周次，
      * 拿它算会把周六补的课并进周三的 RRULE，放假那天的课又冒出来。
      */
-    private fun runsOf(sorted: List<ScheduledClass>): List<List<ScheduledClass>> {
+    private fun runsOf(sorted: List<ScheduledClass>, zone: ZoneId): List<List<ScheduledClass>> {
         val runs = mutableListOf<MutableList<ScheduledClass>>()
         var step = 0
         for (c in sorted) {
             val run = runs.lastOrNull()
-            val gap = if (run == null) 0 else weeksBetween(run.last(), c) ?: 0
+            val gap = if (run == null) 0 else weeksBetween(run.last(), c, zone) ?: 0
             val extend = when {
                 run == null -> false
                 run.size == 1 -> gap == 1 || gap == 2
@@ -141,10 +141,13 @@ object IcsExport {
         return runs
     }
 
-    /** 两次上课隔几周。不是整周（调休换了星期）或钟点不同就是 null，并不进同一条 RRULE。 */
-    private fun weeksBetween(a: ScheduledClass, b: ScheduledClass): Int? {
+    /** UTC 重复事件的开始和结束都必须相隔整周，夏令时切换时分段。 */
+    private fun weeksBetween(a: ScheduledClass, b: ScheduledClass, zone: ZoneId): Int? {
         val days = ChronoUnit.DAYS.between(a.date, b.date)
-        if (days % 7 != 0L || a.start.toLocalTime() != b.start.toLocalTime()) return null
+        if (days != 7L && days != 14L) return null
+        if (a.start.atZone(zone).toInstant().plus(days, ChronoUnit.DAYS) != b.start.atZone(zone).toInstant() ||
+            a.end.atZone(zone).toInstant().plus(days, ChronoUnit.DAYS) != b.end.atZone(zone).toInstant()
+        ) return null
         return (days / 7).toInt()
     }
 
@@ -157,6 +160,7 @@ object IcsExport {
         .replace(";", "\\;")
         .replace(",", "\\,")
         .replace("\r\n", "\\n")
+        .replace("\r", "\\n")
         .replace("\n", "\\n")
 
     /**

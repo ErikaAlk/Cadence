@@ -62,8 +62,9 @@ class ReminderScheduler(
      */
     suspend fun reschedule(): Boolean = lock.withLock {
         val settings = graph.settings.current()
+        val channel = presenter(settings)
         if (!settings.remindersEnabled) {
-            clearAll()
+            channel.clear()
             cancelAlarm()
             return@withLock false
         }
@@ -72,11 +73,12 @@ class ReminderScheduler(
         val now = LocalDateTime.now()
 
         val active = ReminderPlanner.activeReminderAt(resolver, now)
-        val channel = presenter(settings)
+        val exact = canScheduleExact()
+        val punctual = settings.canRefreshOnTime(exact)
         if (active != null) {
-            channel.show(active, now, settings.punctualReminders)
+            channel.show(active, now, punctual)
         } else {
-            clearAll()
+            channel.clear()
         }
 
         // 下一次唤醒：正在显示时定期刷新胶囊里的剩余分钟和进度条，否则等下一条提醒开始。
@@ -85,20 +87,15 @@ class ReminderScheduler(
             now,
             activeHideAt = active?.hideAt,
             upcomingShowAt = if (active == null) ReminderPlanner.nextWakeUp(resolver, now)?.showAt else null,
-            punctual = settings.punctualReminders,
+            punctual = punctual,
             liveUpdate = channel is LiveUpdatePresenter,
         )
         if (wake != null) {
-            scheduleAlarm(wake.at, punctual = wake.punctual, classStarts = wake.at == active?.hideAt)
+            scheduleAlarm(wake.at, punctual = wake.punctual, exact = exact, classStarts = wake.at == active?.hideAt)
         } else {
             cancelAlarm()
         }
         active != null
-    }
-
-    private fun clearAll() {
-        livePresenter.clear()
-        standardPresenter.clear()
     }
 
     /**
@@ -115,7 +112,7 @@ class ReminderScheduler(
      * 走普通精确闹钟的话刷新会被窗口拖到十几分钟后，胶囊上的分钟数就是死的。
      * 用户可以在设置里关掉，代价是提醒可能晚十几分钟、显示期间只能 10 分钟刷一次。
      */
-    private fun scheduleAlarm(at: LocalDateTime, punctual: Boolean, classStarts: Boolean) {
+    private fun scheduleAlarm(at: LocalDateTime, punctual: Boolean, exact: Boolean, classStarts: Boolean) {
         val millis = at.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
         val intent = alarmIntent(classStarts)
         try {
@@ -123,8 +120,7 @@ class ReminderScheduler(
                 alarms.setAlarmClock(AlarmManager.AlarmClockInfo(millis, showIntent()), intent)
                 return
             }
-            val canExact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || alarms.canScheduleExactAlarms()
-            if (canExact) {
+            if (exact) {
                 alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, millis, intent)
             } else {
                 // 拿不到精确闹钟权限也要能用，只是可能晚几分钟
@@ -169,6 +165,10 @@ class ReminderScheduler(
 /** 一次唤醒：什么时候、用不用闹钟级 API。 */
 internal data class Wake(val at: LocalDateTime, val punctual: Boolean)
 
+/** 胶囊与小组件的倒计时都需要能在上课时准点刷新。 */
+internal fun CadenceSettings.canRefreshOnTime(exact: Boolean): Boolean =
+    remindersEnabled && punctualReminders && exact
+
 /**
  * 正在显示提醒时多久刷一次胶囊。
  *
@@ -184,7 +184,7 @@ internal const val REFRESH_IDLE_MINUTES = 10L
 /**
  * 下一次该醒来的时刻。纯函数，规则由 ReminderWakeTest 钉着：
  * 流体云按刷新间隔唤醒，普通通知由系统倒计时，两者都在上课时重新计算。
- * 唤醒精度只看用户的「准点提醒」开关，刷新和首次出现不分档。
+ * 首次提醒和刷新共用根据开关与系统权限确定的精度。
  */
 internal fun nextWake(
     now: LocalDateTime,
@@ -251,6 +251,7 @@ class BootReceiver : BroadcastReceiver() {
             Intent.ACTION_MY_PACKAGE_REPLACED,
             Intent.ACTION_TIME_CHANGED,
             Intent.ACTION_TIMEZONE_CHANGED,
+            AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED,
         )
     }
 }

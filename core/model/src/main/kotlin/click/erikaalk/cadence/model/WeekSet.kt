@@ -83,20 +83,30 @@ value class WeekSet(val bits: Long) {
          * 解析 1-8,10,12-16 这类文本。无法识别的片段直接跳过——
          * 教务系统出现脏数据时，宁可少认几周，也不要整条记录崩掉。
          */
-        fun parse(text: String): WeekSet {
+        fun parse(text: String): WeekSet = parseParts(text, strict = false)
+
+        /** 手动填写时整项校验，任意片段无效就让编辑器提示用户。 */
+        fun parseInput(text: String): WeekSet = parseParts(text, strict = true)
+
+        private fun parseParts(text: String, strict: Boolean): WeekSet {
             var bits = 0L
             for (raw in text.split(',', '，', ';', '；')) {
                 val part = raw.trim()
-                if (part.isEmpty()) continue
                 val m = RANGE.matchEntire(part)
-                if (m != null) {
-                    val a = m.groupValues[1].toIntOrNull() ?: continue
-                    val b = m.groupValues[2].toIntOrNull() ?: continue
-                    bits = bits or range(minOf(a, b), maxOf(a, b)).bits
-                } else {
-                    val w = part.toIntOrNull() ?: continue
-                    if (w in 1..MAX_WEEK) bits = bits or (1L shl (w - 1))
+                if (m == null) {
+                    val week = part.toIntOrNull()
+                    if (week != null && week in 1..MAX_WEEK) bits = bits or (1L shl (week - 1))
+                    else if (strict) return EMPTY
+                    continue
                 }
+                val a = m.groupValues[1].toIntOrNull()
+                val b = m.groupValues[2].toIntOrNull()
+                if (a == null || b == null) {
+                    if (strict) return EMPTY
+                    continue
+                }
+                if (strict && (a !in 1..MAX_WEEK || b !in 1..MAX_WEEK)) return EMPTY
+                bits = bits or range(minOf(a, b), maxOf(a, b)).bits
             }
             return WeekSet(bits)
         }

@@ -11,6 +11,21 @@ import org.junit.Test
  * 下次同步还拿着作废的那个去请求，表现是"刚同步过，一会儿又说登录失效"。
  */
 class SessionJarTest {
+    @Test
+    fun `过期会话即使带有非空值也要清除`() {
+        val jar = jar("JSESSIONID" to "old")
+        jar.absorb(listOf("JSESSIONID=deleted; Max-Age=0; Path=/academic"))
+        assertEquals("", jar.header())
+        assertTrue(jar.refreshed()!!.cookies.isEmpty())
+    }
+
+    @Test
+    fun `不接收其他站点的会话`() {
+        val jar = jar("JSESSIONID" to "old")
+        jar.absorb(listOf("JSESSIONID=new; Domain=example.org"))
+        assertNull(jar.refreshed())
+    }
+
 
     private fun jar(vararg cookies: Pair<String, String>) =
         SessionJar(ProviderSession(cookies.toMap()))

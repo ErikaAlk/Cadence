@@ -21,6 +21,24 @@ class IcsExportTest {
 
     private val math = TestSchedule.course("math", "高等数学")
 
+    @Test
+    fun `夏令时结束前后按当地上课时间分别重复`() {
+        val session = TestSchedule.session("winter", math, DayOfWeek.MONDAY, 1, 2, weeks = WeekSet.of(7, 8, 9, 10))
+        val lines = unfold(IcsExport.build(TestSchedule.schedule(session), now, ZoneId.of("America/New_York")))
+        assertEquals(listOf("DTSTART:20261019T123000Z", "DTSTART:20261102T133000Z"),
+            lines.filter { it.startsWith("DTSTART:") })
+        assertEquals(listOf("RRULE:FREQ=WEEKLY;INTERVAL=1;UNTIL=20261026T123000Z",
+            "RRULE:FREQ=WEEKLY;INTERVAL=1;UNTIL=20261109T133000Z"),
+            lines.filter { it.startsWith("RRULE:") })
+    }
+
+    @Test
+    fun `独立回车也应转为日历文本换行`() {
+        val course = math.copy(note = "带教材\r带计算器")
+        val ics = build(TestSchedule.session("s", course, DayOfWeek.MONDAY, 1, 2))
+        assertTrue(field(ics, "DESCRIPTION").endsWith("带教材\\n带计算器"))
+    }
+
     private fun build(vararg sessions: click.erikaalk.cadence.model.EffectiveSession) =
         IcsExport.build(TestSchedule.schedule(*sessions), now = now, zone = zone)
 

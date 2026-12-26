@@ -23,6 +23,13 @@ interface CourseDao {
     @Query("SELECT * FROM course WHERE id = :id")
     suspend fun byId(id: String): CourseEntity?
 
+    /** 旧版外部活动的课程和上课安排共用同一个 ID。 */
+    @Query("""
+        SELECT c.* FROM course c JOIN session s ON s.id = c.id AND s.courseId = c.id
+        WHERE c.sourceId = :sourceId AND substr(c.id, 1, length(:prefix)) = :prefix
+    """)
+    suspend fun legacyEvents(sourceId: String, prefix: String): List<CourseEntity>
+
     /** 只用来写新行。改已有的行用 [update]：REPLACE 先删后插，这门课的上课安排连同本地覆盖会被级联删掉。 */
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(courses: List<CourseEntity>)
@@ -55,6 +62,9 @@ interface SessionDao {
     /** 原地改一行。upsert 是 REPLACE（先删后插），会把这次上课安排的本地覆盖级联删掉。 */
     @Update
     suspend fun update(session: SessionEntity)
+
+    @Query("SELECT * FROM session WHERE courseId IN (:courseIds)")
+    suspend fun byCourses(courseIds: List<String>): List<SessionEntity>
 
     @Query("DELETE FROM session WHERE id IN (:ids)")
     suspend fun deleteByIds(ids: List<String>)

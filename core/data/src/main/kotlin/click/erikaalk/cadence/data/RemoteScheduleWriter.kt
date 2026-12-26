@@ -31,6 +31,7 @@ class RemoteScheduleWriter(private val db: CadenceDatabase, private val repo: Sc
 
     /** 来源状态、学期和课表一起提交，保证失败的同步不会推迟下一次自动同步。 */
     internal suspend fun commitSync(sourceId: String, remote: NormalizedSchedule): SyncCommit = db.withTransaction {
+        require(remote.sourceId == sourceId) { "返回的课表来源与同步来源不一致" }
         db.sources().updateAuthState(sourceId, AuthState.CONNECTED.name)
         db.sources().updateLastSync(sourceId, System.currentTimeMillis())
         val weeksGrown = growTotalWeeks(remote)
@@ -40,10 +41,7 @@ class RemoteScheduleWriter(private val db: CadenceDatabase, private val repo: Sc
     /** 即使课表没变，也要让学期覆盖最后一周。保留用户设置的开学日期。 */
     private suspend fun growTotalWeeks(remote: NormalizedSchedule): Boolean {
         val maxWeek = SemesterFit.lastWeekOf(remote) ?: return false
-        val semester = repo.activeSemester() ?: return false
-        if (maxWeek <= semester.totalWeeks) return false
-        repo.setActiveSemester(semester.copy(totalWeeks = maxWeek))
-        return true
+        return repo.growTotalWeeks(maxWeek)
     }
 
     /**
@@ -53,10 +51,22 @@ class RemoteScheduleWriter(private val db: CadenceDatabase, private val repo: Sc
      * 返回 [SyncOutcome.NoChanges] 或 [SyncOutcome.Applied]。
      */
     suspend fun commit(remote: NormalizedSchedule): SyncOutcome = db.withTransaction {
-        val diff = DiffEngine.diff(repo.coursesWithSessions(), remote)
+        require(remote.sourceId != Course.SOURCE_MANUAL) { "手动课程不能通过教务同步修改" }
+        val local = repo.coursesWithSessions()
+        val diff = DiffEngine.diff(local, remote)
+        diff.identityUpdates.forEach { applyCourseChange(it) }
         if (!diff.hasChanges) return@withTransaction SyncOutcome.NoChanges
 
-        diff.addedCourses.forEach { insertCourse(diff.sourceId, it) }
+        if (diff.addedCourses.isNotEmpty()) {
+            val used = local.mapTo(mutableSetOf()) { it.course.colorIndex }
+            val courses = diff.addedCourses.map { remoteCourse ->
+                newCourse(diff.sourceId, remoteCourse, used).also { used += it.colorIndex }
+            }
+            db.courses().upsert(courses.map { it.toEntity() })
+            db.sessions().upsert(courses.flatMapIndexed { index, course ->
+                diff.addedCourses[index].sessions.map { newSession(course.id, it).toEntity() }
+            })
+        }
 
         // 只删这个来源的课；手动课程 sourceId 不同，天然不会被 diff 带上
         val removable = diff.removedCourses.filter { it.sourceId == diff.sourceId && !it.isManual }
@@ -65,12 +75,10 @@ class RemoteScheduleWriter(private val db: CadenceDatabase, private val repo: Sc
         SyncOutcome.Applied(diff, diff.changedCourses.flatMap { applyCourseChange(it) })
     }
 
-    private suspend fun insertCourse(sourceId: String, remote: NormalizedCourse) {
-        val id = UUID.randomUUID().toString()
+    private fun newCourse(sourceId: String, remote: NormalizedCourse, used: Set<Int>): Course {
         val now = Instant.now()
-        val used = db.courses().getAll().map { it.colorIndex }.toSet()
-        val course = Course(
-            id = id,
+        return Course(
+            id = UUID.randomUUID().toString(),
             sourceId = sourceId,
             sourceCourseId = remote.sourceCourseId,
             officialName = remote.officialName,
@@ -79,14 +87,12 @@ class RemoteScheduleWriter(private val db: CadenceDatabase, private val repo: Sc
             createdAt = now,
             updatedAt = now,
         )
-        db.courses().upsert(listOf(course.toEntity()))
-        db.sessions().upsert(remote.sessions.map { newSession(id, it).toEntity() })
     }
 
     /** 返回这门课改到的上课安排上待用户拿主意的覆盖冲突，给同步结果报数用。 */
     private suspend fun applyCourseChange(change: CourseDiff): List<OverrideConflict> {
         // 合并只走 RemoteMerge —— user-owned 字段的保护只有那一处实现，也只有那一处测试。
-        val course = if (change.nameChange != null) {
+        val course = if (change.nameChange != null || change.courseIdChanged) {
             RemoteMerge.mergeCourse(change.local, change.remote, Instant.now()).also { db.courses().update(it.toEntity()) }
         } else {
             change.local
@@ -99,6 +105,9 @@ class RemoteScheduleWriter(private val db: CadenceDatabase, private val repo: Sc
             db.sessions().upsert(change.addedSessions.map { newSession(change.local.id, it).toEntity() })
         }
 
+        for ((local, remote) in change.sessionIdsChanged) {
+            db.sessions().update(RemoteMerge.mergeSession(local, remote).toEntity())
+        }
         return change.changedSessions.flatMap { sc ->
             // 远端原始值原地改，override 叠在它上面，两者互不吞噬。
             // upsert 是 REPLACE（先删后插），会把这节课的 override 级联删掉

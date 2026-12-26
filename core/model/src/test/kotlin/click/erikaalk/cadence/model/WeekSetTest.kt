@@ -6,6 +6,15 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class WeekSetTest {
+    @Test
+    fun `手动输入拒绝部分无效和越界的周次`() {
+        for (text in listOf("2,abc", "2,,4", "3,61", "0-3", "58-61", "2,3-999999999999")) {
+            assertEquals(text, WeekSet.EMPTY, WeekSet.parseInput(text))
+        }
+        assertEquals(WeekSet.of(1, 2, 3, 60), WeekSet.parseInput(" 3至1，60 "))
+        assertEquals(WeekSet.of(58, 59, 60), WeekSet.parse("58-61,abc"))
+    }
+
 
     @Test
     fun `每周`() {

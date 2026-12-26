@@ -22,9 +22,16 @@ data class CourseDiff(
     val addedSessions: List<NormalizedSession>,
     val removedSessions: List<CourseSession>,
     val changedSessions: List<SessionChange>,
-    /** 匹配上且完全没变的 session，同步时原样跳过。 */
+    /** 排课内容相同，仍可能需要补录教务编号。 */
     val unchangedSessions: List<Pair<CourseSession, NormalizedSession>>,
 ) {
+    val courseIdChanged: Boolean
+        get() = !remote.sourceCourseId.isNullOrBlank() && remote.sourceCourseId != local.sourceCourseId
+
+    val sessionIdsChanged = unchangedSessions.filter { (existing, incoming) ->
+        !incoming.sourceSessionId.isNullOrBlank() && incoming.sourceSessionId != existing.sourceSessionId
+    }
+
     val hasChanges: Boolean
         get() = nameChange != null || addedSessions.isNotEmpty() ||
             removedSessions.isNotEmpty() || changedSessions.isNotEmpty()
@@ -36,6 +43,8 @@ data class ScheduleDiff(
     val removedCourses: List<Course>,
     val changedCourses: List<CourseDiff>,
     val unchangedCourseCount: Int,
+    /** 只补录编号的课程不计入面向用户的调课提示。 */
+    val identityUpdates: List<CourseDiff> = emptyList(),
 ) {
     val hasChanges: Boolean
         get() = addedCourses.isNotEmpty() || removedCourses.isNotEmpty() || changedCourses.isNotEmpty()
@@ -88,19 +97,22 @@ object DiffEngine {
         val sourceId = remote.sourceId
         val localOfSource = local.filter { it.course.sourceId == sourceId }
 
-        val byRemoteId = localOfSource
-            .filter { !it.course.sourceCourseId.isNullOrBlank() }
-            .associateBy { it.course.sourceCourseId!! }
-        val byName = localOfSource.groupBy { it.course.officialName.trim() }
-
+        val byRemoteId = localOfSource.groupBy { it.course.sourceCourseId }
+        // 先为整张课表保留编号匹配的课程。新出现的同名课程可能排在原课之前。
         val usedLocal = mutableSetOf<String>()
+        val idMatches = remote.courses.map { rc ->
+            val id = rc.sourceCourseId?.takeIf { it.isNotBlank() } ?: return@map null
+            byRemoteId[id]?.firstOrNull { usedLocal.add(it.course.id) }
+        }
+        val byName = localOfSource.filter { it.course.id !in usedLocal }
+            .groupBy { it.course.officialName.trim() }
         val added = mutableListOf<NormalizedCourse>()
         val changed = mutableListOf<CourseDiff>()
+        val identityUpdates = mutableListOf<CourseDiff>()
         var unchanged = 0
 
-        for (rc in remote.courses) {
-            val byId = rc.sourceCourseId?.takeIf { it.isNotBlank() }?.let { byRemoteId[it] }
-            val match = byId
+        for ((index, rc) in remote.courses.withIndex()) {
+            val match = idMatches[index]
                 ?: byName[rc.officialName.trim()]?.firstOrNull { it.course.id !in usedLocal }
 
             if (match == null) {
@@ -109,14 +121,17 @@ object DiffEngine {
             }
             usedLocal += match.course.id
             val d = diffCourse(match, rc)
-            if (d.hasChanges) changed += d else unchanged++
+            if (d.hasChanges) changed += d else {
+                unchanged++
+                if (d.courseIdChanged || d.sessionIdsChanged.isNotEmpty()) identityUpdates += d
+            }
         }
 
         val removed = localOfSource
             .filter { it.course.id !in usedLocal }
             .map { it.course }
 
-        return ScheduleDiff(sourceId, added, removed, changed, unchanged)
+        return ScheduleDiff(sourceId, added, removed, changed, unchanged, identityUpdates)
     }
 
     private fun diffCourse(local: CourseWithSessions, remote: NormalizedCourse): CourseDiff {
@@ -126,9 +141,8 @@ object DiffEngine {
             null
         }
 
-        val pairs = matchSessions(local.sessions, remote.sessions)
+        val (pairs, added) = matchSessions(local.sessions, remote.sessions)
         val matchedLocal = pairs.map { it.first.id }.toSet()
-        val matchedRemote = pairs.map { it.second }.toSet()
 
         val changedSessions = mutableListOf<SessionChange>()
         val unchangedSessions = mutableListOf<Pair<CourseSession, NormalizedSession>>()
@@ -145,7 +159,7 @@ object DiffEngine {
             local = local.course,
             remote = remote,
             nameChange = nameChange,
-            addedSessions = remote.sessions.filter { it !in matchedRemote },
+            addedSessions = added,
             removedSessions = local.sessions.filter { it.id !in matchedLocal },
             changedSessions = changedSessions,
             unchangedSessions = unchangedSessions,
@@ -180,33 +194,33 @@ object DiffEngine {
 
     /**
      * 先按远端 session ID 配对，剩下的按相似度贪心配。
-     * 分数低于 [MIN_SCORE]（连星期都对不上）就不配，宁可报成一删一增。
+     * 分数低于 [MIN_SCORE] 的安排分别计入删除和新增。
      */
     private fun matchSessions(
         local: List<CourseSession>,
         remote: List<NormalizedSession>,
-    ): List<Pair<CourseSession, NormalizedSession>> {
+    ): SessionMatches {
         val pairs = mutableListOf<Pair<CourseSession, NormalizedSession>>()
-        val remainingLocal = local.toMutableList()
-        val remainingRemote = remote.toMutableList()
+        val takenLocal = BooleanArray(local.size)
+        val takenRemote = BooleanArray(remote.size)
 
-        val remoteById = remote
-            .filter { !it.sourceSessionId.isNullOrBlank() }
-            .associateBy { it.sourceSessionId!! }
-        for (l in local) {
+        val remoteById = remote.indices.groupBy { remote[it].sourceSessionId }
+        for ((li, l) in local.withIndex()) {
             val id = l.sourceSessionId?.takeIf { it.isNotBlank() } ?: continue
-            val r = remoteById[id] ?: continue
-            if (!remainingRemote.remove(r)) continue
-            pairs += l to r
-            remainingLocal.remove(l)
+            val ri = remoteById[id]?.firstOrNull { !takenRemote[it] } ?: continue
+            pairs += l to remote[ri]
+            takenLocal[li] = true
+            takenRemote[ri] = true
         }
 
         // 稳定的贪心：所有候选按 (分数降序, 本地序, 远端序) 排一次，从头拿不冲突的。
         val candidates = mutableListOf<Candidate>()
-        remainingLocal.forEachIndexed { li, l ->
-            remainingRemote.forEachIndexed { ri, r ->
+        for ((li, l) in local.withIndex()) {
+            if (takenLocal[li]) continue
+            for ((ri, r) in remote.withIndex()) {
+                if (takenRemote[ri]) continue
                 val s = score(l, r)
-                if (s >= MIN_SCORE) candidates += Candidate(s, li, ri, l, r)
+                if (s >= MIN_SCORE) candidates += Candidate(s, li, ri)
             }
         }
         candidates.sortWith(
@@ -214,24 +228,24 @@ object DiffEngine {
                 .thenBy { it.localIndex }
                 .thenBy { it.remoteIndex },
         )
-        val takenLocal = mutableSetOf<String>()
-        val takenRemote = mutableSetOf<NormalizedSession>()
         for (c in candidates) {
-            if (c.local.id in takenLocal) continue
-            if (c.remote in takenRemote) continue
-            takenLocal += c.local.id
-            takenRemote += c.remote
-            pairs += c.local to c.remote
+            if (takenLocal[c.localIndex] || takenRemote[c.remoteIndex]) continue
+            takenLocal[c.localIndex] = true
+            takenRemote[c.remoteIndex] = true
+            pairs += local[c.localIndex] to remote[c.remoteIndex]
         }
-        return pairs
+        return SessionMatches(pairs, remote.filterIndexed { index, _ -> !takenRemote[index] })
     }
+
+    private data class SessionMatches(
+        val pairs: List<Pair<CourseSession, NormalizedSession>>,
+        val added: List<NormalizedSession>,
+    )
 
     private data class Candidate(
         val score: Int,
         val localIndex: Int,
         val remoteIndex: Int,
-        val local: CourseSession,
-        val remote: NormalizedSession,
     )
 
     private fun score(l: CourseSession, r: NormalizedSession): Int {
@@ -245,7 +259,7 @@ object DiffEngine {
         return s
     }
 
-    /** 至少要星期相同（4 分），才认为是同一节课被改了。 */
+    /** 例如星期相同，或起止节次均相同。 */
     private const val MIN_SCORE = 4
 
     private val DAY_NAMES = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")

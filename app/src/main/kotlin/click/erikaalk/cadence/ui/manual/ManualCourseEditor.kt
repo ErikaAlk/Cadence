@@ -13,15 +13,18 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
+import click.erikaalk.cadence.CadenceGraph
 import click.erikaalk.cadence.data.ManualSessionDraft
 import click.erikaalk.cadence.designsystem.CadenceGap
 import click.erikaalk.cadence.designsystem.CadencePadding
@@ -50,23 +53,23 @@ import click.erikaalk.coloroskit.components.CoStepper
 import click.erikaalk.coloroskit.components.CoTextField
 import click.erikaalk.coloroskit.tokens.CoTokens
 import java.time.DayOfWeek
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private val DAY_NAMES = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
 
-private enum class WeekMode(val label: String) {
+internal enum class WeekMode(val label: String) {
     EVERY("每周"), ODD("单周"), EVEN("双周"), CUSTOM("自定义")
 }
 
-private const val MAX_WEEK = 60
-
-private class SessionDraftState {
+internal class SessionDraftState(private val totalWeeks: Int) {
     var day by mutableStateOf(DayOfWeek.MONDAY)
     var start by mutableIntStateOf(1)
     var end by mutableIntStateOf(2)
     var mode by mutableStateOf(WeekMode.EVERY)
     var fromWeek by mutableIntStateOf(1)
-    var toWeek by mutableIntStateOf(16)
+    var toWeek by mutableIntStateOf(totalWeeks)
     var custom by mutableStateOf("")
     /** 周次选出来是空的。自定义时写在输入框下面，单双周时写在这次上课那张卡下面。 */
     var weeksError by mutableStateOf<String?>(null)
@@ -76,7 +79,7 @@ private class SessionDraftState {
     /** 动过任何一项。没动过的话「取消」直接走，不用问要不要放弃。 */
     val touched: Boolean
         get() = day != DayOfWeek.MONDAY || start != 1 || end != 2 || mode != WeekMode.EVERY ||
-            fromWeek != 1 || toWeek != 16 || custom.isNotBlank() || location.isNotBlank() || teacher.isNotBlank()
+            fromWeek != 1 || toWeek != totalWeeks || custom.isNotBlank() || location.isNotBlank() || teacher.isNotBlank()
 
     fun weeks(): WeekSet {
         val from = minOf(fromWeek, toWeek)
@@ -85,7 +88,7 @@ private class SessionDraftState {
             WeekMode.EVERY -> WeekSet.range(from, to)
             WeekMode.ODD -> WeekSet.odd(from, to)
             WeekMode.EVEN -> WeekSet.even(from, to)
-            WeekMode.CUSTOM -> WeekSet.parse(custom)
+            WeekMode.CUSTOM -> WeekSet.parseInput(custom)
         }
     }
 
@@ -94,7 +97,7 @@ private class SessionDraftState {
         val w = weeks()
         if (w.isEmpty) {
             weeksError = when (mode) {
-                WeekMode.CUSTOM -> "格式如 1-3,5,7-9"
+                WeekMode.CUSTOM -> "请输入 1～${WeekSet.MAX_WEEK} 周内的周次，如 1-3,5,7-9"
                 else -> "这个范围里没有${mode.label}"
             }
             return null
@@ -126,12 +129,17 @@ fun ManualCourseEditor(onDone: () -> Unit) {
     var name by remember { mutableStateOf("") }
     var displayName by remember { mutableStateOf("") }
     var nameError by remember { mutableStateOf<String?>(null) }
-    val sessions = remember { mutableStateListOf(SessionDraftState()) }
+    val initialWeeks by produceState<Int?>(null, graph) {
+        value = graph.repository.activeSemester()?.totalWeeks ?: CadenceGraph.DEFAULT_TOTAL_WEEKS
+    }
+    val totalWeeks = initialWeeks ?: return
+    val sessions = remember { mutableStateListOf(SessionDraftState(totalWeeks)) }
     var confirmDiscard by remember { mutableStateOf(false) }
     // 写库到退出之间还能再点一次「保存」，每点一次都是一门新课（新 UUID）
     var saving by remember { mutableStateOf(false) }
 
     fun cancel() {
+        if (saving) return
         val dirty = name.isNotBlank() || displayName.isNotBlank() || sessions.size > 1 || sessions.any { it.touched }
         if (dirty) confirmDiscard = true else onDone()
     }
@@ -144,19 +152,22 @@ fun ManualCourseEditor(onDone: () -> Unit) {
         saving = true
         scope.launch {
             // 写库失败要接住：漏出去的异常会把这一页点死，「保存」也会一直是灰的
-            val added = runCatching {
-                graph.repository.addManualCourse(
-                    officialName = name.trim(),
-                    displayName = displayName.trim().takeIf { it.isNotBlank() },
-                    sessions = drafts.filterNotNull(),
-                )
-            }.isSuccess
+            val added = withContext(NonCancellable) {
+                val result = runCatching {
+                    graph.repository.addManualCourse(
+                        officialName = name.trim(),
+                        displayName = displayName.trim().takeIf { it.isNotBlank() },
+                        sessions = drafts.filterNotNull(),
+                    )
+                }
+                if (result.isSuccess) graph.postCommit.onScheduleChanged()
+                result.isSuccess
+            }
             if (!added) {
                 saving = false
                 snackBar.show("保存失败，请稍后重试")
                 return@launch
             }
-            graph.postCommit.onScheduleChanged()
             snackBar.show("已添加")
             onDone()
         }
@@ -169,7 +180,7 @@ fun ManualCourseEditor(onDone: () -> Unit) {
         title = "添加课程",
         scrolledPx = { scroll.value.toFloat() },
         largeTitle = false,
-        navigation = CoBarAction("取消", text = "取消", onClick = ::cancel),
+        navigation = CoBarAction("取消", text = "取消", enabled = !saving, onClick = ::cancel),
         actions = listOf(CoBarAction("保存", text = "保存", enabled = !saving, onClick = ::save)),
     ) { padding ->
         Column(Modifier.fillMaxSize().imePadding().verticalScroll(scroll).padding(padding)) {
@@ -186,16 +197,18 @@ fun ManualCourseEditor(onDone: () -> Unit) {
             }
 
             sessions.forEachIndexed { index, draft ->
-                SessionGroup(
-                    title = "第 ${index + 1} 次上课",
-                    draft = draft,
-                    maxPeriod = graph.defaultPeriods.maxPeriod,
-                    onRemove = if (sessions.size > 1) ({ sessions.removeAt(index) }) else null,
-                )
+                key(draft) {
+                    SessionGroup(
+                        title = "第 ${index + 1} 次上课",
+                        draft = draft,
+                        maxPeriod = graph.defaultPeriods.maxPeriod,
+                        onRemove = if (sessions.size > 1) ({ sessions.remove(draft) }) else null,
+                    )
+                }
             }
 
             Spacer(Modifier.height(CoTokens.List.groupTop))
-            CoCardGroup { actionItem("再加一次上课") { sessions.add(SessionDraftState()) } }
+            CoCardGroup { actionItem("再加一次上课") { sessions.add(SessionDraftState(totalWeeks)) } }
         }
     }
 
@@ -262,8 +275,16 @@ private fun SessionGroup(title: String, draft: SessionDraftState, maxPeriod: Int
                 }
             }
         } else {
-            row { p -> StepperRow("从第几周", p, draft.fromWeek, 1..MAX_WEEK) { draft.fromWeek = it; draft.weeksError = null } }
-            row { p -> StepperRow("到第几周", p, draft.toWeek, 1..MAX_WEEK) { draft.toWeek = it; draft.weeksError = null } }
+            row { p -> StepperRow("从第几周", p, draft.fromWeek, 1..WeekSet.MAX_WEEK) {
+                draft.fromWeek = it
+                draft.toWeek = maxOf(draft.toWeek, it)
+                draft.weeksError = null
+            } }
+            row { p -> StepperRow("到第几周", p, draft.toWeek, 1..WeekSet.MAX_WEEK) {
+                draft.toWeek = it
+                draft.fromWeek = minOf(draft.fromWeek, it)
+                draft.weeksError = null
+            } }
         }
     }
     // 单双周选出空集（比如只选了第 2 周又要单周）：步进器没有地方写错误，写在卡片下面，和输入框的错误同一个样子

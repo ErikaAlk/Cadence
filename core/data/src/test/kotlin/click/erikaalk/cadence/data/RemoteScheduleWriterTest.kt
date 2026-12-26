@@ -96,7 +96,86 @@ class RemoteScheduleWriterTest {
     /** 课表上挂着的冲突，和界面上看到的是同一份：从库里推出来。 */
     private suspend fun pending() = OverrideConflicts.pending(repo.currentSchedule().sessions)
 
+    @Test
+    fun `补发编号后改名和调课仍保留用户覆盖`() = runTest {
+        val anonymous = NormalizedCourse(null, "数据结构", listOf(monday.copy(sourceSessionId = null)))
+        writer.commit(NormalizedSchedule("school", null, listOf(anonymous)))
+        val id = db.sessions().getAll().single().id
+        repo.setOverride(SessionOverride(id, location = "A101"))
+        assertEquals(SyncOutcome.NoChanges, writer.commit(remote(monday)))
+        assertEquals("s1", db.sessions().getAll().single().sourceSessionId)
+        sync(monday.copy(dayOfWeek = DayOfWeek.FRIDAY, startPeriod = 7, endPeriod = 8), name = "算法")
+        assertEquals(id, db.sessions().getAll().single().id)
+        assertEquals("A101", override(id)?.location)
+    }
+
     private suspend fun shownLocation() = repo.currentSchedule().sessions.single().location
+
+    @Test
+    fun `打开学期面板后同步延长学期再改名时保留新周数和原始开学日期`() = runTest {
+        val initial = Semester("term", "school", null, "秋季", LocalDate.of(2026, 9, 9), 16, true)
+        repo.setActiveSemester(initial)
+        writer.commitSync(initial.sourceId, remote(monday.copy(weeks = WeekSet.of(19))))
+        assertEquals(true, repo.saveSemester(initial, "秋季学期", initial.firstMonday, initial.totalWeeks))
+        val renamed = initial.copy(name = "秋季学期", totalWeeks = 19)
+        assertEquals(renamed, repo.activeSemester())
+
+        val date = initial.firstMonday.minusWeeks(1)
+        assertEquals(true, repo.setSemesterStart(initial.id, date))
+        assertEquals(renamed.copy(startDate = date), repo.activeSemester())
+        assertEquals(true, repo.saveSemester(initial, initial.name, initial.firstMonday, 20))
+        assertEquals(renamed.copy(startDate = date, totalWeeks = 20), repo.activeSemester())
+    }
+
+    @Test
+    fun `切换学期后旧面板不能覆盖新学期`() = runTest {
+        val initial = Semester("term", "school", null, "秋季", LocalDate.of(2026, 9, 7), 16, true)
+        repo.setActiveSemester(initial)
+        val next = initial.copy(id = "next", name = "春季", startDate = LocalDate.of(2027, 3, 1))
+        repo.setActiveSemester(next)
+        assertEquals(false, repo.saveSemester(initial, "上学期", initial.firstMonday, 19))
+        assertEquals(false, repo.setSemesterStart(initial.id, initial.firstMonday))
+        assertEquals(next, repo.activeSemester())
+    }
+
+    @Test
+    fun `不同来源的同步结果不能写入本地课表`() = runTest {
+        val id = importWithOverride()
+        assertFailsWith<IllegalArgumentException> { writer.commitSync("other", remote()) }
+        assertFailsWith<IllegalArgumentException> { writer.commit(remote().copy(sourceId = "manual")) }
+        assertEquals(overriddenAt503(id), override(id))
+    }
+
+    @Test
+    fun `批量新增按顺序分配颜色并保留各自上课安排`() = runTest {
+        val courses = (1..11).map { index ->
+            NormalizedCourse("c$index", "课程$index", listOf(monday.copy(location = "教室$index")))
+        }
+        val schedule = remote().copy(courses = courses)
+        writer.commit(schedule)
+        val saved = repo.coursesWithSessions()
+        assertEquals(11, saved.map { it.course.colorIndex }.toSet().size)
+        saved.forEach { item ->
+            assertEquals(item.course.officialName.replace("课程", "教室"), item.sessions.single().location)
+        }
+        assertEquals(SyncOutcome.NoChanges, writer.commit(schedule))
+    }
+
+    @Test
+    fun `手动课程及本地周次调整扩展学期且不缩短`() = runTest {
+        val semester = Semester("term", "school", null, "秋季", LocalDate.of(2026, 9, 7), 16, true)
+        repo.setActiveSemester(semester)
+        val draft = ManualSessionDraft(dayOfWeek = DayOfWeek.MONDAY, startPeriod = 1, endPeriod = 2, weeks = WeekSet.of(19))
+        repo.addManualCourse("自习", sessions = listOf(draft))
+        assertEquals(semester.copy(totalWeeks = 19), repo.activeSemester())
+        repo.setOverride(SessionOverride(draft.id, weeks = WeekSet.of(21)))
+        repo.setOverride(SessionOverride(draft.id, weeks = WeekSet.of(17)))
+        assertEquals(semester.copy(totalWeeks = 21), repo.activeSemester())
+        assertFailsWith<IllegalArgumentException> {
+            repo.addManualCourse("实验", sessions = listOf(draft.copy(weeks = WeekSet.EMPTY)))
+        }
+        assertEquals(1, repo.coursesWithSessions().size)
+    }
 
     @Test
     fun `同步写入失败时保留来源状态、学期和原有课表`() = runTest {

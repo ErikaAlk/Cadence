@@ -5,6 +5,8 @@ import click.erikaalk.cadence.provider.ProviderLog
 import click.erikaalk.cadence.provider.ProviderResult
 import click.erikaalk.cadence.provider.ProviderSession
 import okhttp3.HttpUrl
+import okhttp3.Cookie
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -20,9 +22,8 @@ import java.util.concurrent.TimeUnit
  * - 未登录时 302 到 `sso.lzu.edu.cn`。所以**自己处理跳转**，
  *   一看到 Location 指向 SSO 就判定会话失效，而不是傻跟到登录页再去解析。
  */
-class LzuHttp(
-    private val client: OkHttpClient = defaultClient(),
-) {
+class LzuHttp(client: OkHttpClient = defaultClient()) {
+    private val client = if (client.followRedirects) client.newBuilder().followRedirects(false).build() else client
 
     data class Page(val url: String, val html: String)
 
@@ -37,6 +38,9 @@ class LzuHttp(
             ?: return ProviderResult.Failure(ProviderError.Unknown("URL 不合法"))
         var hops = 0
         while (hops <= MAX_REDIRECTS) {
+            if (!current.isAcademicOrigin()) {
+                return ProviderResult.Failure(ProviderError.ParseFailed("教务页面地址不属于学校教务系统"))
+            }
             val request = Request.Builder()
                 .url(current)
                 .header("User-Agent", USER_AGENT)
@@ -51,7 +55,7 @@ class LzuHttp(
             }
 
             response.use { r ->
-                jar.absorb(r.headers("Set-Cookie"))
+                jar.absorb(r.headers("Set-Cookie"), current)
                 if (r.isRedirect) {
                     val location = r.header("Location")
                         ?: return ProviderResult.Failure(ProviderError.Server(r.code))
@@ -126,15 +130,14 @@ class SessionJar(session: ProviderSession) {
 
     fun header(): String = cookies.entries.joinToString("; ") { it.key + "=" + it.value }
 
-    /** 只取 `name=value`，属性段（Path / HttpOnly / Expires）一律不管。 */
-    fun absorb(setCookies: List<String>) {
+    fun absorb(setCookies: List<String>, url: HttpUrl = LzuEndpoints.HOME.toHttpUrl()) {
         for (raw in setCookies) {
-            val pair = raw.substringBefore(';').split('=', limit = 2)
-            if (pair.size != 2) continue
-            val name = pair[0].trim()
-            val value = pair[1].trim()
-            if (name.isEmpty()) continue
-            if (value.isEmpty()) cookies.remove(name) else cookies[name] = value
+            val cookie = Cookie.parse(url, raw) ?: continue
+            if (cookie.value.isEmpty() || cookie.expiresAt <= System.currentTimeMillis()) {
+                cookies.remove(cookie.name)
+            } else {
+                cookies[cookie.name] = cookie.value
+            }
         }
     }
 

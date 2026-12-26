@@ -21,12 +21,14 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from http.client import HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PORT = 8779
 PING_SECONDS = 600
 MAX_SESSIONS = 200
 MAX_BODY = 4096
+MAX_REGISTRATIONS = 8
 
 # 教务的落地页。有效会话直接 200；失效会 302 往登录链上跳。
 PROBE_URL = "https://jwk.lzu.edu.cn/academic/index_frame.jsp"
@@ -38,6 +40,7 @@ log = logging.getLogger("keepalive")
 # cookie 值 -> 最近一次确认还活着的时间戳
 _sessions: dict[str, float] = {}
 _lock = threading.Lock()
+_registration_slots = threading.BoundedSemaphore(MAX_REGISTRATIONS)
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -62,11 +65,11 @@ def alive(cookie: str) -> bool | None:
     )
     try:
         with _opener.open(req, timeout=25) as r:
-            return r.status == 200
+            return True if r.status == 200 else None
     except urllib.error.HTTPError as error:
         error.close()
         return False if error.code in (301, 302, 303, 307, 308, 401, 403) else None
-    except OSError as e:
+    except (OSError, HTTPException) as e:
         log.warning("探测失败（网络）：%s", e.__class__.__name__)
         return None
 
@@ -94,6 +97,7 @@ def _ping_loop() -> None:
 
 class Handler(BaseHTTPRequestHandler):
     server_version = "cadence-keepalive"
+    timeout = 15
 
     def _send(self, code: int, body: bytes = b"") -> None:
         self.send_response(code)
@@ -136,7 +140,12 @@ class Handler(BaseHTTPRequestHandler):
         if full:
             return self._send(503)
         # 鉴权就是这一步：拿它真去请求一次，活的才收
-        result = alive(cookie)
+        if not _registration_slots.acquire(blocking=False):
+            return self._send(503)
+        try:
+            result = alive(cookie)
+        finally:
+            _registration_slots.release()
         if result is None:
             return self._send(503)
         if not result:

@@ -35,24 +35,31 @@ object LzuScheduleParser {
         data class NotASchedule(val reason: String) : Outcome
     }
 
-    fun parse(html: String): Outcome {
-        val doc = Jsoup.parse(html)
+    fun parse(html: String): Outcome = parse(Jsoup.parse(html))
+
+    internal fun parse(doc: Document): Outcome {
         if (looksLikeLoginPage(doc)) return Outcome.NotASchedule("落到了登录页，会话可能已失效")
 
         val table = findScheduleTable(doc)
             ?: return Outcome.NotASchedule("页面里没有找到含星期表头的课表表格")
 
         val dayColumns = readDayColumns(table)
-        if (dayColumns.size < MIN_DAY_COLUMNS) {
-            return Outcome.NotASchedule("表头里只认出 " + dayColumns.size + " 个星期列")
+        val width = directCells(requireNotNull(headerRowOf(table))).size
+        if (dayColumns.size < MIN_DAY_COLUMNS || dayColumns.values.toSet().size != dayColumns.size ||
+            dayColumns.keys.first() > 1 || dayColumns.keys.first() + dayColumns.size != width
+        ) {
+            return Outcome.NotASchedule("课表星期列缺失或重复")
         }
 
         val cells = readGrid(table, dayColumns)
+            ?: return Outcome.NotASchedule("课表缺少有效节次行或星期列不完整")
         if (cells.isEmpty()) return Outcome.NoCourses
 
         val byName = LinkedHashMap<String, MutableList<NormalizedSession>>()
         for (cell in cells) {
-            for (entry in splitEntries(cell.lines)) {
+            val entries = splitEntries(cell.lines)
+            if (entries.isEmpty()) return Outcome.NotASchedule("课表中有无法识别的课程")
+            for (entry in entries) {
                 byName.getOrPut(entry.name) { mutableListOf() } += NormalizedSession(
                     sourceSessionId = null,
                     dayOfWeek = cell.day,
@@ -64,7 +71,6 @@ object LzuScheduleParser {
                 )
             }
         }
-        if (byName.isEmpty()) return Outcome.NoCourses
 
         return Outcome.Parsed(
             byName.map { (name, sessions) ->
@@ -109,7 +115,7 @@ object LzuScheduleParser {
         // 周次要参与排序：同一格里单双周两门课时，(3节,第9周) 和 (4节,第9周)
         // 得挨在一起才合得上，否则会剩下四条各一节的碎片。
         val sorted = sessions.sortedWith(
-            compareBy({ it.dayOfWeek }, { it.weeks.bits }, { it.startPeriod }),
+            compareBy({ it.dayOfWeek }, { it.weeks.bits }, { it.teacher }, { it.location }, { it.startPeriod }),
         )
         val out = mutableListOf<NormalizedSession>()
         for (s in sorted) {
@@ -121,7 +127,7 @@ object LzuScheduleParser {
                 last.location == s.location &&
                 last.endPeriod + 1 == s.startPeriod
             if (continues) {
-                out[out.lastIndex] = last!!.copy(endPeriod = s.endPeriod)
+                out[out.lastIndex] = last.copy(endPeriod = s.endPeriod)
             } else {
                 out += s
             }
@@ -209,18 +215,23 @@ object LzuScheduleParser {
      * 按 rowspan 还原成虚拟网格。occupied[列] = 还要被上面那个格子占几行，
      * 否则跨小节的课会把它右边的列整体错位一格。
      */
-    private fun readGrid(table: Element, dayColumns: Map<Int, DayOfWeek>): List<GridCell> {
+    private fun readGrid(table: Element, dayColumns: Map<Int, DayOfWeek>): List<GridCell>? {
         val rows = directRows(table).drop(1)
         val out = mutableListOf<GridCell>()
         val occupied = HashMap<Int, Int>()
         var rowPeriod = 0
+        val lastDayColumn = dayColumns.keys.max()
 
         for (row in rows) {
+            if (row.parent()?.normalName() == "tfoot") continue
             val cells = directCells(row)
             if (cells.isEmpty()) continue
+            // 跨整行的说明文字不属于节次，不能把它当成缺列的课程行。
+            if (cells.size == 1 && (cells.single().attr("colspan").toIntOrNull() ?: 1) > lastDayColumn) continue
 
             var column = 0
             var periodsHere: IntRange? = null
+            var noon = false
 
             fun skipOccupied() {
                 while ((occupied[column] ?: 0) > 0) {
@@ -234,10 +245,12 @@ object LzuScheduleParser {
                 val day = dayColumns[column]
                 if (day == null) {
                     // 非星期列：多半是节次表头，从里面取节次号
-                    if (periodsHere == null) periodsHere = parsePeriods(cell.text())
+                    val label = cell.text()
+                    if (label.contains("中午")) noon = true
+                    if (periodsHere == null) periodsHere = parsePeriods(label)
                 } else {
                     val span = cell.attr("rowspan").toIntOrNull()?.coerceAtLeast(1) ?: 1
-                    val lines = cellLines(cell)
+                    val lines = if (noon || !cell.hasText()) emptyList() else cellLines(cell)
                     if (lines.isNotEmpty()) {
                         val start = periodsHere?.first ?: (rowPeriod + 1)
                         val rowLast = periodsHere?.last ?: start
@@ -251,9 +264,11 @@ object LzuScheduleParser {
                 column++
                 skipOccupied()
             }
+            if (noon) continue
+            if (column != lastDayColumn + 1) return null
             rowPeriod = periodsHere?.last ?: (rowPeriod + 1)
         }
-        return out
+        return out.takeIf { rowPeriod > 0 }
     }
 
     /**
