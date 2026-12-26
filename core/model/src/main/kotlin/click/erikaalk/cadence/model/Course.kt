@@ -74,6 +74,15 @@ data class SessionOverride(
     val isEmpty: Boolean
         get() = dayOfWeek == null && startPeriod == null && endPeriod == null &&
             weeks == null && teacher == null && location == null
+
+    /** 只改过一端时，若新排课使起止倒置，仍按本人上次确认的完整节次显示。 */
+    fun resolvePeriods(remote: CourseSession): SessionOverride = when {
+        startPeriod != null && endPeriod == null && startPeriod > remote.endPeriod ->
+            copy(endPeriod = checkNotNull(seen.endPeriod))
+        endPeriod != null && startPeriod == null && endPeriod < remote.startPeriod ->
+            copy(startPeriod = checkNotNull(seen.startPeriod))
+        else -> this
+    }
 }
 
 /**
@@ -100,10 +109,11 @@ data class EffectiveSession(
     val course: Course,
     val override: SessionOverride? = null,
 ) {
+    private val periods = override?.resolvePeriods(session)
     val id: String get() = session.id
     val dayOfWeek: DayOfWeek get() = override?.dayOfWeek ?: session.dayOfWeek
-    val startPeriod: Int get() = override?.startPeriod ?: session.startPeriod
-    val endPeriod: Int get() = override?.endPeriod ?: session.endPeriod
+    val startPeriod: Int get() = periods?.startPeriod ?: session.startPeriod
+    val endPeriod: Int get() = periods?.endPeriod ?: session.endPeriod
     val weeks: WeekSet get() = override?.weeks ?: session.weeks
     val teacher: String? get() = override?.teacher ?: session.teacher
     val location: String? get() = override?.location ?: session.location

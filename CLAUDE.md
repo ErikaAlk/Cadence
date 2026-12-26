@@ -34,6 +34,7 @@ Cadence = 极简、无广告、local-first 的大学课表 App。教务系统只
    教务是什么）推出来，只有 `core/domain` 的 `OverrideConflicts` 一处。所以写覆盖走 `ScheduleRepository.setOverride`
    （改了的项顺手记下教务现在的值），别直接 `overrides().upsert` 一个没带 `seen` 的覆盖：覆盖了星期、节次、周次却没记，
    推冲突时当场报错。界面在课表页提示条、“待确认的改动”面板（`OverrideConflictSheet`）、来源页和课程详情。
+   单端节次覆盖与调课出现起止倒置时，`SessionOverride.resolvePeriods` 使用本人上次确认的整段节次。同步不改覆盖，选择“保留我的”时才保存整段。
 
 4. **同步不许 delete-all + insert-all**。走 `DiffEngine`，产出
    Added / Removed / Changed / Unchanged。解析失败先保留本地，绝不先清库。
@@ -440,7 +441,7 @@ export JAVA_TOOL_OPTIONS='-Djdk.net.unixdomain.tmpdir=C:\Windows\Temp'   # Claud
   覆盖层吃掉没人要的手势（`SubPageLayer`）。
 - **隐藏的课只能从“设置 → 隐藏课程”恢复**：它不画在网格上，详情面板点不到。隐藏 / 恢复一律走
   `CadenceGraph.setCourseHidden`（App 级作用域 + 后处理链），别在页面里直接调 `repository.setHidden`。
-  课程详情面板只记 session id、每次从最新课表取内容，别改回存 `EffectiveSession` 对象——
+   课程详情面板只记 session id、每次从最新课表取内容，别改回存 `EffectiveSession` 对象——
   那样面板里改的东西不刷新，拨了隐藏开关仍显示关。
 - **别的应用加的活动按应用和名字并成一门课**（`ScheduleRepository.putExternalEvent`，测试在 `ExternalEventsTest`）：
   一次活动的 session ID 固定是 `ext:<包名>:<外部 ID>`，对外接口的 `class_id` 由它拼成，别改；

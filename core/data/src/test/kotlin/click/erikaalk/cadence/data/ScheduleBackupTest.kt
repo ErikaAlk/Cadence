@@ -564,6 +564,24 @@ class ScheduleBackupTest {
     }
 
     @Test
+    fun `单端覆盖与当时的排课倒置时拒绝导入`() = runTest {
+        val local = """[{"sessionId":"s2","endPeriod":2,"seen":{"startPeriod":4,"endPeriod":5}}]"""
+        assertRejectedAndUntouched<JSONException>(file(overrides = local))
+    }
+
+    @Test
+    fun `单端节次覆盖与调课冲突时备份仍可往返`() = runTest {
+        val local = """[{"sessionId":"s2","startPeriod":4,"seen":{"startPeriod":3,"endPeriod":5}}]"""
+        backup.import(file(overrides = local))
+        val before = pending().single()
+        assertEquals("第 4-5 节", before.mine)
+        assertEquals("第 1-2 节", before.remote)
+        backup.import(backup.export())
+        assertEquals(before, pending().single())
+        assertEquals(null, checkNotNull(db.overrides().bySession("s2")).endPeriod)
+    }
+
+    @Test
     fun `没拿主意的冲突导出再导入还在`() = runTest {
         seedLocal()
         // 教务把教室从 A503 改成了 B202，用户覆盖的 A101 还没拿主意

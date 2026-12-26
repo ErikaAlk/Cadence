@@ -97,6 +97,39 @@ class RemoteScheduleWriterTest {
     private suspend fun pending() = OverrideConflicts.pending(repo.currentSchedule().sessions)
 
     @Test
+    fun `调课后结束早于本地开始时保留上次确认的节次直到本人处理`() = runTest {
+        sync(monday)
+        val id = db.sessions().getAll().single().id
+        repo.setOverride(SessionOverride(id, startPeriod = 4, location = "A101"))
+        val original = override(id)
+        val conflict = sync(monday.copy(startPeriod = 1, endPeriod = 2)).single()
+        assertEquals("第 4 节", conflict.mine)
+        assertEquals("第 1-2 节", conflict.remote)
+        assertEquals(1, repo.currentSchedule().sessions.single().periodCount)
+        assertEquals(original, override(id))
+        repo.keepOverride(conflict)
+        assertEquals(emptyList(), pending())
+        assertEquals(4, repo.currentSchedule().sessions.single().endPeriod)
+        assertEquals("A101", override(id)?.location)
+        val next = sync(monday.copy(startPeriod = 7, endPeriod = 8)).single()
+        assertEquals("第 4 节", next.mine)
+    }
+
+    @Test
+    fun `调课后开始晚于本地结束时可采用教务新安排`() = runTest {
+        sync(monday)
+        val id = db.sessions().getAll().single().id
+        repo.setOverride(SessionOverride(id, endPeriod = 3))
+        val conflict = sync(monday.copy(startPeriod = 7, endPeriod = 8)).single()
+        assertEquals("第 3 节", conflict.mine)
+        assertEquals(1, repo.currentSchedule().sessions.single().periodCount)
+        repo.useRemote(conflict)
+        assertNull(override(id))
+        assertEquals(7, repo.currentSchedule().sessions.single().startPeriod)
+        assertEquals(8, repo.currentSchedule().sessions.single().endPeriod)
+    }
+
+    @Test
     fun `两次无编号排课同时调课时保留各自的覆盖`() = runTest {
         val first = monday.copy(sourceSessionId = null, dayOfWeek = DayOfWeek.TUESDAY,
             startPeriod = 1, endPeriod = 2, location = "A")

@@ -375,11 +375,16 @@ class ScheduleBackup(
 
     private suspend fun checkPeriods(session: CourseSession, local: SessionOverride?) {
         val source = db.courses().sourceIdOf(session.courseId) ?: return // 外键约束检查缺失课程
-        val start = local?.startPeriod ?: session.startPeriod
-        val end = local?.endPeriod ?: session.endPeriod
-        // 旧版编辑器允许手动课排到第 20 节。
-        if (source == Course.SOURCE_MANUAL && start in 1..20 && end in start..20) return
-        if (!repo.supportsPeriods(source, start, end)) throw JSONException("备份中的上课节次与当前作息不符")
+        fun validate(start: Int, end: Int) {
+            // 旧版编辑器允许手动课排到第 20 节。
+            if (source == Course.SOURCE_MANUAL && start in 1..20 && end in start..20) return
+            if (!repo.supportsPeriods(source, start, end)) throw JSONException("备份中的上课节次与当前作息不符")
+        }
+        if (local != null && (local.startPeriod == null) != (local.endPeriod == null)) {
+            validate(local.startPeriod ?: checkNotNull(local.seen.startPeriod), local.endPeriod ?: checkNotNull(local.seen.endPeriod))
+        }
+        val periods = local?.resolvePeriods(session)
+        validate(periods?.startPeriod ?: session.startPeriod, periods?.endPeriod ?: session.endPeriod)
     }
 
     private fun Reader.strictJson() = JsonReader(this).apply { strictness = Strictness.STRICT }

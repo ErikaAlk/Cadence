@@ -145,7 +145,12 @@ class ScheduleRepository(
         val override = edit(previous ?: SessionOverride(sessionId))
         require(override.sessionId == sessionId)
         override.weeks?.lastWeek()?.let { growTotalWeeks(it) }
-        writeOverride(OverrideConflicts.stamp(previous, override, remote))
+        val stamped = OverrideConflicts.stamp(previous, override, remote)
+        val periods = stamped.resolvePeriods(remote)
+        require((periods.startPeriod ?: remote.startPeriod) in 1..(periods.endPeriod ?: remote.endPeriod)) {
+            "结束节次不能早于开始节次"
+        }
+        writeOverride(stamped)
     }
 
     suspend fun clearOverride(sessionId: String) = db.overrides().delete(sessionId)
