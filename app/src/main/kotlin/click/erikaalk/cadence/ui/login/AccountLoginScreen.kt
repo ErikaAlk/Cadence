@@ -36,7 +36,7 @@ fun AccountLoginScreen(sourceId: String, onBack: () -> Unit, onConnected: () -> 
                         visualTransformation = PasswordVisualTransformation(), error = error)
                 }
             }
-            CardGroup(footer = "账号密码通过 HTTPS 发给学校，使用本机 Android Keystore 加密保存，不进入云端备份。同步时自动重新登录，退出登录会删除本机凭据。") {
+            CardGroup(footer = "账号密码通过 HTTPS 发给学校，在本机使用 Android Keystore 加密保存。开启云端备份后，账号密码和登录会话会随备份一起使用恢复密钥加密。同步时自动重新登录，退出登录会删除本机凭据。") {
                 row { p -> CoListItem(if (busy) "正在登录…" else "登录", p,
                     enabled = !busy && username.isNotBlank() && password.isNotEmpty(), onClick = {
                         busy = true

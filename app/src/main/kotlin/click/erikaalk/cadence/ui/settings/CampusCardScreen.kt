@@ -211,9 +211,8 @@ private fun RechargeDialog(sourceId: String, onDismiss: () -> Unit) {
             // 查询期间保留关闭操作。
         } else if (!submitted || busy) {
             add(CoDialogButton("前往支付", role = CoDialogButtonRole.Recommended,
-                enabled = valid && !optionsBusy, loading = busy, dismissOnClick = false, onClick = {
+                enabled = valid && !optionsBusy && !busy, loading = busy, dismissOnClick = false, onClick = {
                 focus.clearFocus()
-                submitted = true
                 busy = true
                 scope.launch {
                     val browser = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://example.org"))
@@ -223,15 +222,23 @@ private fun RechargeDialog(sourceId: String, onDismiss: () -> Unit) {
                         submitted = false
                         return@launch
                     }
-                    when (val result = graph.accounts.createRecharge(sourceId, requireNotNull(options).accountKey, requireNotNull(wallet).id, requireNotNull(channelId), requireNotNull(minor))) {
+                    val key = requireNotNull(options).accountKey
+                    when (val result = graph.accounts.createRecharge(sourceId, key, requireNotNull(wallet).id, requireNotNull(channelId), requireNotNull(minor))) {
                         is ProviderResult.Success -> {
+                            submitted = true
                             paymentUrl = result.value.url
                             message = "请在支付页面完成付款。到账记录可同步到 Minto，再选择付款账户。"
                             if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
                                 context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(result.value.url)))
                             } else message = "支付地址已返回，请回到前台核对学校交易记录后继续操作。"
                         }
-                        is ProviderResult.Failure -> message = "充值请求未确认成功，请先核对学校交易记录，避免重复付款。" + cardError(result.error)
+                        is ProviderResult.Failure -> {
+                            val pending = graph.accounts.rechargeAttempt(sourceId, key)
+                            submitted = pending != null
+                            paymentUrl = pending?.url
+                            message = if (pending != null) "请先核对学校交易记录，避免重复付款。"
+                            else "充值请求未发送。" + ((result.error as? ProviderError.ParseFailed)?.detail ?: cardError(result.error))
+                        }
                     }
                     busy = false
                 }

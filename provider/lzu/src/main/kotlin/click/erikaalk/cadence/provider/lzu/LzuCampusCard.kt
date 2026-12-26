@@ -196,7 +196,10 @@ class LzuCampusCard(private val mobile: LzuMobile) : CampusCardAdapter {
             MessageDigest.getInstance("SHA-256").digest(("lzu:" + card.account).toByteArray()).toByteString().hex()))
     }
 
-    override suspend fun createRecharge(session: ProviderSession, accountKey: String, walletId: String, channelId: String, amountMinor: Long): ProviderResult<CampusRechargePayment> = withContext(Dispatchers.IO) {
+    override suspend fun createRecharge(
+        session: ProviderSession, accountKey: String, walletId: String, channelId: String, amountMinor: Long,
+        beforeSend: () -> Unit,
+    ): ProviderResult<CampusRechargePayment> = withContext(Dispatchers.IO) {
         // 创建支付订单只发送一次，认证失败和网络结果未知均不重发。
         val sessionResult = cardSession(session)
         if (sessionResult is ProviderResult.Failure) return@withContext sessionResult
@@ -204,15 +207,9 @@ class LzuCampusCard(private val mobile: LzuMobile) : CampusCardAdapter {
         val choices = rechargeChoices(card)
         if (choices is ProviderResult.Failure) return@withContext choices
         val options = (choices as ProviderResult.Success).value
-        if (options.accountKey != accountKey) return@withContext ProviderResult.Failure(ProviderError.AuthExpired)
-        val wallet = options.wallets.singleOrNull { it.id == walletId } ?: return@withContext mobileParseFailure("充值钱包已改变，请重新选择")
-        if (!options.available || options.channels.none { it.id == channelId } || amountMinor !in 1..wallet.limitMinor) return@withContext mobileParseFailure("充值金额或支付渠道无效")
-        val (cardId, walletNum) = walletId.split(":", limit = 2)
-        val (channel, child) = channelId.split(":", limit = 2)
-        val result = signed("hzsunPayByOtherType", card, mapOf("CardAccNum" to cardId, "EPID" to requireNotNull(card.epid),
-            "InEWalletNum" to walletNum, "MonTrans" to java.math.BigDecimal.valueOf(amountMinor, 2).toPlainString(),
-            "ChildChannelId" to child, "PayChannelId" to channel,
-            "Url" to "http://app.lzu.edu.cn:8080/easytong_webapp/#/rechargeResult?cardAccNum=$cardId&isOtherPay=true"))
+        val order = prepareRecharge(options, accountKey, walletId, channelId, amountMinor, requireNotNull(card.epid), beforeSend)
+        if (order is ProviderResult.Failure) return@withContext order
+        val result = signed("hzsunPayByOtherType", card, (order as ProviderResult.Success).value)
         if (result is ProviderResult.Failure) return@withContext result
         val body = (result as ProviderResult.Success).value
         val paymentUrl: String?
@@ -282,6 +279,24 @@ class LzuCampusCard(private val mobile: LzuMobile) : CampusCardAdapter {
     private fun now() = ZonedDateTime.now(ZoneId.of("Asia/Shanghai")).format(DateTimeFormatter.ofPattern("yyyyMMddHHmmss"))
 
     companion object {
+        internal fun prepareRecharge(
+            options: CampusRechargeOptions, accountKey: String, walletId: String, channelId: String,
+            amountMinor: Long, epid: String, beforeSend: () -> Unit,
+        ): ProviderResult<Map<String, String>> {
+            if (options.accountKey != accountKey) return ProviderResult.Failure(ProviderError.AuthExpired)
+            val wallet = options.wallets.singleOrNull { it.id == walletId } ?: return mobileParseFailure("充值钱包已改变，请重新选择")
+            if (!options.available || options.channels.none { it.id == channelId } || amountMinor !in 1..wallet.limitMinor)
+                return mobileParseFailure("充值金额或支付渠道无效")
+            val (cardId, walletNum) = walletId.split(":", limit = 2)
+            val (channel, child) = channelId.split(":", limit = 2)
+            val fields = mapOf("CardAccNum" to cardId, "EPID" to epid,
+                "InEWalletNum" to walletNum, "MonTrans" to java.math.BigDecimal.valueOf(amountMinor, 2).toPlainString(),
+                "ChildChannelId" to child, "PayChannelId" to channel,
+                "Url" to "http://app.lzu.edu.cn:8080/easytong_webapp/#/rechargeResult?cardAccNum=$cardId&isOtherPay=true")
+            beforeSend()
+            return ProviderResult.Success(fields)
+        }
+
         // 渠道编号与名称来自学校公开 static/config.js。
         internal fun rechargeChannelName(id: String): String = when (id) {
             "000001" -> "支付宝"

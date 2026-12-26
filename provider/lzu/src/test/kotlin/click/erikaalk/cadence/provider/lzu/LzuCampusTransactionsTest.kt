@@ -7,6 +7,25 @@ import org.junit.Test
 import kotlin.test.*
 
 class LzuCampusTransactionsTest {
+    @Test fun `充值预检失败不记录请求且限额内的订单仅记录一次`() {
+        val options = CampusRechargeOptions(true, "", listOf(CampusRechargeWallet("1:2", "钱包", 1000)),
+            listOf(CampusRechargeChannel("3:", "渠道")), "account")
+        val recorded = mutableListOf<Long>()
+        fun prepare(amount: Long, account: String = "account", wallet: String = "1:2", channel: String = "3:") =
+            LzuCampusCard.prepareRecharge(options, account, wallet, channel, amount, "school") { recorded.add(amount) }
+
+        assertIs<ProviderResult.Failure>(prepare(1001))
+        assertIs<ProviderResult.Failure>(prepare(0))
+        assertIs<ProviderResult.Failure>(prepare(1000, account = "other"))
+        assertIs<ProviderResult.Failure>(prepare(1000, wallet = "1:3"))
+        assertIs<ProviderResult.Failure>(prepare(1000, channel = "4:"))
+        assertTrue(recorded.isEmpty())
+        val order = assertIs<ProviderResult.Success<Map<String, String>>>(prepare(1000)).value
+        assertEquals(listOf(1000L), recorded)
+        assertEquals("10.00", order["MonTrans"])
+        assertEquals("", order["ChildChannelId"])
+    }
+
     @Test fun `学校商户区分餐饮直饮水和浴室`() {
         for (merchant in listOf("芝兰苑一楼", "紫芝苑三楼", "玉树苑二楼", "综合体二楼")) assertEquals("DINING", LzuCampusCard.merchantKind(merchant))
         assertEquals("WATER", LzuCampusCard.merchantKind("后勤直饮水机"))

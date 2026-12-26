@@ -2,6 +2,7 @@ package click.erikaalk.cadence.data
 
 import click.erikaalk.cadence.model.AuthState
 import click.erikaalk.cadence.provider.*
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
@@ -93,7 +94,9 @@ class SchoolAccounts(
     suspend fun rechargeOptions(sourceId: String): ProviderResult<CampusRechargeOptions> =
         cardRequest(sourceId) { adapter, session -> adapter.rechargeOptions(session) }
 
-    fun rechargeAttempt(sourceId: String, accountKey: String) = authStore.rechargeAttempt(sourceId, accountKey)
+    suspend fun rechargeAttempt(sourceId: String, accountKey: String) = withSourceLock(sourceId) {
+        withContext(Dispatchers.IO) { authStore.rechargeAttempt(sourceId, accountKey) }
+    }
 
     suspend fun clearRechargeAttempt(sourceId: String, accountKey: String) = withSourceLock(sourceId) {
         authStore.clearRechargeAttempt(sourceId, accountKey)
@@ -118,15 +121,22 @@ class SchoolAccounts(
 
     suspend fun createRecharge(sourceId: String, accountKey: String, walletId: String, channelId: String, amountMinor: Long): ProviderResult<CampusRechargePayment> =
         withSourceLock(sourceId) {
-            check(authStore.rechargeAttempt(sourceId, accountKey) == null) { "请先核对上一次充值请求" }
+            if (authStore.rechargeAttempt(sourceId, accountKey) != null)
+                return@withSourceLock ProviderResult.Failure(ProviderError.ParseFailed("请先核对上一次充值请求"))
             when (val result = session(sourceId, fresh = false)) {
                 is ProviderResult.Failure -> result
-                is ProviderResult.Success -> withContext(NonCancellable) {
-                    val attempt = AuthStore.RechargeAttempt(amountMinor, System.currentTimeMillis(), null)
-                    authStore.saveRechargeAttempt(sourceId, accountKey, attempt)
-                    val payment = checkNotNull(registry[sourceId]?.campusCard).createRecharge(result.value, accountKey, walletId, channelId, amountMinor)
+                is ProviderResult.Success -> withContext(NonCancellable + Dispatchers.IO) {
+                    var attempt: AuthStore.RechargeAttempt? = null
+                    val payment = checkNotNull(registry[sourceId]?.campusCard).createRecharge(
+                        result.value, accountKey, walletId, channelId, amountMinor,
+                    ) {
+                        check(attempt == null) { "同一次充值不能重复提交" }
+                        val pending = AuthStore.RechargeAttempt(amountMinor, System.currentTimeMillis(), null)
+                        authStore.saveRechargeAttempt(sourceId, accountKey, pending)
+                        attempt = pending
+                    }
                     if (payment is ProviderResult.Success) authStore.saveRechargeAttempt(sourceId, accountKey,
-                        AuthStore.RechargeAttempt(amountMinor, attempt.createdAt, payment.value.url))
+                        AuthStore.RechargeAttempt(amountMinor, checkNotNull(attempt).createdAt, payment.value.url))
                     payment
                 }
             }
