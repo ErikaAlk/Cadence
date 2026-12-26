@@ -119,6 +119,7 @@ class PlanRepository(private val db: CadenceDatabase) {
             writes.map { write ->
                 val id = externalId(app, write.externalId)
                 val current = db.plans().byId(id)?.toModel()
+                require(current == null || current.isFromApp && current.source == app) { "计划来源与写入应用不一致" }
                 when (write) {
                     is PlanWrite.Put -> put(id, app, appName, current, write, now)
                     is PlanWrite.Remove -> remove(id, current)

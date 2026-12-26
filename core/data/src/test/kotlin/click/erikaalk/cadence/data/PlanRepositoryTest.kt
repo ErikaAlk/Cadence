@@ -264,6 +264,21 @@ class PlanRepositoryTest {
     }
 
     @Test
+    fun `编号前缀与计划来源不同时保留原计划并撤销整批写入`() = runTest {
+        write(PlanWrite.Put("p1", evening))
+        val legacy = checkNotNull(db.plans().byId(id)).copy(source = PlanItem.SOURCE_USER, sourceName = null)
+        db.plans().upsert(listOf(legacy))
+        for (operation in listOf(
+            PlanWrite.Put("p1", evening.copy(title = "更新")),
+            PlanWrite.Mark("p1", true),
+            PlanWrite.Remove("p1"),
+        )) {
+            assertFailsWith<IllegalArgumentException> { write(PlanWrite.Put("p2", evening), operation) }
+            assertEquals(listOf(legacy), db.plans().getAll())
+        }
+    }
+
+    @Test
     fun `一批写到一半失败，整批不生效，课表上不会留下半周`() = runTest {
         write(PlanWrite.Put("p1", evening))
         // 让 SQLite 真的在第三项上失败：内容校验都过了，写库时才出事

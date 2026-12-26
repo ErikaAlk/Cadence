@@ -114,7 +114,8 @@ class ScheduleShareProvider : ContentProvider() {
         val from = PlanText.date(requireNotNull(uri.getQueryParameter("from")) { "要给 from" })
         val to = PlanText.date(requireNotNull(uri.getQueryParameter("to")) { "要给 to" })
         require(to.isAfter(from)) { "to 要晚于 from" }
-        val own = PlanRepository.externalId(caller(), "")
+        val app = caller()
+        val own = PlanRepository.externalId(app, "")
         val graph = graph()
         val cursor = MatrixCursor(PLAN_COLUMNS)
         runBlocking {
@@ -122,15 +123,16 @@ class ScheduleShareProvider : ContentProvider() {
             val resolver = graph.repository.calendarResolver(semester)
             for (plan in items.sortedWith(PLAN_ORDER)) {
                 val periods = resolver.planPeriods(plan)
+                val mine = plan.isFromApp && plan.source == app && plan.id.startsWith(own)
                 cursor.addRow(arrayOf<Any?>(
-                    plan.id.removePrefix(own),
+                    if (mine) plan.id.removePrefix(own) else plan.id,
                     plan.title,
                     plan.note,
                     plan.date.toString(),
                     plan.start?.let { PlanText.time(it) },
                     plan.end?.let { PlanText.time(it) },
                     if (plan.done) 1 else 0,
-                    if (plan.id.startsWith(own)) 1 else 0,
+                    if (mine) 1 else 0,
                     if (plan.edited) 1 else 0,
                     plan.source,
                     periods?.first,
