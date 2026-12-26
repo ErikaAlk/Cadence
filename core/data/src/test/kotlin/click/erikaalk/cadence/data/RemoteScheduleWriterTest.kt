@@ -99,6 +99,45 @@ class RemoteScheduleWriterTest {
     private suspend fun shownLocation() = repo.currentSchedule().sessions.single().location
 
     @Test
+    fun `不同来源的同步结果不能写入本地课表`() = runTest {
+        val id = importWithOverride()
+        assertFailsWith<IllegalArgumentException> { writer.commitSync("other", remote()) }
+        assertFailsWith<IllegalArgumentException> { writer.commit(remote().copy(sourceId = "manual")) }
+        assertEquals(overriddenAt503(id), override(id))
+    }
+
+    @Test
+    fun `批量新增按顺序分配颜色并保留各自上课安排`() = runTest {
+        val courses = (1..11).map { index ->
+            NormalizedCourse("c$index", "课程$index", listOf(monday.copy(location = "教室$index")))
+        }
+        val schedule = remote().copy(courses = courses)
+        writer.commit(schedule)
+        val saved = repo.coursesWithSessions()
+        assertEquals(11, saved.map { it.course.colorIndex }.toSet().size)
+        saved.forEach { item ->
+            assertEquals(item.course.officialName.replace("课程", "教室"), item.sessions.single().location)
+        }
+        assertEquals(SyncOutcome.NoChanges, writer.commit(schedule))
+    }
+
+    @Test
+    fun `手动课程及本地周次调整扩展学期且不缩短`() = runTest {
+        val semester = Semester("term", "school", null, "秋季", LocalDate.of(2026, 9, 7), 16, true)
+        repo.setActiveSemester(semester)
+        val draft = ManualSessionDraft(dayOfWeek = DayOfWeek.MONDAY, startPeriod = 1, endPeriod = 2, weeks = WeekSet.of(19))
+        repo.addManualCourse("自习", sessions = listOf(draft))
+        assertEquals(semester.copy(totalWeeks = 19), repo.activeSemester())
+        repo.setOverride(SessionOverride(draft.id, weeks = WeekSet.of(21)))
+        repo.setOverride(SessionOverride(draft.id, weeks = WeekSet.of(17)))
+        assertEquals(semester.copy(totalWeeks = 21), repo.activeSemester())
+        assertFailsWith<IllegalArgumentException> {
+            repo.addManualCourse("实验", sessions = listOf(draft.copy(weeks = WeekSet.EMPTY)))
+        }
+        assertEquals(1, repo.coursesWithSessions().size)
+    }
+
+    @Test
     fun `同步写入失败时保留来源状态、学期和原有课表`() = runTest {
         val id = importWithOverride()
         val source = ScheduleSource("school", "school", "教务", SourceType.SCHOOL)

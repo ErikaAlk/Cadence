@@ -132,6 +132,7 @@ class ScheduleRepository(
     suspend fun setOverride(override: SessionOverride) = db.withTransaction {
         val remote = db.sessions().byId(override.sessionId)?.toModel() ?: return@withTransaction
         val previous = db.overrides().bySession(override.sessionId)?.toModel()
+        override.weeks?.lastWeek()?.let { growTotalWeeks(it) }
         writeOverride(OverrideConflicts.stamp(previous, override, remote))
     }
 
@@ -174,6 +175,7 @@ class ScheduleRepository(
         sessions: List<ManualSessionDraft>,
     ): String = db.withTransaction {
         require(sessions.isNotEmpty()) { "请至少添加一次上课安排" }
+        require(sessions.all { it.weeks.isNotEmpty }) { "每次上课安排都需要选择周次" }
         require(sessions.all { supportsPeriods(Course.SOURCE_MANUAL, it.startPeriod, it.endPeriod) }) {
             "上课节次超出作息范围"
         }
@@ -194,6 +196,7 @@ class ScheduleRepository(
         )
         db.courses().upsert(listOf(course.toEntity()))
         db.sessions().upsert(sessions.map { it.toSession(id).toEntity() })
+        growTotalWeeks(sessions.maxOf { checkNotNull(it.weeks.lastWeek()) })
         id
     }
 
@@ -282,9 +285,7 @@ class ScheduleRepository(
 
     /** [mergeExternalEvents] 的本体，在调用方的事务里跑。 */
     private suspend fun mergePerEventCourses(): Boolean {
-        val sessions = db.sessions().getAll().map { it.toModel() }
-        val perEvent = db.courses().getAll().map { it.toModel() }
-            .filter { c -> c.isManual && c.id.startsWith(EXTERNAL_PREFIX) && sessions.any { it.id == c.id } }
+        val perEvent = db.courses().legacyEvents(Course.SOURCE_MANUAL, EXTERNAL_PREFIX).map { it.toModel() }
         if (perEvent.isEmpty()) return false
         // 旧课的 ID 是「ext:应用包名:外部 ID」，包名里没有冒号。不从 sourceCourseId 取：导入的文件里它可能是空的
         perEvent.groupBy { it.id.removePrefix(EXTERNAL_PREFIX).substringBefore(':') to it.officialName }.forEach { (key, members) ->
@@ -306,7 +307,7 @@ class ScheduleRepository(
                 ).toEntity()))
             }
             val ids = members.map { it.id }.toSet()
-            sessions.filter { it.courseId in ids }.forEach { db.sessions().update(it.copy(courseId = courseId).toEntity()) }
+            db.sessions().byCourses(ids.toList()).forEach { db.sessions().update(it.copy(courseId = courseId)) }
             db.courses().deleteByIds(ids.toList())
         }
         return true
@@ -326,6 +327,14 @@ class ScheduleRepository(
     suspend fun setActiveSemester(semester: Semester) = db.semesters().setActive(semester.toEntity())
 
     suspend fun activeSemester(): Semester? = db.semesters().activeNow()?.toModel()
+
+    /** 在写入上课安排的同一个事务里扩展学期，保留开学日期和用户已设的总周数下限。 */
+    internal suspend fun growTotalWeeks(maxWeek: Int): Boolean {
+        val semester = activeSemester() ?: return false
+        if (maxWeek <= semester.totalWeeks) return false
+        setActiveSemester(semester.copy(totalWeeks = maxWeek))
+        return true
+    }
 
     companion object {
         const val MANUAL_SOURCE_NAME = "手动添加"
