@@ -52,6 +52,22 @@ class DiffEngineTest {
         NormalizedSchedule("lzu", null, courses.toList())
 
     @Test
+    fun `只换教室的排课不会被两组弱匹配拆散`() {
+        val original = local("c1", "制图", sessions = listOf(
+            localSession("a", "c1", location = "A", remoteId = null),
+            localSession("b", "c1", DayOfWeek.TUESDAY, 3, 4, location = "B", remoteId = null),
+        ))
+        val moved = remoteSession(location = "B")
+        val added = remoteSession(DayOfWeek.WEDNESDAY, 5, 6, location = "A")
+        for (order in listOf(listOf(moved, added), listOf(added, moved))) {
+            val diff = DiffEngine.diff(listOf(original), remote(NormalizedCourse("c1", "制图", order))).changedCourses.single()
+            assertEquals(listOf(added), diff.addedSessions)
+            assertEquals("a", diff.changedSessions.single().local.id)
+            assertEquals(moved, diff.changedSessions.single().remote)
+        }
+    }
+
+    @Test
     fun `完全一致时没有变化`() {
         val l = listOf(local("c1", "工程制图", sessions = listOf(localSession("s1", "c1"))))
         val r = remote(NormalizedCourse("c1", "工程制图", listOf(remoteSession(remoteId = "s1"))))

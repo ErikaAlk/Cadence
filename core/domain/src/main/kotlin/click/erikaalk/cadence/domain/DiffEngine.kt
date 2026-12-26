@@ -86,7 +86,7 @@ data class ScheduleDiff(
  *
  * 匹配策略，从强到弱：
  * 1. 远端稳定 ID（sourceCourseId / sourceSessionId）
- * 2. 课程按 officialName；排课按相似度配对，存在遗漏时查找增广路径
+ * 2. 课程按 officialName；排课按整组相似度总分最大配对
  *
  * 打分而不是精确匹配，是因为调课本身就会改星期或节次——
  * 精确匹配会把「改了教室的同一节课」看成一删一增，通知就变成噪音了。
@@ -226,81 +226,79 @@ object DiffEngine {
             takenRemote[ri] = true
         }
 
-        val candidates = mutableListOf<Candidate>()
-        for ((li, l) in local.withIndex()) {
-            if (takenLocal[li]) continue
-            for ((ri, r) in remote.withIndex()) {
-                if (takenRemote[ri]) continue
-                val s = score(l, r)
-                if (s >= MIN_SCORE) candidates += Candidate(s, li, ri)
+        val left = local.indices.filterNot { takenLocal[it] }
+        val right = remote.indices.filterNot { takenRemote[it] }
+        // 较少的一侧作行，避免单次排课与大量安排比较时补成方阵。
+        val transpose = left.size > right.size
+        val rows = if (transpose) right else left
+        val columns = if (transpose) left else right
+        val weights = Array(rows.size) { i ->
+            IntArray(columns.size) { j ->
+                val l = local[if (transpose) columns[j] else rows[i]]
+                val r = remote[if (transpose) rows[i] else columns[j]]
+                score(l, r).takeIf { it >= MIN_SCORE } ?: 0
             }
         }
-        candidates.sortWith(
-            compareByDescending<Candidate> { it.score }
-                .thenBy { it.localIndex }
-                .thenBy { it.remoteIndex },
-        )
-        val owner = IntArray(remote.size) { -1 }
-        for (c in candidates) {
-            if (takenLocal[c.localIndex] || takenRemote[c.remoteIndex]) continue
-            takenLocal[c.localIndex] = true
-            takenRemote[c.remoteIndex] = true
-            owner[c.remoteIndex] = c.localIndex
-        }
-        if (takenLocal.contains(false) && takenRemote.contains(false)) {
-            val choices = candidates.groupBy { it.localIndex }
-            for (li in local.indices) {
-                if (!takenLocal[li] && li in choices) augment(li, choices, owner, takenRemote)
-            }
-        }
-        for ((ri, li) in owner.withIndex()) {
-            if (li >= 0) pairs += local[li] to remote[ri]
+        for ((j, i) in maximumWeightAssignment(weights).withIndex()) {
+            if (i < 0 || weights[i][j] == 0) continue
+            val li = if (transpose) columns[j] else rows[i]
+            val ri = if (transpose) rows[i] else columns[j]
+            pairs += local[li] to remote[ri]
+            takenRemote[ri] = true
         }
         return SessionMatches(pairs, remote.filterIndexed { index, _ -> !takenRemote[index] })
     }
 
-    /** 从未配对的本地排课开始，找到空位后沿原路重排。找不到时保留全部原匹配。 */
-    private fun augment(
-        start: Int,
-        choices: Map<Int, List<Candidate>>,
-        owner: IntArray,
-        takenRemote: BooleanArray,
-    ) {
-        val queue = ArrayDeque<Pair<Int, Int>>()
-        val parent = IntArray(owner.size) { -1 }
-        val previous = IntArray(owner.size) { -1 }
-        queue.addLast(start to -1)
-        while (queue.isNotEmpty()) {
-            val (li, from) = queue.removeFirst()
-            for (candidate in choices[li].orEmpty()) {
-                val ri = candidate.remoteIndex
-                if (parent[ri] >= 0) continue
-                parent[ri] = li
-                previous[ri] = from
-                if (owner[ri] >= 0) {
-                    queue.addLast(owner[ri] to ri)
-                    continue
+    /** 矩形匈牙利算法。用负分作代价，零分表示不配对。内部第 0 列是每次搜索的起点。 */
+    private fun maximumWeightAssignment(weights: Array<IntArray>): IntArray {
+        if (weights.isEmpty()) return IntArray(0)
+        val width = weights.first().size
+        val rowPotential = IntArray(weights.size + 1)
+        val colPotential = IntArray(width + 1)
+        val owner = IntArray(width + 1)
+        val previous = IntArray(width + 1)
+        for (row in 1..weights.size) {
+            owner[0] = row
+            var column = 0
+            val used = BooleanArray(width + 1)
+            val distance = IntArray(width + 1) { Int.MAX_VALUE }
+            do {
+                used[column] = true
+                val current = owner[column]
+                var delta = Int.MAX_VALUE
+                var next = 0
+                for (j in 1..width) {
+                    if (used[j]) continue
+                    val cost = -weights[current - 1][j - 1] - rowPotential[current] - colPotential[j]
+                    if (cost < distance[j]) {
+                        distance[j] = cost
+                        previous[j] = column
+                    }
+                    if (distance[j] < delta) {
+                        delta = distance[j]
+                        next = j
+                    }
                 }
-                takenRemote[ri] = true
-                var slot = ri
-                while (slot >= 0) {
-                    owner[slot] = parent[slot]
-                    slot = previous[slot]
+                for (j in 0..width) {
+                    if (used[j]) {
+                        rowPotential[owner[j]] += delta
+                        colPotential[j] -= delta
+                    } else distance[j] -= delta
                 }
-                return
-            }
+                column = next
+            } while (owner[column] != 0)
+            do {
+                val parent = previous[column]
+                owner[column] = owner[parent]
+                column = parent
+            } while (column != 0)
         }
+        return IntArray(width) { owner[it + 1] - 1 }
     }
 
     private data class SessionMatches(
         val pairs: List<Pair<CourseSession, NormalizedSession>>,
         val added: List<NormalizedSession>,
-    )
-
-    private data class Candidate(
-        val score: Int,
-        val localIndex: Int,
-        val remoteIndex: Int,
     )
 
     private fun score(l: CourseSession, r: NormalizedSession): Int {
