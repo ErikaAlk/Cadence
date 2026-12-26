@@ -107,7 +107,7 @@ class SchoolAccounts(
         val amountMinor get() = attempt.amountMinor
         val createdAt get() = attempt.createdAt
         val receipts get() = attempt.receipts
-        val paymentUrl get() = attempt.url.takeIf { receipts == null }
+        val paymentUrl = if (attempt.receipts == null) CampusRechargePayment.fromUrl(attempt.url)?.url else null
         internal fun belongsTo(sourceId: String, accountKey: String) = source == sourceId && account == accountKey
         fun sameRequest(other: RechargeCheck) =
             other.belongsTo(source, account) && other.revision == revision && other.createdAt == createdAt &&

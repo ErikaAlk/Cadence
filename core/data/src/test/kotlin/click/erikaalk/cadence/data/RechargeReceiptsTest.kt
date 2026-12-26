@@ -28,6 +28,13 @@ class RechargeReceiptsTest {
         SchoolAccounts.RechargeCheck(value, "school", account, revision)
 
     @Test
+    fun savedInvalidPaymentAddressCannotBeOpenedAgain() {
+        val pending = AuthStore.RechargeAttempt(1000, 100_700, "https://")
+        assertNull(checkOf(pending).paymentUrl)
+        assertTrue(checkOf(pending).sameRequest(checkOf(pending)))
+    }
+
+    @Test
     fun singleReceiptStopsPaymentWithoutBookkeeping() {
         val credited = attempt.withRecords(listOf(record("first", 110_000)))
         assertEquals("first", credited.receipts?.uniqueId)

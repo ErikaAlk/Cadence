@@ -199,20 +199,7 @@ class LzuCampusCard(private val mobile: LzuMobile) : CampusCardAdapter {
         if (order is ProviderResult.Failure) return@withContext order
         val result = signed("hzsunPayByOtherType", card, (order as ProviderResult.Success).value)
         if (result is ProviderResult.Failure) return@withContext result
-        val body = (result as ProviderResult.Success).value
-        val paymentUrl: String?
-        if (body.trimStart().startsWith("{")) {
-            val response = Json.parseToJsonElement(body).jsonObject
-            if ((response["Code"] ?: response["code"])?.jsonPrimitive?.content != "1") return@withContext mobileParseFailure("学校未创建充值订单")
-            paymentUrl = response["Url"]?.jsonPrimitive?.content
-        } else {
-            val response = xml(body)
-            if (response.selectFirst("Code")?.text() != "1") return@withContext mobileParseFailure(response.selectFirst("Msg")?.text() ?: "学校未创建充值订单")
-            paymentUrl = response.selectFirst("Url")?.text()
-        }
-        val url = paymentUrl?.takeIf { it.startsWith("https://") || it.startsWith("http://") }
-            ?: return@withContext mobileParseFailure("学校未返回有效支付地址，请核对订单状态后再操作")
-        ProviderResult.Success(CampusRechargePayment(url))
+        parsePayment((result as ProviderResult.Success).value)
     }
 
     override suspend fun transactions(session: ProviderSession, from: LocalDate, to: LocalDate, offset: Int, count: Int): ProviderResult<CampusTransactionPage> = withContext(Dispatchers.IO) {
@@ -256,10 +243,28 @@ class LzuCampusCard(private val mobile: LzuMobile) : CampusCardAdapter {
         return (if (path == "hzsunPayByOtherType") paymentTransport else transport).execute(builder.build())
     }
 
-    private fun xml(value: String) = Jsoup.parse(value, "", Parser.xmlParser())
     private fun now() = ZonedDateTime.now(ZoneId.of("Asia/Shanghai")).format(DateTimeFormatter.ofPattern("yyyyMMddHHmmss"))
 
     companion object {
+        private fun xml(value: String) = Jsoup.parse(value, "", Parser.xmlParser())
+
+        internal fun parsePayment(body: String): ProviderResult<CampusRechargePayment> {
+            val paymentUrl: String?
+            if (body.trimStart().startsWith("{")) {
+                val response = Json.parseToJsonElement(body).jsonObject
+                if (((response["Code"] ?: response["code"]) as? JsonPrimitive)?.contentOrNull != "1")
+                    return mobileParseFailure("学校未返回有效订单状态，请核对支付记录")
+                paymentUrl = (response["Url"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+            } else {
+                val response = xml(body)
+                if (response.selectFirst("Code")?.text() != "1") return mobileParseFailure(response.selectFirst("Msg")?.text() ?: "学校未创建充值订单")
+                paymentUrl = response.selectFirst("Url")?.text()
+            }
+            val payment = CampusRechargePayment.fromUrl(paymentUrl)
+                ?: return mobileParseFailure("学校未返回有效支付地址，请核对订单状态后再操作")
+            return ProviderResult.Success(payment)
+        }
+
         internal fun prepareRecharge(
             options: CampusRechargeOptions, accountKey: String, walletId: String, channelId: String,
             amountMinor: Long, epid: String, beforeSend: () -> Unit,

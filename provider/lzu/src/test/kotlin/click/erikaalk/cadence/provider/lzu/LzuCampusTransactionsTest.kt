@@ -28,6 +28,23 @@ class LzuCampusTransactionsTest {
 
     private fun response(body: String) = Jsoup.parse("<EasyTong>$body</EasyTong>", "", Parser.xmlParser())
 
+    @Test fun `支付地址须包含有效主机并原样保留支付参数`() {
+        val url = "https://example.org/path?id=a%2Bb&channel=3"
+        for (body in listOf(
+            """{"Code":1,"Url":"$url"}""",
+            "<EasyTong><Code>1</Code><Url>https://example.org/path?id=a%2Bb&amp;channel=3</Url></EasyTong>",
+        )) assertEquals(url, assertIs<ProviderResult.Success<CampusRechargePayment>>(LzuCampusCard.parsePayment(body)).value.url)
+        for (urlValue in listOf("https://", "https://bad host/", "http://account@example.org/", "https://example.org:99999/")) {
+            assertIs<ProviderResult.Failure>(LzuCampusCard.parsePayment("""{"Code":1,"Url":"$urlValue"}"""))
+        }
+    }
+
+    @Test fun `支付响应字段类型不正确时返回解析失败`() {
+        for (body in listOf("""{"Code":1,"Url":{}}""", """{"Code":[],"Url":"https://example.org"}""")) {
+            assertIs<ProviderError.ParseFailed>(assertIs<ProviderResult.Failure>(LzuCampusCard.parsePayment(body)).error)
+        }
+    }
+
     @Test fun `账户标识缺失时终止查询`() {
         assertIs<ProviderResult.Failure>(LzuCampusCard.parseAccountId(response("<Code>1</Code>")))
         assertIs<ProviderResult.Failure>(LzuCampusCard.parseAccountId(response("")))
