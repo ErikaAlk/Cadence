@@ -61,6 +61,10 @@ class ScheduleRepository(
 
     suspend fun currentResolver(): ActiveSessionResolver = ActiveSessionResolver(currentSchedule())
 
+    /** 计划和校历只用学期、作息与调休，无需读取课程和个人覆盖。 */
+    fun calendarResolver(semester: Semester?) =
+        ActiveSessionResolver(Schedule(semester, emptyList(), defaultPeriods, periodsBySource, adjustments))
+
     private fun buildSchedule(
         courses: List<Course>,
         sessions: List<CourseSession>,

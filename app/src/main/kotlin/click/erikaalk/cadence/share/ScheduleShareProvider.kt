@@ -68,7 +68,9 @@ class ScheduleShareProvider : ContentProvider() {
             "from/to 要是毫秒时间戳，跨度不超过 8 天"
         }
         val zone = ZoneId.systemDefault()
-        val resolver = runBlocking { graph().repository.currentResolver() }
+        val repository = graph().repository
+        val resolver = if (path == PATH_DAYS) repository.calendarResolver(null)
+            else runBlocking { repository.currentResolver() }
         val start = LocalDateTime.ofInstant(Instant.ofEpochMilli(from), zone)
         val end = LocalDateTime.ofInstant(Instant.ofEpochMilli(to), zone)
         return if (path == PATH_DAYS) days(resolver, start, end) else classes(resolver, start, end, zone)
@@ -117,9 +119,9 @@ class ScheduleShareProvider : ContentProvider() {
         val graph = graph()
         val cursor = MatrixCursor(PLAN_COLUMNS)
         runBlocking {
-            val resolver = graph.repository.currentResolver()
-            val overdue = if (uri.getQueryParameter("overdue") == "1") graph.plans.openBefore(from) else emptyList()
-            for (plan in (overdue + graph.plans.between(from, to)).sortedWith(PLAN_ORDER)) {
+            val (semester, items) = graph.plans.window(from, to, uri.getQueryParameter("overdue") == "1")
+            val resolver = graph.repository.calendarResolver(semester)
+            for (plan in items.sortedWith(PLAN_ORDER)) {
                 val periods = resolver.planPeriods(plan)
                 cursor.addRow(arrayOf<Any?>(
                     plan.id.removePrefix(own),

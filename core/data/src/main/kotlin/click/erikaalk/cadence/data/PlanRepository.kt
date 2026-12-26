@@ -54,9 +54,13 @@ class PlanRepository(private val db: CadenceDatabase) {
     suspend fun between(from: LocalDate, until: LocalDate): List<PlanItem> =
         db.plans().between(from.toEpochDay(), until.toEpochDay()).map { it.toModel() }
 
-    /** [before] 之前没做完的计划。 */
-    suspend fun openBefore(before: LocalDate): List<PlanItem> =
-        db.plans().openBefore(before.toEpochDay()).map { it.toModel() }
+    /** 计划和用于标注周次的学期取自同一份数据库快照。 */
+    suspend fun window(from: LocalDate, until: LocalDate, includeOverdue: Boolean) = db.withTransaction {
+        val items = if (includeOverdue) {
+            db.plans().includingOverdue(from.toEpochDay(), until.toEpochDay()).map { it.toModel() }
+        } else between(from, until)
+        db.semesters().activeNow()?.toModel() to items
+    }
 
     // ── 本人在 Cadence 里 ────────────────────────────────────
 

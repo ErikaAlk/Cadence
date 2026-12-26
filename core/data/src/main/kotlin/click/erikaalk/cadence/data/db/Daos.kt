@@ -178,8 +178,8 @@ interface PlanDao {
     @Query("SELECT * FROM plan_item WHERE epochDay >= :from AND epochDay < :until")
     suspend fun between(from: Long, until: Long): List<PlanEntity>
 
-    @Query("SELECT * FROM plan_item WHERE done = 0 AND epochDay < :before")
-    suspend fun openBefore(before: Long): List<PlanEntity>
+    @Query("SELECT * FROM plan_item WHERE epochDay < :until AND (epochDay >= :from OR done = 0)")
+    suspend fun includingOverdue(from: Long, until: Long): List<PlanEntity>
 
     @Query("SELECT * FROM plan_item WHERE id = :id")
     suspend fun byId(id: String): PlanEntity?
