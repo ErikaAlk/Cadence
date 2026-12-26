@@ -116,8 +116,8 @@ class ScheduleRepository(
     suspend fun setHidden(courseId: String, hidden: Boolean) =
         updateCourse(courseId) { it.copy(hidden = hidden) }
 
-    private suspend fun updateCourse(courseId: String, transform: (Course) -> Course) {
-        val current = db.courses().byId(courseId)?.toModel() ?: return
+    private suspend fun updateCourse(courseId: String, transform: (Course) -> Course) = db.withTransaction {
+        val current = db.courses().byId(courseId)?.toModel() ?: return@withTransaction
         val updated = transform(current).copy(updatedAt = Instant.now())
         db.courses().update(updated.toEntity())
     }
