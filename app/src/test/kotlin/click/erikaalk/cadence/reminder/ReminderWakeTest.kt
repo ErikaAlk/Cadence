@@ -1,5 +1,6 @@
 package click.erikaalk.cadence.reminder
 
+import click.erikaalk.cadence.data.CadenceSettings
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -14,6 +15,18 @@ class ReminderWakeTest {
 
     private val now = LocalDateTime.of(2026, 9, 2, 14, 0)
     private val classStart = LocalDateTime.of(2026, 9, 2, 14, 30)
+
+    @Test
+    fun `只有开启准点提醒且系统允许时才能显示倒计时`() {
+        val settings = CadenceSettings(remindersEnabled = true, punctualReminders = true)
+        val denied = settings.canRefreshOnTime(exact = false)
+        assertEquals(false, denied)
+        assertEquals("14:30", chipText(now, classStart, denied))
+        assertEquals(Wake(now.plusMinutes(10), false), nextWake(now, classStart, null, denied))
+        assertTrue(settings.canRefreshOnTime(exact = true))
+        assertEquals(false, settings.copy(remindersEnabled = false).canRefreshOnTime(exact = true))
+        assertEquals(false, settings.copy(punctualReminders = false).canRefreshOnTime(exact = true))
+    }
 
     @Test
     fun `普通通知由系统倒计时直到上课才唤醒`() {

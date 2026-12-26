@@ -33,6 +33,7 @@ interface ReminderPresenter {
 
 private val TIME = DateTimeFormatter.ofPattern("HH:mm")
 
+// 两种通道共用同一条通知，用户切换通道后也能直接更新或撤销。
 internal const val REMINDER_NOTIFICATION_ID = 1001
 
 /**

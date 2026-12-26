@@ -13,7 +13,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -26,6 +25,7 @@ import click.erikaalk.cadence.graph
 import click.erikaalk.cadence.reminder.LiveUpdatePresenter
 import click.erikaalk.coloroskit.components.CoListItem
 import click.erikaalk.coloroskit.components.CoTrailing
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 /**
@@ -36,7 +36,6 @@ import kotlinx.coroutines.launch
 fun RemindersScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val graph = context.graph
-    val scope = rememberCoroutineScope()
     val settings by graph.settings.settings.collectAsStateWithLifecycle(initialValue = CadenceSettings())
 
     // 从系统设置页回来要重查一遍：用户可能刚在那边开了精确闹钟或流体云
@@ -50,7 +49,8 @@ fun RemindersScreen(onBack: () -> Unit) {
     val exactOk = remember(resumed) { graph.reminders.canScheduleExact() }
 
     fun update(block: suspend () -> Unit) {
-        scope.launch {
+        // 返回上一级时也要完成设置写入、重排和小组件刷新。
+        graph.scope.launch(Dispatchers.Main.immediate) {
             block()
             graph.reminders.reschedule()
             // 「下一节课」小组件的倒计时跟着这几个开关走
@@ -107,7 +107,8 @@ fun RemindersScreen(onBack: () -> Unit) {
                         trailing = CoTrailing.Status(if (exactOk) "已允许" else "未允许"),
                         onClick = {
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                                runCatching { context.startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM)) }
+                                val packageUri = Uri.fromParts("package", context.packageName, null)
+                                runCatching { context.startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, packageUri)) }
                             }
                         },
                     )

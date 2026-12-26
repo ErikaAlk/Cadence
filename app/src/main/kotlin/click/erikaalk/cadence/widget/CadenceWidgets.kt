@@ -37,6 +37,7 @@ import click.erikaalk.coloroskit.tokens.CoTokens
 import click.erikaalk.cadence.domain.ActiveSessionResolver
 import click.erikaalk.cadence.domain.ScheduledClass
 import click.erikaalk.cadence.graph
+import click.erikaalk.cadence.reminder.canRefreshOnTime
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import java.time.LocalDate
@@ -105,8 +106,8 @@ class NextClassWidget : GlanceAppWidget() {
         val next = classes.firstOrNull { it.start.isAfter(now) }
         val current = classes.firstOrNull { it.isRunningAt(now) }
         // 倒计时走到上课那一刻要换成下一节，靠准点的提醒闹钟来刷新；没有它就只写上课时间
-        val settings = context.graph.settings.current()
-        val countdown = next?.takeIf { !tomorrow && settings.remindersEnabled && settings.punctualReminders }
+        val countdown = next?.takeIf { !tomorrow }
+            ?.takeIf { context.graph.settings.current().canRefreshOnTime(context.graph.reminders.canScheduleExact()) }
             ?.let { countdownViews(context, it.start) }
         return NextClassContent(next, current, tomorrow, countdown)
     }
