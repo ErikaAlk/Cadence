@@ -26,6 +26,24 @@ class LzuCampusTransactionsTest {
         assertEquals("", order["ChildChannelId"])
     }
 
+    private fun response(body: String) = Jsoup.parse("<EasyTong>$body</EasyTong>", "", Parser.xmlParser())
+
+    @Test fun `账户标识缺失时终止查询`() {
+        assertIs<ProviderResult.Failure>(LzuCampusCard.parseAccountId(response("<Code>1</Code>")))
+        assertIs<ProviderResult.Failure>(LzuCampusCard.parseAccountId(response("")))
+        assertEquals("123", assertIs<ProviderResult.Success<String>>(
+            LzuCampusCard.parseAccountId(response("<Code>1</Code><EPID>123</EPID>"))).value)
+    }
+
+    @Test fun `钱包金额必须是数字且保留原有精度`() {
+        fun wallets(amount: String) = LzuCampusCard.parseWallets(response(
+            "<Code>1</Code><Table><WalletName>主钱包</WalletName><Unit>元</Unit><WalletMoney>$amount</WalletMoney></Table>"
+        ))
+        assertIs<ProviderResult.Failure>(wallets(""))
+        assertIs<ProviderResult.Failure>(wallets("未知"))
+        assertEquals("1.20", (wallets("1.20") as ProviderResult.Success).value.single().balance)
+    }
+
     @Test fun `学校新增未知支付渠道时不给出可选支付名称`() {
         kotlin.test.assertNull(LzuCampusCard.rechargeChannelName("999999"))
     }

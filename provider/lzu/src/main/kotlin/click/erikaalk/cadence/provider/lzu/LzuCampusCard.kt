@@ -88,26 +88,23 @@ class LzuCampusCard(private val mobile: LzuMobile) : CampusCardAdapter {
         }
     }
 
-    override suspend fun wallets(session: ProviderSession): ProviderResult<List<CampusWallet>> = withContext(Dispatchers.IO) {
-        withCard(session) { card ->
-        val epid = card.accountLock.withLock {
-            card.epid?.let { return@withLock ProviderResult.Success(it) }
+    private suspend fun accountId(card: CardSession, refresh: Boolean = false): ProviderResult<String> =
+        card.accountLock.withLock {
+            if (!refresh) card.epid?.let { return@withLock ProviderResult.Success(it) }
             val account = signed("GetAccInfo", card)
             if (account is ProviderResult.Failure) return@withLock account
-            val info = xml((account as ProviderResult.Success).value)
-            if (info.selectFirst("Code")!!.text() != "1") return@withLock ProviderResult.Failure(ProviderError.AuthExpired)
-            ProviderResult.Success(info.selectFirst("EPID")!!.text().also { card.epid = it })
+            val parsed = parseAccountId(xml((account as ProviderResult.Success).value))
+            if (parsed is ProviderResult.Success) card.epid = parsed.value
+            parsed
         }
-        if (epid is ProviderResult.Failure) return@withCard epid
-        val result = signed("GetWalletMoney", card, mapOf("EPID" to (epid as ProviderResult.Success).value))
-        if (result is ProviderResult.Failure) return@withCard result
-        val doc = xml((result as ProviderResult.Success).value)
-        if (doc.selectFirst("Code")!!.text() != "1") return@withCard ProviderResult.Failure(ProviderError.AuthExpired)
-        ProviderResult.Success(doc.select("EasyTong > Table").map { row ->
-            val balance = row.selectFirst("WalletMoney")!!.text()
-            balance.toBigDecimal()
-            CampusWallet(row.selectFirst("WalletName")!!.text(), balance, row.selectFirst("Unit")!!.text())
-        })
+
+    override suspend fun wallets(session: ProviderSession): ProviderResult<List<CampusWallet>> = withContext(Dispatchers.IO) {
+        withCard(session) { card ->
+            val epid = accountId(card)
+            if (epid is ProviderResult.Failure) return@withCard epid
+            val result = signed("GetWalletMoney", card, mapOf("EPID" to (epid as ProviderResult.Success).value))
+            if (result is ProviderResult.Failure) return@withCard result
+            parseWallets(xml((result as ProviderResult.Success).value))
         }
     }
 
@@ -141,12 +138,9 @@ class LzuCampusCard(private val mobile: LzuMobile) : CampusCardAdapter {
     }
 
     private suspend fun rechargeChoices(card: CardSession): ProviderResult<CampusRechargeOptions> {
-        val account = signed("GetAccInfo", card)
+        val account = accountId(card, refresh = true)
         if (account is ProviderResult.Failure) return account
-        val info = xml((account as ProviderResult.Success).value)
-        if (info.selectFirst("Code")?.text() != "1") return mobileParseFailure("无法读取充值账户")
-        val epid = info.selectFirst("EPID")?.text()?.takeIf { it.isNotBlank() } ?: return mobileParseFailure("充值账户缺少学校标识")
-        card.epid = epid
+        val epid = (account as ProviderResult.Success).value
         val walletsResult = signed("GetBankTransferWallet", card, mapOf("CardAccNum" to "0", "EPID" to epid))
         if (walletsResult is ProviderResult.Failure) return walletsResult
         val walletsDoc = xml((walletsResult as ProviderResult.Success).value)
@@ -232,14 +226,7 @@ class LzuCampusCard(private val mobile: LzuMobile) : CampusCardAdapter {
     override suspend fun transactions(session: ProviderSession, from: LocalDate, to: LocalDate, offset: Int, count: Int): ProviderResult<CampusTransactionPage> = withContext(Dispatchers.IO) {
         require(!to.isBefore(from) && count in 1..100 && offset in 0..(Int.MAX_VALUE - count))
         withCard(session) { card ->
-            val epid = card.accountLock.withLock {
-                card.epid?.let { return@withLock ProviderResult.Success(it) }
-                val account = signed("GetAccInfo", card)
-                if (account is ProviderResult.Failure) return@withLock account
-                val info = xml((account as ProviderResult.Success).value)
-                if (info.selectFirst("Code")!!.text() != "1") return@withLock ProviderResult.Failure(ProviderError.AuthExpired)
-                ProviderResult.Success(info.selectFirst("EPID")!!.text().also { card.epid = it })
-            }
+            val epid = accountId(card)
             if (epid is ProviderResult.Failure) return@withCard epid
             val result = signed("GetDealRec", card, mapOf(
                 "BeginDate" to from.format(DateTimeFormatter.BASIC_ISO_DATE), "EndDate" to to.format(DateTimeFormatter.BASIC_ISO_DATE),
@@ -322,6 +309,33 @@ class LzuCampusCard(private val mobile: LzuMobile) : CampusCardAdapter {
         internal fun sign(values: Map<String, String>, token: String): String {
             val plain = values.toSortedMap().values.joinToString("|", postfix = "|") + token
             return MessageDigest.getInstance("MD5").digest(plain.toByteArray(Charsets.UTF_8)).toByteString().hex()
+        }
+
+        internal fun parseAccountId(info: org.jsoup.nodes.Document): ProviderResult<String> {
+            responseFailure(info)?.let { return it }
+            val id = info.selectFirst("EPID")?.text()?.takeIf { it.isNotBlank() }
+                ?: return mobileParseFailure("校园卡账户缺少学校标识")
+            return ProviderResult.Success(id)
+        }
+
+        private fun responseFailure(doc: org.jsoup.nodes.Document): ProviderResult.Failure? =
+            when (doc.selectFirst("EasyTong > Code")?.text()) {
+                "1" -> null
+                "40004", "40014", "40015" -> ProviderResult.Failure(ProviderError.AuthExpired)
+                else -> mobileParseFailure("校园卡接口未返回有效状态")
+            }
+
+        internal fun parseWallets(doc: org.jsoup.nodes.Document): ProviderResult<List<CampusWallet>> {
+            responseFailure(doc)?.let { return it }
+            return ProviderResult.Success(doc.select("EasyTong > Table").map { row ->
+                val balance = row.selectFirst("WalletMoney")?.text()?.takeIf { it.toBigDecimalOrNull() != null }
+                    ?: return mobileParseFailure("校园卡余额无效")
+                val name = row.selectFirst("WalletName")?.text()?.takeIf { it.isNotBlank() }
+                    ?: return mobileParseFailure("校园卡钱包缺少名称")
+                val unit = row.selectFirst("Unit")?.text()?.takeIf { it.isNotBlank() }
+                    ?: return mobileParseFailure("校园卡余额缺少单位")
+                CampusWallet(name, balance, unit)
+            })
         }
 
         internal fun parseTransactions(doc: org.jsoup.nodes.Document, accountKey: String, offset: Int): ProviderResult<CampusTransactionPage> {
