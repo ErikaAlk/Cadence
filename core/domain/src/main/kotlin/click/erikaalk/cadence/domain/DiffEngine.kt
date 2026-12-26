@@ -99,15 +99,22 @@ object DiffEngine {
         val sourceId = remote.sourceId
         val localOfSource = local.filter { it.course.sourceId == sourceId }
 
-        val byRemoteId = localOfSource.groupBy { it.course.sourceCourseId }
+        val byRemoteId = HashMap<String, ArrayDeque<CourseWithSessions>>()
+        for (item in localOfSource) {
+            val id = item.course.sourceCourseId?.takeIf(String::isNotBlank) ?: continue
+            byRemoteId.getOrPut(id) { ArrayDeque(1) }.addLast(item)
+        }
         // 先为整张课表保留编号匹配的课程。新出现的同名课程可能排在原课之前。
         val usedLocal = mutableSetOf<String>()
         val idMatches = remote.courses.map { rc ->
             val id = rc.sourceCourseId?.takeIf { it.isNotBlank() } ?: return@map null
-            byRemoteId[id]?.firstOrNull { usedLocal.add(it.course.id) }
+            byRemoteId[id]?.removeFirstOrNull()?.also { usedLocal += it.course.id }
         }
-        val byName = localOfSource.filter { it.course.id !in usedLocal }
-            .groupBy { it.course.officialName.trim() }
+        val byName = HashMap<String, ArrayDeque<CourseWithSessions>>()
+        for (item in localOfSource) {
+            if (item.course.id in usedLocal) continue
+            byName.getOrPut(item.course.officialName.trim()) { ArrayDeque(1) }.addLast(item)
+        }
         val added = mutableListOf<NormalizedCourse>()
         val changed = mutableListOf<CourseDiff>()
         val identityUpdates = mutableListOf<CourseDiff>()
@@ -115,7 +122,7 @@ object DiffEngine {
 
         for ((index, rc) in remote.courses.withIndex()) {
             val match = idMatches[index]
-                ?: byName[rc.officialName.trim()]?.firstOrNull { it.course.id !in usedLocal }
+                ?: byName[rc.officialName.trim()]?.removeFirstOrNull()
 
             if (match == null) {
                 added += rc

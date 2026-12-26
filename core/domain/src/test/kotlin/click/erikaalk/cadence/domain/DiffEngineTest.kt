@@ -91,6 +91,22 @@ class DiffEngineTest {
     }
 
     @Test
+    fun `多门同名课程先保留编号再依次匹配未编号课程`() {
+        val records = listOf(
+            local("local1", " 实验 ", remoteId = null),
+            local("local2", "实验", remoteId = "known"),
+            local("local3", "实验", remoteId = null),
+        )
+        val incoming = listOf("new1", "new2", "known", "extra").map { NormalizedCourse(it, "实验", emptyList()) }
+        val diff = DiffEngine.diff(records, remote(*incoming.toTypedArray()))
+        assertEquals(listOf(incoming.last()), diff.addedCourses)
+        assertEquals(3, diff.unchangedCourseCount)
+        assertEquals(mapOf("local1" to "new1", "local3" to "new2"),
+            diff.identityUpdates.associate { it.local.id to it.remote.sourceCourseId })
+        assertTrue(diff.removedCourses.isEmpty())
+    }
+
+    @Test
     fun `内容一致的多次安排分别匹配并保留数量`() {
         val single = localSession("s1", "c1", remoteId = null)
         val duplicate = single.copy(id = "s2")
