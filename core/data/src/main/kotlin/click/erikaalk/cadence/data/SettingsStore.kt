@@ -9,6 +9,8 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import click.erikaalk.cadence.domain.TeachingWeeks
+import java.time.LocalDate
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -29,7 +31,8 @@ data class CadenceSettings(
      * 的周次一起偏，课程、教室、节次全对，就是差一周，很难自己看出来。
      * 没确认过就在课表页顶上挂一条提示，别让它默默错着。
      */
-    val semesterConfirmed: Boolean = false,
+    val confirmedMonday: Long? = null,
+    val legacyConfirmation: Boolean = false,
     /**
      * 把教务会话交给保活服务器。
      *
@@ -39,7 +42,11 @@ data class CadenceSettings(
     val keepAliveEnabled: Boolean = false,
     val campusCardAutoCode: Boolean = false,
     val couple: CoupleSettings = CoupleSettings(),
-)
+) {
+    fun semesterConfirmed(firstMonday: LocalDate?): Boolean =
+        firstMonday != null && (confirmedMonday == firstMonday.toEpochDay() ||
+            (confirmedMonday == null && legacyConfirmation))
+}
 
 /**
  * 情侣课表。两个人各写各的槽位文件、各读对方那个，没有服务器。
@@ -92,7 +99,8 @@ class SettingsStore(private val context: Context) {
             remindersEnabled = p[KEY_REMINDERS] ?: true,
             liveUpdateEnabled = p[KEY_LIVE_UPDATE] ?: true,
             punctualReminders = p[KEY_PUNCTUAL] ?: true,
-            semesterConfirmed = p[KEY_SEMESTER_CONFIRMED] ?: false,
+            confirmedMonday = p[KEY_CONFIRMED_MONDAY],
+            legacyConfirmation = p[KEY_SEMESTER_CONFIRMED] ?: false,
             keepAliveEnabled = p[KEY_KEEP_ALIVE] ?: false,
             campusCardAutoCode = p[KEY_CARD_AUTO_CODE] ?: false,
             couple = CoupleSettings(
@@ -124,8 +132,17 @@ class SettingsStore(private val context: Context) {
     suspend fun setPunctualReminders(enabled: Boolean) =
         edit { it[KEY_PUNCTUAL] = enabled }
 
-    suspend fun setSemesterConfirmed(confirmed: Boolean) =
-        edit { it[KEY_SEMESTER_CONFIRMED] = confirmed }
+    suspend fun confirmSemester(date: LocalDate) = edit {
+        it[KEY_CONFIRMED_MONDAY] = TeachingWeeks.mondayOf(date).toEpochDay()
+        it.remove(KEY_SEMESTER_CONFIRMED)
+    }
+
+    /** 旧版只记录是否核对过。替换课表前将它关联到原学期，导入失败也保留原确认。 */
+    suspend fun bindLegacyConfirmation(firstMonday: LocalDate?) = edit {
+        if (it.remove(KEY_SEMESTER_CONFIRMED) == true && firstMonday != null && it[KEY_CONFIRMED_MONDAY] == null) {
+            it[KEY_CONFIRMED_MONDAY] = firstMonday.toEpochDay()
+        }
+    }
 
     suspend fun setKeepAliveEnabled(enabled: Boolean) =
         edit { it[KEY_KEEP_ALIVE] = enabled }
@@ -174,6 +191,7 @@ class SettingsStore(private val context: Context) {
         val KEY_LIVE_UPDATE = booleanPreferencesKey("live_update_enabled")
         val KEY_PUNCTUAL = booleanPreferencesKey("punctual_reminders")
         val KEY_SEMESTER_CONFIRMED = booleanPreferencesKey("semester_confirmed")
+        val KEY_CONFIRMED_MONDAY = longPreferencesKey("confirmed_semester_monday")
         val KEY_KEEP_ALIVE = booleanPreferencesKey("keep_alive_enabled")
         val KEY_CARD_AUTO_CODE = booleanPreferencesKey("campus_card_auto_code")
         val KEY_COUPLE_USER = stringPreferencesKey("couple_webdav_user")

@@ -21,6 +21,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.glance.appwidget.GlanceAppWidgetManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import click.erikaalk.cadence.BuildConfig
+import click.erikaalk.cadence.reminder.ReminderAccess
 import click.erikaalk.cadence.data.CadenceSettings
 import click.erikaalk.cadence.data.OffWeekMode
 import click.erikaalk.cadence.data.ScheduleBackup
@@ -77,9 +78,10 @@ fun SettingsScreen(
     val snackBar = LocalSnackBar.current
 
     val settings by graph.settings.settings.collectAsStateWithLifecycle(initialValue = CadenceSettings())
-    val sources by graph.repository.observeSources().collectAsStateWithLifecycle(initialValue = emptyList())
-    val schedule by graph.repository.observeSchedule().collectAsStateWithLifecycle(initialValue = null)
+    val sources by graph.uiSources.collectAsStateWithLifecycle()
+    val schedule by graph.uiSchedule.collectAsStateWithLifecycle()
     val partner by graph.couple.partner.collectAsStateWithLifecycle()
+    val access by graph.reminders.notificationAccess.collectAsStateWithLifecycle()
 
     var confirmImport by remember { mutableStateOf(false) }
     var reading by remember { mutableStateOf<Job?>(null) }
@@ -105,9 +107,10 @@ fun SettingsScreen(
 
     val icsLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/calendar")) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
-        scope.launch {
+        val app = context.applicationContext
+        graph.scope.launch(Dispatchers.Main.immediate) {
             val ok = runCatching {
-                context.contentResolver.exportDocument(uri) { IcsExport.build(graph.repository.currentSchedule()) }
+                app.contentResolver.exportDocument(uri) { IcsExport.build(graph.repository.currentSchedule()) }
             }.isSuccess
             snackBar.show(if (ok) "已导出日历文件" else "导出失败，请稍后重试")
         }
@@ -132,7 +135,10 @@ fun SettingsScreen(
                 reading = null
                 importing = true
                 val ok = withContext(NonCancellable) {
-                    val imported = runCatching { graph.backup.restore(checkNotNull(prepared)) }.isSuccess
+                    val imported = runCatching {
+                        graph.settings.bindLegacyConfirmation(graph.repository.activeSemester()?.firstMonday)
+                        graph.backup.restore(checkNotNull(prepared))
+                    }.isSuccess
                     if (imported) graph.postCommit.onScheduleChanged()
                     imported
                 }
@@ -181,7 +187,7 @@ fun SettingsScreen(
                         )
                     }
                 }
-                row { p -> CoListItem("手动添加课程", p, trailing = CoTrailing.Arrow, onClick = { onOpen(SubPage.ManualCourse) }) }
+                row { p -> CoListItem("手动添加课程", p, trailing = CoTrailing.Arrow, onClick = { onOpen(SubPage.ManualCourse()) }) }
             }
 
             // ── 学期 ──
@@ -196,7 +202,7 @@ fun SettingsScreen(
                         "开学日期",
                         p,
                         // 异常状态只在出现时写一句（第 9 章）。猜出来的开学日期错了整张表一起偏一周
-                        summary = "未核对".takeIf { !settings.semesterConfirmed },
+                        summary = "未核对".takeIf { !settings.semesterConfirmed(semester?.firstMonday) },
                         trailing = CoTrailing.Status(semester?.firstMonday?.let { Format.date(it, today) } ?: "未设置"),
                         onClick = onOpenSemester,
                     )
@@ -261,7 +267,11 @@ fun SettingsScreen(
                     CoListItem(
                         "上课提醒",
                         p,
-                        trailing = CoTrailing.Status(if (settings.remindersEnabled) "已开启" else "已关闭"),
+                        trailing = CoTrailing.Status(when {
+                            !settings.remindersEnabled -> "已关闭"
+                            access != ReminderAccess.ALLOWED -> "通知未允许"
+                            else -> "已开启"
+                        }),
                         onClick = { onOpen(SubPage.Reminders) },
                     )
                 }

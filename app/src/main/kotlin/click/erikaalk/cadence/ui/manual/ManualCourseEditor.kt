@@ -18,8 +18,6 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -39,6 +37,7 @@ import click.erikaalk.cadence.designsystem.component.dangerItem
 import click.erikaalk.cadence.graph
 import click.erikaalk.cadence.model.WeekSet
 import click.erikaalk.cadence.ui.LocalSnackBar
+import click.erikaalk.cadence.ui.SubPage
 import click.erikaalk.coloroskit.components.CoAlertDialog
 import click.erikaalk.coloroskit.components.CoBarAction
 import click.erikaalk.coloroskit.components.CoCard
@@ -53,9 +52,8 @@ import click.erikaalk.coloroskit.components.CoStepper
 import click.erikaalk.coloroskit.components.CoTextField
 import click.erikaalk.coloroskit.tokens.CoTokens
 import java.time.DayOfWeek
-import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 private val DAY_NAMES = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
 
@@ -113,6 +111,15 @@ internal class SessionDraftState(private val totalWeeks: Int) {
     }
 }
 
+internal class ManualCourseDraft(val totalWeeks: Int) {
+    val name = mutableStateOf("")
+    val displayName = mutableStateOf("")
+    val nameError = mutableStateOf<String?>(null)
+    val sessions = mutableStateListOf(SessionDraftState(totalWeeks))
+    val confirmDiscard = mutableStateOf(false)
+    val saving = mutableStateOf(false)
+}
+
 /**
  * 添加手动课程（整页编辑器，二级页）。手动课程与教务课程是两个来源，
  * 教务同步时远端没有它也不会被删掉（不变量 5）。
@@ -121,22 +128,25 @@ internal class SessionDraftState(private val totalWeeks: Int) {
  * 取消和系统返回都先问「要放弃当前修改吗？」（11.5）。节次和周次用步进器，不再让人手敲数字。
  */
 @Composable
-fun ManualCourseEditor(onDone: () -> Unit) {
+fun ManualCourseEditor(page: SubPage.ManualCourse, onDone: () -> Unit) {
     val graph = LocalContext.current.graph
-    val scope = rememberCoroutineScope()
     val snackBar = LocalSnackBar.current
 
-    var name by remember { mutableStateOf("") }
-    var displayName by remember { mutableStateOf("") }
-    var nameError by remember { mutableStateOf<String?>(null) }
-    val initialWeeks by produceState<Int?>(null, graph) {
-        value = graph.repository.activeSemester()?.totalWeeks ?: CadenceGraph.DEFAULT_TOTAL_WEEKS
+    val loaded by produceState(page.draft, page) {
+        if (page.draft == null) {
+            val weeks = graph.repository.activeSemester()?.totalWeeks ?: CadenceGraph.DEFAULT_TOTAL_WEEKS
+            page.draft = ManualCourseDraft(weeks)
+        }
+        value = page.draft
     }
-    val totalWeeks = initialWeeks ?: return
-    val sessions = remember { mutableStateListOf(SessionDraftState(totalWeeks)) }
-    var confirmDiscard by remember { mutableStateOf(false) }
-    // 写库到退出之间还能再点一次「保存」，每点一次都是一门新课（新 UUID）
-    var saving by remember { mutableStateOf(false) }
+    val form = loaded ?: return
+    var name by form.name
+    var displayName by form.displayName
+    var nameError by form.nameError
+    val totalWeeks = form.totalWeeks
+    val sessions = form.sessions
+    var confirmDiscard by form.confirmDiscard
+    var saving by form.saving
 
     fun cancel() {
         if (saving) return
@@ -150,24 +160,20 @@ fun ManualCourseEditor(onDone: () -> Unit) {
         val drafts = sessions.map { it.toDraftOrNull() }
         if (nameError != null || drafts.any { it == null } || saving) return
         saving = true
-        scope.launch {
-            // 写库失败要接住：漏出去的异常会把这一页点死，「保存」也会一直是灰的
-            val added = withContext(NonCancellable) {
-                val result = runCatching {
-                    graph.repository.addManualCourse(
-                        officialName = name.trim(),
-                        displayName = displayName.trim().takeIf { it.isNotBlank() },
-                        sessions = drafts.filterNotNull(),
-                    )
-                }
-                if (result.isSuccess) graph.postCommit.onScheduleChanged()
-                result.isSuccess
+        graph.scope.launch(Dispatchers.Main.immediate) {
+            val result = runCatching {
+                graph.repository.addManualCourse(
+                    officialName = name.trim(),
+                    displayName = displayName.trim().takeIf { it.isNotBlank() },
+                    sessions = drafts.filterNotNull(),
+                )
             }
-            if (!added) {
+            if (result.isFailure) {
                 saving = false
                 snackBar.show("保存失败，请稍后重试")
                 return@launch
             }
+            graph.postCommit.onScheduleChanged()
             snackBar.show("已添加")
             onDone()
         }

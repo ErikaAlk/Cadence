@@ -284,7 +284,10 @@ class ScheduleBackup(
                 val start = LocalDate.ofEpochDay(sem.long("startEpochDay"))
                 val weeks = sem.int("totalWeeks")
                 if (!Semester.supports(start, weeks)) throw JSONException("学期日期或总周数超出范围")
-                db.semesters().activeNow()?.let { current ->
+                val current = db.semesters().activeNow()
+                if (current == null) {
+                    check(repo.saveSemester(null, name, start, weeks))
+                } else {
                     val entity = current.copy(name = name, startEpochDay = start.toEpochDay(), totalWeeks = weeks)
                     db.semesters().setActive(entity)
                     check(db.semesters().activeNow() == entity)
@@ -364,7 +367,7 @@ class ScheduleBackup(
     }
 
     private suspend fun checkPeriods(session: CourseSession, local: SessionOverride?) {
-        val source = db.courses().byId(session.courseId)?.sourceId ?: return // 外键约束检查缺失课程
+        val source = db.courses().sourceIdOf(session.courseId) ?: return // 外键约束检查缺失课程
         val start = local?.startPeriod ?: session.startPeriod
         val end = local?.endPeriod ?: session.endPeriod
         // 旧版编辑器允许手动课排到第 20 节。

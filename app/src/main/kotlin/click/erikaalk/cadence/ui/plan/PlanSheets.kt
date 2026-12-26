@@ -219,6 +219,7 @@ private enum class PickerTarget { DATE, START, END }
 @Composable
 private fun PlanEditorSheet(plan: PlanItem?, date: LocalDate, onDismiss: () -> Unit) {
     val graph = LocalContext.current.graph
+    val original = remember(plan?.id) { plan?.draft }
     var title by remember { mutableStateOf(plan?.title.orEmpty()) }
     var note by remember { mutableStateOf(plan?.note.orEmpty()) }
     var day by remember { mutableStateOf(date) }
@@ -226,6 +227,7 @@ private fun PlanEditorSheet(plan: PlanItem?, date: LocalDate, onDismiss: () -> U
     var start by remember { mutableStateOf(plan?.start ?: DEFAULT_START) }
     var end by remember { mutableStateOf(plan?.end ?: DEFAULT_END) }
     var titleError by remember { mutableStateOf<String?>(null) }
+    val noteError = "内容最多 ${PlanDraft.MAX_NOTE} 字".takeIf { note.trim().length > PlanDraft.MAX_NOTE }
     var timeError by remember { mutableStateOf<String?>(null) }
     var picking by remember { mutableStateOf<PickerTarget?>(null) }
 
@@ -241,15 +243,18 @@ private fun PlanEditorSheet(plan: PlanItem?, date: LocalDate, onDismiss: () -> U
                     else -> null
                 }
                 timeError = "结束时间要晚于开始时间".takeIf { timed && !end.isAfter(start) }
-                if (titleError != null || timeError != null) return@CoBarAction
+                if (titleError != null || noteError != null || timeError != null) return@CoBarAction
                 val draft = PlanDraft(
                     title = title.trim(),
-                    note = note.trim().takeIf { it.isNotEmpty() }?.take(PlanDraft.MAX_NOTE),
+                    note = note.trim().takeIf { it.isNotEmpty() },
                     date = day,
                     start = start.takeIf { timed },
                     end = end.takeIf { timed },
                 )
-                graph.scope.launch { if (plan == null) graph.plans.add(draft) else graph.plans.edit(plan.id, draft) }
+                graph.scope.launch {
+                    if (plan == null) graph.plans.add(draft)
+                    else graph.plans.edit(plan.id, draft, checkNotNull(original))
+                }
                 close()
             }),
         )
@@ -262,7 +267,7 @@ private fun PlanEditorSheet(plan: PlanItem?, date: LocalDate, onDismiss: () -> U
                     error = titleError,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                 )
-                CoTextField(note, { note = it }, label = "内容（可不填）", singleLine = false)
+                CoTextField(note, { note = it }, label = "内容（可不填）", singleLine = false, error = noteError)
             }
             CardGroup {
                 row { p ->

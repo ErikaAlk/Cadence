@@ -33,7 +33,6 @@ import click.erikaalk.cadence.graph
 import click.erikaalk.cadence.model.Course
 import click.erikaalk.cadence.model.EffectiveSession
 import click.erikaalk.cadence.model.Schedule
-import click.erikaalk.cadence.model.SessionOverride
 import click.erikaalk.coloroskit.components.CoAlertDialog
 import click.erikaalk.coloroskit.components.CoBarAction
 import click.erikaalk.coloroskit.components.CoBottomSheet
@@ -201,12 +200,12 @@ fun CourseDetailSheet(
                 when (target) {
                     EditTarget.DisplayName -> graph.setCourseDisplayName(course.id, value)
                     EditTarget.Note -> graph.scope.launch { graph.repository.setNote(course.id, value) }
-                    EditTarget.OverrideLocation -> graph.setOverride(
-                        (session.override ?: SessionOverride(session.id)).copy(location = value.takeIf { it.isNotBlank() }),
-                    )
-                    EditTarget.OverrideTeacher -> graph.setOverride(
-                        (session.override ?: SessionOverride(session.id)).copy(teacher = value.takeIf { it.isNotBlank() }),
-                    )
+                    EditTarget.OverrideLocation -> graph.setOverride(session.id) { current ->
+                        current.copy(location = value.takeIf { it.isNotBlank() })
+                    }
+                    EditTarget.OverrideTeacher -> graph.setOverride(session.id) { current ->
+                        current.copy(teacher = value.takeIf { it.isNotBlank() })
+                    }
                     EditTarget.Color -> Unit
                 }
             },

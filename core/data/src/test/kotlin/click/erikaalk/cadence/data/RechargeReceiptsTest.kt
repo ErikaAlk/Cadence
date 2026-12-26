@@ -58,6 +58,18 @@ class RechargeReceiptsTest {
     }
 
     @Test
+    fun unknownCreditOfSameAmountBlocksPaymentWithoutConfirmingReceipt() {
+        val day = LocalDate.of(2026, 1, 1)
+        val history = RechargeHistory("a", day, day, checkOf(attempt))
+        val unknown = record("unknown", 100_000, kind = "OTHER")
+        assertFalse(history.accept(CampusTransactionPage("a", listOf(unknown), 1, null)))
+        assertFalse(history.complete)
+        assertNull(attempt.withRecords(listOf(unknown)).receipts)
+        val unrelated = listOf(record("prior", 99_000, kind = "OTHER"), record("different", 101_000, 2000, "OTHER"))
+        assertTrue(history.accept(CampusTransactionPage("a", unrelated, 2, null)))
+    }
+
+    @Test
     fun oldRequestIsCheckedFromItsFirstDayWithoutGaps() {
         val from = LocalDate.of(2026, 1, 1)
         val history = RechargeHistory("a", from, from.plusDays(31), checkOf(attempt))

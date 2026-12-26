@@ -43,15 +43,19 @@ fun ActiveSessionResolver.planPeriods(plan: PlanItem): IntRange? {
  * 第 [week] 周的计划。日期直接用 [ActiveSessionResolver.datesOfWeek] 取：计划排在真实日期上，
  * 调休、放假都不挪它，这里不看校历。
  */
-fun ActiveSessionResolver.planWeek(week: Int, plans: List<PlanItem>): PlanWeek {
+fun ActiveSessionResolver.planWeek(week: Int, plans: List<PlanItem>): PlanWeek =
+    planWeek(week, plans.groupBy { it.date })
+
+fun ActiveSessionResolver.planWeek(week: Int, byDate: Map<LocalDate, List<PlanItem>>): PlanWeek {
     val grid = mutableListOf<PlanGridEntry>()
     val loose = mutableMapOf<DayOfWeek, List<PlanItem>>()
-    val byDate = plans.groupBy { it.date }
     for (date in datesOfWeek(week)) {
-        val (placed, rest) = byDate[date].orEmpty().sortedWith(PLAN_ORDER).partition { planPeriods(it) != null }
-        placed.forEach { plan ->
-            val periods = planPeriods(plan)!!
-            grid += PlanGridEntry(plan, date.dayOfWeek, periods.first, periods.last)
+        val items = byDate[date] ?: continue
+        val rest = mutableListOf<PlanItem>()
+        for (plan in items.sortedWith(PLAN_ORDER)) {
+            val periods = planPeriods(plan)
+            if (periods == null) rest += plan
+            else grid += PlanGridEntry(plan, date.dayOfWeek, periods.first, periods.last)
         }
         if (rest.isNotEmpty()) loose[date.dayOfWeek] = rest
     }

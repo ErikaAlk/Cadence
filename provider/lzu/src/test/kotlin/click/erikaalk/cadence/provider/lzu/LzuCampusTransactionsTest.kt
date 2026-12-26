@@ -26,6 +26,43 @@ class LzuCampusTransactionsTest {
         assertEquals("", order["ChildChannelId"])
     }
 
+    private fun response(body: String) = Jsoup.parse("<EasyTong>$body</EasyTong>", "", Parser.xmlParser())
+
+    @Test fun `账户标识缺失时终止查询`() {
+        assertIs<ProviderResult.Failure>(LzuCampusCard.parseAccountId(response("<Code>1</Code>")))
+        assertIs<ProviderResult.Failure>(LzuCampusCard.parseAccountId(response("")))
+        assertEquals("123", assertIs<ProviderResult.Success<String>>(
+            LzuCampusCard.parseAccountId(response("<Code>1</Code><EPID>123</EPID>"))).value)
+    }
+
+    @Test fun `钱包金额必须是数字且保留原有精度`() {
+        fun wallets(amount: String) = LzuCampusCard.parseWallets(response(
+            "<Code>1</Code><Table><WalletName>主钱包</WalletName><Unit>元</Unit><WalletMoney>$amount</WalletMoney></Table>"
+        ))
+        assertIs<ProviderResult.Failure>(wallets(""))
+        assertIs<ProviderResult.Failure>(wallets("未知"))
+        assertEquals("1.20", (wallets("1.20") as ProviderResult.Success).value.single().balance)
+    }
+
+    @Test fun `支付渠道字段类型错误时停止读取`() {
+        fun channels(table: String) = LzuCampusCard.parseChannels(
+            kotlinx.serialization.json.Json.parseToJsonElement("""{"Code":1,"Table":$table}""") as kotlinx.serialization.json.JsonObject
+        )
+        for (table in listOf(
+            "[null]", """{"PayChannelId":{}}""",
+            """{"PayChannelId":"000001","ChildChannelId":[]}""",
+            """{"PayChannelId":"000001","ChildChannelId":true}""",
+            """{"PayChannelId":"000001","ChildChannelId":1.5}""",
+        )) {
+            assertIs<ProviderResult.Failure>(channels(table))
+        }
+        assertIs<ProviderResult.Success<*>>(channels("""[{"PayChannelId":"000001"}]"""))
+    }
+
+    @Test fun `学校新增未知支付渠道时不给出可选支付名称`() {
+        kotlin.test.assertNull(LzuCampusCard.rechargeChannelName("999999"))
+    }
+
     @Test fun `学校商户区分餐饮直饮水和浴室`() {
         for (merchant in listOf("芝兰苑一楼", "紫芝苑三楼", "玉树苑二楼", "综合体二楼")) assertEquals("DINING", LzuCampusCard.merchantKind(merchant))
         assertEquals("WATER", LzuCampusCard.merchantKind("后勤直饮水机"))
@@ -44,6 +81,11 @@ class LzuCampusTransactionsTest {
         assertEquals("校园商户", page.records.single().merchant)
         assertEquals("CONSUMPTION", page.records.single().kind)
         assertEquals(1, page.nextOffset)
+    }
+    @Test fun `正额流水缺少交易类别时不能判定充值核对完成`() {
+        val xml = """<EasyTong><AllRecSum>1</AllRecSum><Row><Month>202611</Month><Table><Day>17日</Day><Time>12:19:28</Time><Money>20.00元</Money><PayRecNum>credit</PayRecNum><Unit>元</Unit></Table></Row></EasyTong>"""
+        val doc = Jsoup.parse(xml, "", Parser.xmlParser())
+        assertIs<ProviderResult.Failure>(LzuCampusCard.parseTransactions(doc, "account", 0))
     }
     @Test fun `金额多余有效小数与溢出明确失败`() {
         assertIs<ProviderResult.Failure>(parse("-1.239元"))

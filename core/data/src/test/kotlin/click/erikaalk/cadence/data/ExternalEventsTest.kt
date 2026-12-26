@@ -60,6 +60,18 @@ class ExternalEventsTest {
     private suspend fun course(id: String) = db.courses().byId(id)!!.toModel()
 
     @Test
+    fun `外部活动按写入时的学期落在指定日期`() = runTest {
+        val day = java.time.LocalDate.of(2026, 9, 14)
+        val start = day.atTime(8, 0)
+        val end = day.atTime(8, 45)
+        assertTrue(repo.saveSemester(null, "秋季", day.minusWeeks(1), 16))
+        assertTrue(repo.setSemesterStart(checkNotNull(repo.activeSemester()).id, day))
+        assertTrue(repo.putExternalEvent(app, "task-1", "晚自习", null, start, end))
+        assertFalse(repo.putExternalEvent(app, "task-1", "晚自习", null, start.minusWeeks(1), end.minusWeeks(1)))
+        assertEquals(listOf(week7), repo.currentResolver().classesOn(day).map { it.session.id })
+    }
+
+    @Test
     fun `手动课程写入安排失败时不留下空课程`() = runTest {
         db.openHelper.writableDatabase.execSQL(
             "CREATE TRIGGER reject_session BEFORE INSERT ON session BEGIN SELECT RAISE(ABORT, 'reject'); END",
@@ -184,15 +196,15 @@ class ExternalEventsTest {
         repo.putExternalEvent(app, "task-1", "晚自习", null, thursday)
         repo.putExternalEvent(app, "task-2", "晚自习", null, thursday.copy(week = 8))
 
-        assertTrue(repo.deleteExternalEvent(app, "task-1"))
+        assertTrue(repo.deleteExternalEvent(app, "task-1").deleted)
         assertEquals(listOf(externalSessionId(app, "task-2")), sessionsOf(group).map { it.id })
 
-        assertTrue(repo.deleteExternalEvent(app, "task-2"))
+        assertTrue(repo.deleteExternalEvent(app, "task-2").deleted)
         assertEquals(emptyList(), courses())
-        assertFalse(repo.deleteExternalEvent(app, "task-2"))
+        assertFalse(repo.deleteExternalEvent(app, "task-2").deleted)
         // 别的应用删不到这个应用加的
         repo.putExternalEvent(app, "task-3", "晚自习", null, thursday)
-        assertFalse(repo.deleteExternalEvent("other.app", "task-3"))
+        assertFalse(repo.deleteExternalEvent("other.app", "task-3").deleted)
     }
 
     /**
@@ -295,7 +307,7 @@ class ExternalEventsTest {
     fun `拾笺赶在启动合并之前删掉最早那次，结果和先合并再删一样`() = runTest {
         seedOldFormat()
 
-        assertTrue(repo.deleteExternalEvent(app, "task-1"))
+        assertEquals(ScheduleRepository.EventDeletion(true, true), repo.deleteExternalEvent(app, "task-1"))
 
         assertEquals(listOf(group, "m1"), courses().map { it.id })
         assertMergedSettings()

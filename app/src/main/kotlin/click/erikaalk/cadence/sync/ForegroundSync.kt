@@ -50,8 +50,6 @@ object ForegroundSync {
                     sources.filter { it.authState == AuthState.CONNECTED }
                         .forEach { s -> graph.authStore.load(s.id)?.let { KeepAlive.register(it) } }
                 }
-                syncCouple(context)
-
                 sources
                     .filter { it.shouldSyncOnOpen() }
                     .forEach { source ->
@@ -66,6 +64,7 @@ object ForegroundSync {
                             SyncOutcome.NoChanges, SyncOutcome.NotConnected -> Unit
                         }
                     }
+                syncCouple(app)
             } finally {
                 running.set(false)
             }

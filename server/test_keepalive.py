@@ -14,6 +14,21 @@ import keepalive
 
 
 class RegistrationTest(unittest.TestCase):
+    def test_probe_results_preserve_newer_registrations_and_network_errors(self):
+        original = keepalive._sessions.copy()
+        self.addCleanup(keepalive._sessions.update, original)
+        self.addCleanup(keepalive._sessions.clear)
+        keepalive._sessions.clear()
+        snapshot = dict.fromkeys(("renewed", "expired", "offline", "valid"), 1.0)
+        keepalive._sessions.update(snapshot)
+        keepalive._sessions["renewed"] = 2.0
+        results = {"expired": False, "offline": None, "valid": True, "renewed": False}
+        self.assertEqual((3, 1), keepalive._apply_results(snapshot, results))
+        self.assertNotIn("expired", keepalive._sessions)
+        self.assertEqual(2.0, keepalive._sessions["renewed"])
+        self.assertEqual(1.0, keepalive._sessions["offline"])
+        self.assertGreater(keepalive._sessions["valid"], 1.0)
+
     def test_registration_capacity_keeps_health_available(self):
         with ThreadingHTTPServer(("127.0.0.1", 0), keepalive.Handler) as server, ExitStack() as cleanup:
             worker = threading.Thread(target=server.serve_forever)

@@ -88,26 +88,23 @@ class LzuCampusCard(private val mobile: LzuMobile) : CampusCardAdapter {
         }
     }
 
-    override suspend fun wallets(session: ProviderSession): ProviderResult<List<CampusWallet>> = withContext(Dispatchers.IO) {
-        withCard(session) { card ->
-        val epid = card.accountLock.withLock {
-            card.epid?.let { return@withLock ProviderResult.Success(it) }
+    private suspend fun accountId(card: CardSession, refresh: Boolean = false): ProviderResult<String> =
+        card.accountLock.withLock {
+            if (!refresh) card.epid?.let { return@withLock ProviderResult.Success(it) }
             val account = signed("GetAccInfo", card)
             if (account is ProviderResult.Failure) return@withLock account
-            val info = xml((account as ProviderResult.Success).value)
-            if (info.selectFirst("Code")!!.text() != "1") return@withLock ProviderResult.Failure(ProviderError.AuthExpired)
-            ProviderResult.Success(info.selectFirst("EPID")!!.text().also { card.epid = it })
+            val parsed = parseAccountId(xml((account as ProviderResult.Success).value))
+            if (parsed is ProviderResult.Success) card.epid = parsed.value
+            parsed
         }
-        if (epid is ProviderResult.Failure) return@withCard epid
-        val result = signed("GetWalletMoney", card, mapOf("EPID" to (epid as ProviderResult.Success).value))
-        if (result is ProviderResult.Failure) return@withCard result
-        val doc = xml((result as ProviderResult.Success).value)
-        if (doc.selectFirst("Code")!!.text() != "1") return@withCard ProviderResult.Failure(ProviderError.AuthExpired)
-        ProviderResult.Success(doc.select("EasyTong > Table").map { row ->
-            val balance = row.selectFirst("WalletMoney")!!.text()
-            balance.toBigDecimal()
-            CampusWallet(row.selectFirst("WalletName")!!.text(), balance, row.selectFirst("Unit")!!.text())
-        })
+
+    override suspend fun wallets(session: ProviderSession): ProviderResult<List<CampusWallet>> = withContext(Dispatchers.IO) {
+        withCard(session) { card ->
+            val epid = accountId(card)
+            if (epid is ProviderResult.Failure) return@withCard epid
+            val result = signed("GetWalletMoney", card, mapOf("EPID" to (epid as ProviderResult.Success).value))
+            if (result is ProviderResult.Failure) return@withCard result
+            parseWallets(xml((result as ProviderResult.Success).value))
         }
     }
 
@@ -141,12 +138,9 @@ class LzuCampusCard(private val mobile: LzuMobile) : CampusCardAdapter {
     }
 
     private suspend fun rechargeChoices(card: CardSession): ProviderResult<CampusRechargeOptions> {
-        val account = signed("GetAccInfo", card)
+        val account = accountId(card, refresh = true)
         if (account is ProviderResult.Failure) return account
-        val info = xml((account as ProviderResult.Success).value)
-        if (info.selectFirst("Code")?.text() != "1") return mobileParseFailure("无法读取充值账户")
-        val epid = info.selectFirst("EPID")?.text()?.takeIf { it.isNotBlank() } ?: return mobileParseFailure("充值账户缺少学校标识")
-        card.epid = epid
+        val epid = (account as ProviderResult.Success).value
         val walletsResult = signed("GetBankTransferWallet", card, mapOf("CardAccNum" to "0", "EPID" to epid))
         if (walletsResult is ProviderResult.Failure) return walletsResult
         val walletsDoc = xml((walletsResult as ProviderResult.Success).value)
@@ -171,23 +165,17 @@ class LzuCampusCard(private val mobile: LzuMobile) : CampusCardAdapter {
         val channelsBody = (channelsResult as ProviderResult.Success).value
         val channels: List<CampusRechargeChannel>
         if (channelsBody.trimStart().startsWith("{")) {
-            val root = Json.parseToJsonElement(channelsBody).jsonObject
-            val code = (root["Code"] ?: root["code"])?.jsonPrimitive?.content
-            if (code != "1") return mobileParseFailure("学校支付渠道不可用（$code）：" + (root["Msg"] ?: root["msg"])?.jsonPrimitive?.content.orEmpty())
-            val table = root["Table"]
-            val rows = when (table) { is JsonArray -> table; is JsonObject -> listOf(table); else -> emptyList() }
-            channels = rows.map { item ->
-                val row = item.jsonObject
-                val channel = row.text("PayChannelId")
-                CampusRechargeChannel(channel + ":" + row["ChildChannelId"]?.jsonPrimitive?.content.orEmpty(), rechargeChannelName(channel))
-            }
+            val parsed = parseChannels(Json.parseToJsonElement(channelsBody).jsonObject)
+            if (parsed is ProviderResult.Failure) return parsed
+            channels = (parsed as ProviderResult.Success).value
         } else {
             val channelsDoc = xml(channelsBody)
             if (channelsDoc.selectFirst("Code")?.text() != "1") return mobileParseFailure("学校支付渠道不可用：" + channelsDoc.selectFirst("Msg")?.text().orEmpty())
             val values = mutableListOf<CampusRechargeChannel>()
             for (row in channelsDoc.select("EasyTong > Table")) {
                 val channel = row.selectFirst("PayChannelId")?.text() ?: return mobileParseFailure("学校支付渠道缺少编号")
-                values += CampusRechargeChannel(channel + ":" + row.selectFirst("ChildChannelId")?.text().orEmpty(), rechargeChannelName(channel))
+                val name = rechargeChannelName(channel) ?: return mobileParseFailure("学校返回未支持的支付渠道")
+                values += CampusRechargeChannel(channel + ":" + row.selectFirst("ChildChannelId")?.text().orEmpty(), name)
             }
             channels = values
         }
@@ -230,14 +218,7 @@ class LzuCampusCard(private val mobile: LzuMobile) : CampusCardAdapter {
     override suspend fun transactions(session: ProviderSession, from: LocalDate, to: LocalDate, offset: Int, count: Int): ProviderResult<CampusTransactionPage> = withContext(Dispatchers.IO) {
         require(!to.isBefore(from) && count in 1..100 && offset in 0..(Int.MAX_VALUE - count))
         withCard(session) { card ->
-            val epid = card.accountLock.withLock {
-                card.epid?.let { return@withLock ProviderResult.Success(it) }
-                val account = signed("GetAccInfo", card)
-                if (account is ProviderResult.Failure) return@withLock account
-                val info = xml((account as ProviderResult.Success).value)
-                if (info.selectFirst("Code")!!.text() != "1") return@withLock ProviderResult.Failure(ProviderError.AuthExpired)
-                ProviderResult.Success(info.selectFirst("EPID")!!.text().also { card.epid = it })
-            }
+            val epid = accountId(card)
             if (epid is ProviderResult.Failure) return@withCard epid
             val result = signed("GetDealRec", card, mapOf(
                 "BeginDate" to from.format(DateTimeFormatter.BASIC_ISO_DATE), "EndDate" to to.format(DateTimeFormatter.BASIC_ISO_DATE),
@@ -297,8 +278,35 @@ class LzuCampusCard(private val mobile: LzuMobile) : CampusCardAdapter {
             return ProviderResult.Success(fields)
         }
 
+        internal fun parseChannels(root: JsonObject): ProviderResult<List<CampusRechargeChannel>> {
+            val code = ((root["Code"] ?: root["code"]) as? JsonPrimitive)?.contentOrNull
+                ?: return mobileParseFailure("学校支付渠道缺少状态")
+            if (code != "1") return mobileParseFailure("学校支付渠道不可用（$code）：" +
+                ((root["Msg"] ?: root["msg"]) as? JsonPrimitive)?.contentOrNull.orEmpty())
+            val table = root["Table"]
+            val rows = when (table) {
+                is JsonArray -> table
+                is JsonObject -> listOf(table)
+                null, JsonNull -> emptyList()
+                else -> return mobileParseFailure("学校支付渠道列表无效")
+            }
+            return ProviderResult.Success(rows.map { item ->
+                val row = item as? JsonObject ?: return mobileParseFailure("学校支付渠道记录无效")
+                val channel = (row["PayChannelId"] as? JsonPrimitive)?.contentOrNull
+                    ?: return mobileParseFailure("学校支付渠道缺少编号")
+                val name = rechargeChannelName(channel) ?: return mobileParseFailure("学校返回未支持的支付渠道")
+                val child = when (val value = row["ChildChannelId"]) {
+                    null, JsonNull -> ""
+                    is JsonPrimitive -> if (value.isString || value.longOrNull != null) value.content
+                        else return mobileParseFailure("学校支付子渠道编号无效")
+                    else -> return mobileParseFailure("学校支付子渠道编号无效")
+                }
+                CampusRechargeChannel("$channel:$child", name)
+            })
+        }
+
         // 渠道编号与名称来自学校公开 static/config.js。
-        internal fun rechargeChannelName(id: String): String = when (id) {
+        internal fun rechargeChannelName(id: String): String? = when (id) {
             "000001" -> "支付宝"
             "000002" -> "微信"
             "000004" -> "银联"
@@ -312,7 +320,7 @@ class LzuCampusCard(private val mobile: LzuMobile) : CampusCardAdapter {
             "000013" -> "银联商业服务"
             "000014" -> "工银融e联"
             "000015" -> "钉钉"
-            else -> error("学校返回未支持的支付渠道")
+            else -> null
         }
         private const val BASE = "http://app.lzu.edu.cn:8080/easytong_app"
         // 这是客户端展示期限，学校响应没有提供服务端有效期。
@@ -320,6 +328,33 @@ class LzuCampusCard(private val mobile: LzuMobile) : CampusCardAdapter {
         internal fun sign(values: Map<String, String>, token: String): String {
             val plain = values.toSortedMap().values.joinToString("|", postfix = "|") + token
             return MessageDigest.getInstance("MD5").digest(plain.toByteArray(Charsets.UTF_8)).toByteString().hex()
+        }
+
+        internal fun parseAccountId(info: org.jsoup.nodes.Document): ProviderResult<String> {
+            responseFailure(info)?.let { return it }
+            val id = info.selectFirst("EPID")?.text()?.takeIf { it.isNotBlank() }
+                ?: return mobileParseFailure("校园卡账户缺少学校标识")
+            return ProviderResult.Success(id)
+        }
+
+        private fun responseFailure(doc: org.jsoup.nodes.Document): ProviderResult.Failure? =
+            when (doc.selectFirst("EasyTong > Code")?.text()) {
+                "1" -> null
+                "40004", "40014", "40015" -> ProviderResult.Failure(ProviderError.AuthExpired)
+                else -> mobileParseFailure("校园卡接口未返回有效状态")
+            }
+
+        internal fun parseWallets(doc: org.jsoup.nodes.Document): ProviderResult<List<CampusWallet>> {
+            responseFailure(doc)?.let { return it }
+            return ProviderResult.Success(doc.select("EasyTong > Table").map { row ->
+                val balance = row.selectFirst("WalletMoney")?.text()?.takeIf { it.toBigDecimalOrNull() != null }
+                    ?: return mobileParseFailure("校园卡余额无效")
+                val name = row.selectFirst("WalletName")?.text()?.takeIf { it.isNotBlank() }
+                    ?: return mobileParseFailure("校园卡钱包缺少名称")
+                val unit = row.selectFirst("Unit")?.text()?.takeIf { it.isNotBlank() }
+                    ?: return mobileParseFailure("校园卡余额缺少单位")
+                CampusWallet(name, balance, unit)
+            })
         }
 
         internal fun parseTransactions(doc: org.jsoup.nodes.Document, accountKey: String, offset: Int): ProviderResult<CampusTransactionPage> {
@@ -346,7 +381,8 @@ class LzuCampusCard(private val mobile: LzuMobile) : CampusCardAdapter {
                     if (!Regex("([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]").matches(timeText)) return mobileParseFailure("校园卡交易时间无效")
                     val time = LocalTime.parse(timeText)
                     val date = ym.atDay(day)
-                    val fee = row.selectFirst("FeeCategory")?.text().orEmpty()
+                    val fee = row.selectFirst("FeeCategory")?.text()?.takeIf { it.isNotBlank() }
+                        ?: return mobileParseFailure("校园卡交易缺少类别")
                     records += CampusTransaction(id, date.atTime(time).atZone(ZoneId.of("Asia/Shanghai")).toInstant().toEpochMilli(),
                         amount.movePointRight(2).longValueExact(), when (fee) { "1" -> "CONSUMPTION"; "2" -> "RECHARGE"; "3" -> "SUBSIDY"; "4" -> "TRANSFER"; else -> "OTHER" },
                         row.selectFirst("TypeName")?.text().orEmpty(), row.selectFirst("UploadTime")?.text().orEmpty(),

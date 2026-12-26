@@ -118,6 +118,16 @@ class CalendarAdjustmentTest {
     }
 
     @Test
+    fun `小组件装不下全天安排时保留正在上和接下来的课`() {
+        val sessions = (1..8).map { TestSchedule.session("s$it", math, MONDAY, it, it) }
+        val resolver = TestSchedule.resolver(*sessions.toTypedArray())
+        val now = at(1, MONDAY, 16, 10)
+        val rows = resolver.agendaAt(now, maxRows = 6).second
+        assertEquals((3..8).toList(), rows.map { it.session.startPeriod })
+        assertEquals(7, resolver.agendaAt(at(1, MONDAY, 16, 45), maxRows = 1).second.single().session.startPeriod)
+    }
+
+    @Test
     fun `今天本来就没课就看明天`() {
         val s = TestSchedule.session("s1", math, MONDAY, 1, 2)
         val r = TestSchedule.resolver(s)

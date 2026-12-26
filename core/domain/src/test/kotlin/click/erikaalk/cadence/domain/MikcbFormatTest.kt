@@ -173,7 +173,8 @@ class MikcbFormatTest {
         val wrongVersion = """{"app":"mikcb","schemaVersion":2,"settings":{},"courses":[]}"""
         val fullBackup =
             """{"app":"mikcb","schemaVersion":1,"backupType":"full","settings":{},"courses":[]}"""
-        for (bad in listOf("不是 JSON", wrongApp, wrongVersion, fullBackup)) {
+        val fractionalVersion = """{"app":"mikcb","schemaVersion":1.9,"settings":{},"courses":[]}"""
+        for (bad in listOf("不是 JSON", wrongApp, wrongVersion, fractionalVersion, fullBackup)) {
             val failure = runCatching { MikcbFormat.decode(bad, zone) }.exceptionOrNull()
             assertNotNull("应当报错：$bad", failure)
         }

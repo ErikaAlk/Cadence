@@ -54,9 +54,13 @@ class PlanRepository(private val db: CadenceDatabase) {
     suspend fun between(from: LocalDate, until: LocalDate): List<PlanItem> =
         db.plans().between(from.toEpochDay(), until.toEpochDay()).map { it.toModel() }
 
-    /** [before] 之前没做完的计划。 */
-    suspend fun openBefore(before: LocalDate): List<PlanItem> =
-        db.plans().openBefore(before.toEpochDay()).map { it.toModel() }
+    /** 计划和用于标注周次的学期取自同一份数据库快照。 */
+    suspend fun window(from: LocalDate, until: LocalDate, includeOverdue: Boolean) = db.withTransaction {
+        val items = if (includeOverdue) {
+            db.plans().includingOverdue(from.toEpochDay(), until.toEpochDay()).map { it.toModel() }
+        } else between(from, until)
+        db.semesters().activeNow()?.toModel() to items
+    }
 
     // ── 本人在 Cadence 里 ────────────────────────────────────
 
@@ -73,10 +77,19 @@ class PlanRepository(private val db: CadenceDatabase) {
      * 本人改了内容。别的应用写入的这一项从此归本人，它再写也不会改回去。
      * 打开面板什么都没改就保存不算改过，不然这一项就白白冻结了。
      */
-    suspend fun edit(id: String, draft: PlanDraft) = db.withTransaction {
+    suspend fun edit(id: String, draft: PlanDraft, original: PlanDraft? = null) = db.withTransaction {
         val current = db.plans().byId(id)?.toModel() ?: return@withTransaction
-        if (current.draft == draft) return@withTransaction
-        db.plans().upsert(listOf(current.with(draft).copy(edited = current.isFromApp, updatedAt = Instant.now()).toEntity()))
+        val baseline = original ?: current.draft
+        val timeChanged = draft.start != baseline.start || draft.end != baseline.end
+        val merged = PlanDraft(
+            title = if (draft.title == baseline.title) current.title else draft.title,
+            note = if (draft.note == baseline.note) current.note else draft.note,
+            date = if (draft.date == baseline.date) current.date else draft.date,
+            start = if (timeChanged) draft.start else current.start,
+            end = if (timeChanged) draft.end else current.end,
+        )
+        if (current.draft == merged) return@withTransaction
+        db.plans().upsert(listOf(current.with(merged).copy(edited = current.isFromApp, updatedAt = Instant.now()).toEntity()))
     }
 
     suspend fun setDone(id: String, done: Boolean) = db.withTransaction {

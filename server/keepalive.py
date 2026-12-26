@@ -21,6 +21,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from http.client import HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -29,6 +30,7 @@ PING_SECONDS = 600
 MAX_SESSIONS = 200
 MAX_BODY = 4096
 MAX_REGISTRATIONS = 8
+MAX_PROBES = 8
 
 # 教务的落地页。有效会话直接 200；失效会 302 往登录链上跳。
 PROBE_URL = "https://jwk.lzu.edu.cn/academic/index_frame.jsp"
@@ -74,25 +76,33 @@ def alive(cookie: str) -> bool | None:
         return None
 
 
+def _apply_results(cookies: dict[str, float], results: dict[str, bool | None]) -> tuple[int, int]:
+    with _lock:
+        now = time.monotonic()
+        removed = 0
+        for cookie, result in results.items():
+            if _sessions.get(cookie) != cookies[cookie]:
+                continue
+            if result is False:
+                del _sessions[cookie]
+                removed += 1
+            elif result is True:
+                _sessions[cookie] = now
+        return len(_sessions), removed
+
+
 def _ping_loop() -> None:
-    while True:
-        time.sleep(PING_SECONDS)
-        with _lock:
-            cookies = _sessions.copy()
-        results = {cookie: alive(cookie) for cookie in cookies}
-        with _lock:
-            now = time.time()
-            removed = 0
-            for c, result in results.items():
-                if _sessions.get(c) != cookies[c]:
-                    continue
-                if result is False:
-                    del _sessions[c]
-                    removed += 1
-                elif result is True:
-                    _sessions[c] = now
-            count = len(_sessions)
-        log.info("保活 %d 个，本轮移除 %d 个", count, removed)
+    with ThreadPoolExecutor(max_workers=MAX_PROBES) as workers:
+        deadline = time.monotonic() + PING_SECONDS
+        while True:
+            time.sleep(max(0, deadline - time.monotonic()))
+            deadline = time.monotonic() + PING_SECONDS
+            with _lock:
+                cookies = _sessions.copy()
+            # 网络操作在锁外完成。整轮结束后才启动下一轮，慢请求不会产生积压。
+            results = dict(zip(cookies, workers.map(alive, cookies)))
+            count, removed = _apply_results(cookies, results)
+            log.info("保活 %d 个，本轮移除 %d 个", count, removed)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -153,7 +163,7 @@ class Handler(BaseHTTPRequestHandler):
         with _lock:
             accepted = cookie in _sessions or len(_sessions) < MAX_SESSIONS
             if accepted:
-                _sessions[cookie] = time.time()
+                _sessions[cookie] = time.monotonic()
             count = len(_sessions)
         if not accepted:
             return self._send(503)

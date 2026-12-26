@@ -7,8 +7,9 @@ import click.erikaalk.cadence.domain.ActiveSessionResolver
 import androidx.room.withTransaction
 import click.erikaalk.cadence.domain.CoursePalette
 import click.erikaalk.cadence.domain.EventSlot
+import click.erikaalk.cadence.domain.eventSlot
 import click.erikaalk.cadence.domain.OverrideConflicts
-import click.erikaalk.cadence.domain.OverrideField
+import click.erikaalk.cadence.domain.OverrideConflict
 import click.erikaalk.cadence.model.Course
 import click.erikaalk.cadence.model.CourseSession
 import click.erikaalk.cadence.model.CourseWithSessions
@@ -26,6 +27,7 @@ import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.map
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.util.UUID
 
 /**
@@ -60,6 +62,10 @@ class ScheduleRepository(
     }
 
     suspend fun currentResolver(): ActiveSessionResolver = ActiveSessionResolver(currentSchedule())
+
+    /** 计划和校历只用学期、作息与调休，无需读取课程和个人覆盖。 */
+    fun calendarResolver(semester: Semester?) =
+        ActiveSessionResolver(Schedule(semester, emptyList(), defaultPeriods, periodsBySource, adjustments))
 
     private fun buildSchedule(
         courses: List<Course>,
@@ -130,9 +136,13 @@ class ScheduleRepository(
      * 存用户改过的覆盖。改了的那几项顺手记下教务现在的值（[OverrideConflicts.stamp]），
      * 之后教务再改那一项才算冲突。这节课已经被同步删掉了就什么都不做。
      */
-    suspend fun setOverride(override: SessionOverride) = db.withTransaction {
-        val remote = db.sessions().byId(override.sessionId)?.toModel() ?: return@withTransaction
-        val previous = db.overrides().bySession(override.sessionId)?.toModel()
+    suspend fun setOverride(override: SessionOverride) = setOverride(override.sessionId) { override }
+
+    suspend fun setOverride(sessionId: String, edit: (SessionOverride) -> SessionOverride) = db.withTransaction {
+        val remote = db.sessions().byId(sessionId)?.toModel() ?: return@withTransaction
+        val previous = db.overrides().bySession(sessionId)?.toModel()
+        val override = edit(previous ?: SessionOverride(sessionId))
+        require(override.sessionId == sessionId)
         override.weeks?.lastWeek()?.let { growTotalWeeks(it) }
         writeOverride(OverrideConflicts.stamp(previous, override, remote))
     }
@@ -143,16 +153,24 @@ class ScheduleRepository(
      * 冲突里选“保留我的”：覆盖值不动，记下教务这一项现在的值，这条冲突就没了。课表显示的值不变，不用走后处理链。
      * 冲突是从点下去之前的课表推出来的，这之间同步可能已经删掉这节课、别处可能已经清掉这一项，那就什么都不做。
      */
-    suspend fun keepOverride(sessionId: String, field: OverrideField) = db.withTransaction {
-        val remote = db.sessions().byId(sessionId)?.toModel() ?: return@withTransaction
-        val current = db.overrides().bySession(sessionId)?.toModel() ?: return@withTransaction
-        writeOverride(OverrideConflicts.keepMine(current, field, remote))
+    suspend fun keepOverride(conflict: OverrideConflict) = resolve(conflict) { current, remote ->
+        OverrideConflicts.keepMine(current, conflict.field, remote)
     }
 
     /** 冲突里选“用教务的”：清掉这一项覆盖，一项都不剩就整条删掉。课表显示的值变了，调用方要走后处理链。 */
-    suspend fun useRemote(sessionId: String, field: OverrideField) = db.withTransaction {
-        val current = db.overrides().bySession(sessionId)?.toModel() ?: return@withTransaction
-        writeOverride(OverrideConflicts.useRemote(current, field))
+    suspend fun useRemote(conflict: OverrideConflict) = resolve(conflict) { current, _ ->
+        OverrideConflicts.useRemote(current, conflict.field)
+    }
+
+    private suspend fun resolve(
+        conflict: OverrideConflict,
+        decide: (SessionOverride, CourseSession) -> SessionOverride,
+    ) = db.withTransaction {
+        val remote = db.sessions().byId(conflict.sessionId)?.toModel() ?: return@withTransaction
+        val current = db.overrides().bySession(remote.id)?.toModel() ?: return@withTransaction
+        val course = db.courses().byId(remote.courseId)?.toModel() ?: return@withTransaction
+        val session = EffectiveSession(remote, course, current)
+        if (conflict in OverrideConflicts.pending(listOf(session))) writeOverride(decide(current, remote))
     }
 
     private suspend fun writeOverride(override: SessionOverride) {
@@ -215,7 +233,15 @@ class ScheduleRepository(
      * 一次一门的话课表里是几十门同名的课，颜色各不相同，隐藏也只能一周一周地隐藏。
      * 手动课程同步永不删（不变量 5）；用户给这门课改的显示名、颜色、备注、隐藏，再写也不会改回去。
      */
-    suspend fun putExternalEvent(app: String, externalId: String, title: String, location: String?, slot: EventSlot) {
+    suspend fun putExternalEvent(
+        app: String, externalId: String, title: String, location: String?, start: LocalDateTime, end: LocalDateTime,
+    ): Boolean = db.withTransaction {
+        val slot = calendarResolver(activeSemester()).eventSlot(start, end) ?: return@withTransaction false
+        putExternalEvent(app, externalId, title, location, slot)
+        true
+    }
+
+    internal suspend fun putExternalEvent(app: String, externalId: String, title: String, location: String?, slot: EventSlot) {
         val sessionId = externalSessionId(app, externalId)
         val courseId = externalCourseId(app, title)
         val session = ManualSessionDraft(
@@ -264,14 +290,17 @@ class ScheduleRepository(
         }
     }
 
-    /** 拿掉 [app] 的一次活动，本来就没有返回 false。那门课的最后一次也拿掉了，课一起删。 */
-    suspend fun deleteExternalEvent(app: String, externalId: String): Boolean = db.withTransaction {
+    data class EventDeletion(val merged: Boolean, val deleted: Boolean)
+
+    /** 最后一次活动删除后清理课程。即使目标不存在，也要报告旧数据是否已合并。 */
+    suspend fun deleteExternalEvent(app: String, externalId: String): EventDeletion = db.withTransaction {
         // 同上：删掉的那一周要是最早加进来的，合并后的颜色、显示名照样从它取
-        mergePerEventCourses()
-        val session = db.sessions().byId(externalSessionId(app, externalId)) ?: return@withTransaction false
+        val merged = mergePerEventCourses()
+        val session = db.sessions().byId(externalSessionId(app, externalId))
+            ?: return@withTransaction EventDeletion(merged, false)
         db.sessions().deleteByIds(listOf(session.id))
         deleteIfEmpty(session.courseId)
-        true
+        EventDeletion(merged, true)
     }
 
     /**

@@ -158,7 +158,7 @@ fun TimetableScreen(
     val scope = rememberCoroutineScope()
     val colors = cadenceColors
 
-    val schedule by graph.repository.observeSchedule().collectAsStateWithLifecycle(initialValue = null)
+    val schedule by graph.uiSchedule.collectAsStateWithLifecycle()
     val settings by graph.settings.settings
         .collectAsStateWithLifecycle(initialValue = CadenceSettings())
     val partner by graph.couple.partner.collectAsStateWithLifecycle()
@@ -218,7 +218,7 @@ fun TimetableScreen(
         bottomExtra = bottomExtra,
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(top = padding.calculateTopPadding())) {
-            if (current != null && !settings.semesterConfirmed) {
+            if (current != null && !settings.semesterConfirmed(current.semester?.firstMonday)) {
                 // 开学日期还没核对过。猜错的后果不是少一节课，是**整张表偏一周**——
                 // 课程、教室、节次全对，只有周次错，自己很难发现。别为了"干净"把它去掉（不变量 10b）。
                 ContextTip("开学日期还没核对，周次可能整体偏一周", "去核对", onCheckCurrentWeek)
@@ -299,6 +299,7 @@ private fun TimetableContent(
     val totalWeeks = resolver.totalWeeks.coerceAtLeast(1)
     val todayWeek = resolver.displayWeekFor(today)
 
+    val plansByDate = remember(plans) { plans.groupBy { it.date } }
     val pager = rememberPagerState(initialPage = (todayWeek - 1).coerceIn(0, totalWeeks - 1)) { totalWeeks }
     // 跨周时只跟随原本停在本周的页面，保留正在翻阅的其他周。
     var previousWeek by remember(pager) { mutableStateOf(todayWeek) }
@@ -363,7 +364,7 @@ private fun TimetableContent(
                 resolver = resolver,
                 week = page + 1,
                 today = today,
-                plans = plans,
+                plansByDate = plansByDate,
                 offWeekMode = offWeekMode,
                 partner = partner,
                 coupleColors = coupleColors,
@@ -454,7 +455,7 @@ private fun WeekPage(
     resolver: ActiveSessionResolver,
     week: Int,
     today: LocalDate,
-    plans: List<PlanItem>,
+    plansByDate: Map<LocalDate, List<PlanItem>>,
     offWeekMode: OffWeekMode,
     partner: PartnerSchedule?,
     coupleColors: CoupleColors?,
@@ -473,7 +474,7 @@ private fun WeekPage(
     val partnerEntries = remember(week, partner, weekOffset, resolver) {
         partner?.let { resolver.partnerGrid(it, week, weekOffset) }.orEmpty()
     }
-    val planWeek = remember(week, plans, resolver) { resolver.planWeek(week, plans) }
+    val planWeek = remember(week, plansByDate, resolver) { resolver.planWeek(week, plansByDate) }
     val maxPeriod = schedule.maxPeriod.coerceAtLeast(1)
     val scroll = rememberScrollState()
     val scale = gridScale()

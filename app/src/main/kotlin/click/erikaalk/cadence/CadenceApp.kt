@@ -18,7 +18,7 @@ import click.erikaalk.cadence.model.AuthState
 import click.erikaalk.cadence.model.PeriodDefinition
 import click.erikaalk.cadence.model.PeriodSchedule
 import click.erikaalk.cadence.model.ScheduleSource
-import click.erikaalk.cadence.model.Semester
+import click.erikaalk.cadence.domain.TeachingWeeks
 import click.erikaalk.cadence.model.SessionOverride
 import click.erikaalk.cadence.model.SourceType
 import click.erikaalk.cadence.provider.ProviderDebug
@@ -31,11 +31,12 @@ import click.erikaalk.cadence.sync.ForegroundSync
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalTime
-import java.util.UUID
 
 /**
  * 手写依赖容器。不上 Hilt：Widget / Worker / Receiver 直接
@@ -79,6 +80,11 @@ class CadenceGraph(private val app: Application) {
 
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
+    // 叠在一起的页面共用一次 Room 订阅。最后一个页面离开后释放课表，后台任务仍直接读库。
+    private val whileVisible = SharingStarted.WhileSubscribed(replayExpirationMillis = 0)
+    val uiSchedule by lazy { repository.observeSchedule().stateIn(scope, whileVisible, null) }
+    val uiSources by lazy { repository.observeSources().stateIn(scope, whileVisible, emptyList()) }
+
     /**
      * 隐藏或恢复一门课。隐藏的课不进小组件和提醒（不变量 6），所以改完要走后处理链（不变量 10）：
      * 恢复之后不重排，这门课接下来的提醒就漏了。
@@ -89,17 +95,18 @@ class CadenceGraph(private val app: Application) {
     fun setCourseDisplayName(courseId: String, name: String?) = changeSchedule { repository.setDisplayName(courseId, name) }
 
     /** 改本地覆盖（课程详情）。提醒的标题、小组件上都有教室，课表显示的值一变就要走后处理链。 */
-    fun setOverride(override: SessionOverride) = changeSchedule { repository.setOverride(override) }
+    fun setOverride(sessionId: String, edit: (SessionOverride) -> SessionOverride) =
+        changeSchedule { repository.setOverride(sessionId, edit) }
 
     fun clearOverride(sessionId: String) = changeSchedule { repository.clearOverride(sessionId) }
 
     /** 覆盖冲突里选“用教务的”：清掉那一项覆盖，课表改按教务的值显示，走后处理链。 */
     fun useRemoteValue(conflict: OverrideConflict) =
-        changeSchedule { repository.useRemote(conflict.sessionId, conflict.field) }
+        changeSchedule { repository.useRemote(conflict) }
 
     /** 覆盖冲突里选“保留我的”：只记下教务现在的值，课表显示的不变，不用重排提醒。 */
     fun keepOverrideValue(conflict: OverrideConflict) {
-        scope.launch { repository.keepOverride(conflict.sessionId, conflict.field) }
+        scope.launch { repository.keepOverride(conflict) }
     }
 
     /**
@@ -113,11 +120,16 @@ class CadenceGraph(private val app: Application) {
         }
     }
 
+    private val initialization by lazy { scope.async { initializeSchedule() } }
+
+    /** 系统广播冷启动进程时与 Application 共用同一次初始化。 */
+    suspend fun bootstrap() = initialization.await()
+
     /**
      * 首次启动：建好来源，并给一个默认学期，让用户打开就能看到课表。
      * 开学日期默认取本周一——不对的话在设置里改，页头的日期范围一眼能看出来。
      */
-    suspend fun bootstrap() {
+    private suspend fun initializeSchedule() {
         registry.all.forEach { provider ->
             repository.ensureSource(
                 ScheduleSource(
@@ -142,18 +154,7 @@ class CadenceGraph(private val app: Application) {
         couple.restore()
 
         if (repository.activeSemester() == null) {
-            val today = LocalDate.now()
-            repository.setActiveSemester(
-                Semester(
-                    id = UUID.randomUUID().toString(),
-                    sourceId = "local",
-                    remoteTermId = null,
-                    name = "当前学期",
-                    startDate = today.minusDays((today.dayOfWeek.value - DayOfWeek.MONDAY.value).toLong()),
-                    totalWeeks = DEFAULT_TOTAL_WEEKS,
-                    active = true,
-                ),
-            )
+            repository.saveSemester(null, "当前学期", TeachingWeeks.mondayOf(LocalDate.now()), DEFAULT_TOTAL_WEEKS)
         }
     }
 

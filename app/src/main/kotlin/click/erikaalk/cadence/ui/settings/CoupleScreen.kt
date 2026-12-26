@@ -47,6 +47,7 @@ import click.erikaalk.coloroskit.components.CoStepper
 import click.erikaalk.coloroskit.components.CoTrailing
 import click.erikaalk.coloroskit.tokens.CoTokens
 import java.time.Instant
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 /** 叠加颜色的三个槽。 */
@@ -92,9 +93,10 @@ fun CoupleScreen(onBack: () -> Unit) {
 
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
-        scope.launch {
+        val app = context.applicationContext
+        graph.scope.launch(Dispatchers.Main.immediate) {
             val ok = runCatching {
-                context.contentResolver.exportDocument(uri) {
+                app.contentResolver.exportDocument(uri) {
                     graph.couple.exportForPartner(graph.repository.currentSchedule())
                 }
             }.isSuccess
@@ -253,7 +255,15 @@ fun CoupleScreen(onBack: () -> Unit) {
             onDismiss = { showConnect = false },
             // 连上先跑一次，不然要等到下次打开 App 才有 TA 的课表
             onConnected = {
-                run({ graph.couple.push(graph.repository.currentSchedule()); graph.couple.pull() }, "已连接")
+                run({
+                    val upload = graph.couple.push(graph.repository.currentSchedule())
+                    val download = graph.couple.pull()
+                    when {
+                        upload != null && download != null -> "已连接，上传和拉取均失败，请分别重试"
+                        upload != null -> "已拉取 TA 的课表，我的课表未上传。$upload"
+                        else -> download
+                    }
+                }, "已连接")
             },
         )
     }

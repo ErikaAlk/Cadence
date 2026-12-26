@@ -54,9 +54,9 @@ fun SourceScreen(sourceId: String, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     val snackBar = LocalSnackBar.current
 
-    val sources by graph.repository.observeSources().collectAsStateWithLifecycle(initialValue = null)
+    val sources by graph.uiSources.collectAsStateWithLifecycle()
     val settings by graph.settings.settings.collectAsStateWithLifecycle(initialValue = CadenceSettings())
-    val schedule by graph.repository.observeSchedule().collectAsStateWithLifecycle(initialValue = null)
+    val schedule by graph.uiSchedule.collectAsStateWithLifecycle()
     var syncing by remember { mutableStateOf(false) }
     var confirmLogout by remember { mutableStateOf(false) }
     var showDiagnostics by remember { mutableStateOf(false) }
@@ -70,7 +70,7 @@ fun SourceScreen(sourceId: String, onBack: () -> Unit) {
         snackBar.show(if (result.resultCode == Activity.RESULT_OK) "已登录" else "登录未完成，没有保存会话")
     }
 
-    val source = sources?.firstOrNull { it.id == sourceId } ?: return
+    val source = sources.firstOrNull { it.id == sourceId } ?: return
     val connected = source.authState == AuthState.CONNECTED
     val accountLogin = graph.registry[source.providerId]?.account != null
     val scroll = rememberScrollState()

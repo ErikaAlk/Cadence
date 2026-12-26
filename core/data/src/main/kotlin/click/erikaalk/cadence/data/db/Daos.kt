@@ -29,6 +29,9 @@ interface CourseDao {
     @Query("SELECT * FROM course WHERE id = :id")
     suspend fun byId(id: String): CourseEntity?
 
+    @Query("SELECT sourceId FROM course WHERE id = :id")
+    suspend fun sourceIdOf(id: String): String?
+
     /** 旧版外部活动的课程和上课安排共用同一个 ID。 */
     @Query("""
         SELECT c.* FROM course c JOIN session s ON s.id = c.id AND s.courseId = c.id
@@ -175,8 +178,8 @@ interface PlanDao {
     @Query("SELECT * FROM plan_item WHERE epochDay >= :from AND epochDay < :until")
     suspend fun between(from: Long, until: Long): List<PlanEntity>
 
-    @Query("SELECT * FROM plan_item WHERE done = 0 AND epochDay < :before")
-    suspend fun openBefore(before: Long): List<PlanEntity>
+    @Query("SELECT * FROM plan_item WHERE epochDay < :until AND (epochDay >= :from OR done = 0)")
+    suspend fun includingOverdue(from: Long, until: Long): List<PlanEntity>
 
     @Query("SELECT * FROM plan_item WHERE id = :id")
     suspend fun byId(id: String): PlanEntity?

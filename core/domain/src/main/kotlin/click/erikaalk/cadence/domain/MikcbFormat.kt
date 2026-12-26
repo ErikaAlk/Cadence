@@ -139,7 +139,7 @@ object MikcbFormat {
     fun decode(text: String, zone: ZoneId = ZoneId.systemDefault()): PartnerSchedule {
         val root = runCatching { Json.parseToJsonElement(text) as? JsonObject }.getOrNull()
             ?: throw IllegalArgumentException("这不是一份课表文件")
-        require(root.str("app") == APP_ID && root.int("schemaVersion") == SCHEMA_VERSION) {
+        require(root.str("app") == APP_ID && root.prim("schemaVersion")?.content?.toIntOrNull() == SCHEMA_VERSION) {
             "这不是轻屿课表的课表文件"
         }
         // 整包备份里有多份课表，取哪一份都是猜——轻屿课表自己也拒收

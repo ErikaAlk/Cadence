@@ -1,12 +1,14 @@
 package click.erikaalk.cadence.reminder
 
 import android.app.AlarmManager
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.util.Log
+import click.erikaalk.cadence.CadenceApp
 import click.erikaalk.cadence.CadenceGraph
 import click.erikaalk.cadence.MainActivity
 import click.erikaalk.cadence.data.CadenceSettings
@@ -14,12 +16,16 @@ import click.erikaalk.cadence.domain.ReminderPlanner
 import click.erikaalk.cadence.graph
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.temporal.ChronoUnit
+
+internal enum class ReminderAccess { ALLOWED, APP_BLOCKED, CHANNEL_BLOCKED }
 
 /**
  * 上课提醒的调度。
@@ -34,6 +40,23 @@ class ReminderScheduler(
 ) {
 
     private val alarms = context.getSystemService(AlarmManager::class.java)
+    private val notifications = context.getSystemService(NotificationManager::class.java)
+    private val access = MutableStateFlow(readAccess())
+    internal val notificationAccess = access.asStateFlow()
+
+    private fun readAccess(): ReminderAccess = when {
+        !notifications.areNotificationsEnabled() -> ReminderAccess.APP_BLOCKED
+        notifications.getNotificationChannel(CadenceApp.CHANNEL_REMINDER)?.importance == NotificationManager.IMPORTANCE_NONE ->
+            ReminderAccess.CHANNEL_BLOCKED
+        else -> ReminderAccess.ALLOWED
+    }
+
+    fun refreshAccess() {
+        val current = readAccess()
+        if (access.value == current) return
+        access.value = current
+        graph.scope.launch { reschedule() }
+    }
 
     private val livePresenter by lazy { LiveUpdatePresenter(context) }
     private val standardPresenter by lazy { StandardNotificationPresenter(context) }
@@ -63,6 +86,8 @@ class ReminderScheduler(
     suspend fun reschedule(): Boolean = lock.withLock {
         val settings = graph.settings.current()
         val channel = presenter(settings)
+        val permission = readAccess()
+        access.value = permission
         if (!settings.remindersEnabled) {
             channel.clear()
             cancelAlarm()
@@ -75,7 +100,8 @@ class ReminderScheduler(
         val active = ReminderPlanner.activeReminderAt(resolver, now)
         val exact = canScheduleExact()
         val punctual = settings.canRefreshOnTime(exact)
-        if (active != null) {
+        val showing = active != null && permission == ReminderAccess.ALLOWED
+        if (showing) {
             channel.show(active, now, punctual)
         } else {
             channel.clear()
@@ -89,13 +115,14 @@ class ReminderScheduler(
             upcomingShowAt = if (active == null) ReminderPlanner.nextWakeUp(resolver, now)?.showAt else null,
             punctual = punctual,
             liveUpdate = channel is LiveUpdatePresenter,
+            access = permission,
         )
         if (wake != null) {
             scheduleAlarm(wake.at, punctual = wake.punctual, exact = exact, classStarts = wake.at == active?.hideAt)
         } else {
             cancelAlarm()
         }
-        active != null
+        showing
     }
 
     /**
@@ -192,9 +219,10 @@ internal fun nextWake(
     upcomingShowAt: LocalDateTime?,
     punctual: Boolean,
     liveUpdate: Boolean = true,
+    access: ReminderAccess = ReminderAccess.ALLOWED,
 ): Wake? {
     val at = when {
-        activeHideAt != null && !liveUpdate -> activeHideAt
+        activeHideAt != null && (!liveUpdate || access != ReminderAccess.ALLOWED) -> activeHideAt
         activeHideAt != null -> {
             val refreshAt = if (punctual) {
                 now.truncatedTo(ChronoUnit.MINUTES).plusMinutes(REFRESH_PUNCTUAL_MINUTES)
@@ -213,6 +241,12 @@ private const val EXTRA_CLASS_STARTS = "classStarts"
 /** 闹钟到点：重新算一遍，该显示显示、该清掉清掉，并排下一次。 */
 class ReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        when (intent.action) {
+            null, NotificationManager.ACTION_APP_BLOCK_STATE_CHANGED -> Unit
+            NotificationManager.ACTION_NOTIFICATION_CHANNEL_BLOCK_STATE_CHANGED ->
+                if (intent.getStringExtra(NotificationManager.EXTRA_NOTIFICATION_CHANNEL_ID) != CadenceApp.CHANNEL_REMINDER) return
+            else -> return
+        }
         val pending = goAsync()
         val graph = context.graph
         CoroutineScope(Dispatchers.Default).launch {

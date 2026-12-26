@@ -265,12 +265,25 @@ class ActiveSessionResolver(val schedule: Schedule) {
      */
     fun agendaDayAt(at: LocalDateTime): LocalDate = agendaAt(at).first
 
-    fun agendaAt(at: LocalDateTime): Pair<LocalDate, List<ScheduledClass>> {
+    fun agendaAt(at: LocalDateTime, maxRows: Int = Int.MAX_VALUE): Pair<LocalDate, List<ScheduledClass>> {
+        require(maxRows > 0)
         val today = at.toLocalDate()
         val classes = classesOn(today)
-        if (classes.any { it.end.isAfter(at) }) return today to classes
+        if (classes.any { it.end.isAfter(at) }) {
+            if (classes.size <= maxRows) return today to classes
+            // 按开始时间排列的课可能彼此重叠，优先移除已经结束的课程。
+            var excess = classes.size - maxRows
+            val rows = classes.asSequence().filter { item ->
+                if (excess > 0 && !item.end.isAfter(at)) {
+                    excess--
+                    false
+                } else true
+            }.take(maxRows).toList()
+            return today to rows
+        }
         val tomorrow = today.plusDays(1)
-        return tomorrow to classesOn(tomorrow)
+        val next = classesOn(tomorrow)
+        return tomorrow to if (next.size > maxRows) next.take(maxRows) else next
     }
 
     private fun toScheduledClass(session: EffectiveSession, date: LocalDate, week: Int): ScheduledClass? {

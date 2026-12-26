@@ -18,7 +18,6 @@ import click.erikaalk.cadence.domain.PLAN_ORDER
 import click.erikaalk.cadence.domain.PlanText
 import click.erikaalk.cadence.domain.calendarDaysBetween
 import click.erikaalk.cadence.domain.classesBetween
-import click.erikaalk.cadence.domain.eventSlot
 import click.erikaalk.cadence.domain.planPeriods
 import click.erikaalk.cadence.model.PlanDraft
 import kotlinx.coroutines.runBlocking
@@ -68,7 +67,9 @@ class ScheduleShareProvider : ContentProvider() {
             "from/to 要是毫秒时间戳，跨度不超过 8 天"
         }
         val zone = ZoneId.systemDefault()
-        val resolver = runBlocking { graph().repository.currentResolver() }
+        val repository = graph().repository
+        val resolver = if (path == PATH_DAYS) repository.calendarResolver(null)
+            else runBlocking { repository.currentResolver() }
         val start = LocalDateTime.ofInstant(Instant.ofEpochMilli(from), zone)
         val end = LocalDateTime.ofInstant(Instant.ofEpochMilli(to), zone)
         return if (path == PATH_DAYS) days(resolver, start, end) else classes(resolver, start, end, zone)
@@ -117,9 +118,9 @@ class ScheduleShareProvider : ContentProvider() {
         val graph = graph()
         val cursor = MatrixCursor(PLAN_COLUMNS)
         runBlocking {
-            val resolver = graph.repository.currentResolver()
-            val overdue = if (uri.getQueryParameter("overdue") == "1") graph.plans.openBefore(from) else emptyList()
-            for (plan in (overdue + graph.plans.between(from, to)).sortedWith(PLAN_ORDER)) {
+            val (semester, items) = graph.plans.window(from, to, uri.getQueryParameter("overdue") == "1")
+            val resolver = graph.repository.calendarResolver(semester)
+            for (plan in items.sortedWith(PLAN_ORDER)) {
                 val periods = resolver.planPeriods(plan)
                 cursor.addRow(arrayOf<Any?>(
                     plan.id.removePrefix(own),
@@ -184,11 +185,12 @@ class ScheduleShareProvider : ContentProvider() {
         val zone = ZoneId.systemDefault()
         val graph = graph()
         return runBlocking {
-            val slot = graph.repository.currentResolver().eventSlot(
+            val written = graph.repository.putExternalEvent(
+                app, externalId, title, location,
                 LocalDateTime.ofInstant(Instant.ofEpochMilli(start), zone),
                 LocalDateTime.ofInstant(Instant.ofEpochMilli(end), zone),
-            ) ?: return@runBlocking null
-            graph.repository.putExternalEvent(app, externalId, title, location, slot)
+            )
+            if (!written) return@runBlocking null
             graph.postCommit.onScheduleChanged()
             uri.buildUpon().appendPath(externalId).build()
         }
@@ -209,8 +211,7 @@ class ScheduleShareProvider : ContentProvider() {
         val graph = graph()
         return runBlocking {
             // 旧版的数据先并好：没删到的话课表也可能因为合并变了，照样要走后处理（不变量 10）
-            val merged = graph.repository.mergeExternalEvents()
-            val deleted = graph.repository.deleteExternalEvent(app, externalId)
+            val (merged, deleted) = graph.repository.deleteExternalEvent(app, externalId)
             if (merged || deleted) graph.postCommit.onScheduleChanged()
             if (deleted) 1 else 0
         }

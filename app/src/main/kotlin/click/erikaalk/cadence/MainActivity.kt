@@ -24,7 +24,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import click.erikaalk.cadence.model.AuthState
 import click.erikaalk.cadence.ui.login.LoginActivity
 import click.erikaalk.cadence.ui.settings.CampusCardScreen
@@ -56,16 +58,20 @@ import click.erikaalk.coloroskit.components.CoSnackBarHost
 import click.erikaalk.coloroskit.components.CoSnackBarState
 import click.erikaalk.coloroskit.tokens.CoTokens
 
+internal class NavigationViewModel : ViewModel() {
+    val page = mutableStateOf<SubPage?>(null)
+}
+
 /** 主界面使用课表、校园卡和设置三个底栏页面。 */
 class MainActivity : ComponentActivity() {
 
     private val notificationPermission =
-        registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { graph.reminders.refreshAccess() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        requestNotificationPermissionIfNeeded()
+        if (savedInstanceState == null) requestNotificationPermissionIfNeeded()
         setContent {
             CadenceTheme {
                 CadenceRoot()
@@ -77,6 +83,11 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         ForegroundSync.trigger(this)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        graph.reminders.refreshAccess()
     }
 
     private fun requestNotificationPermissionIfNeeded() {
@@ -107,10 +118,10 @@ private enum class RootDialog { CurrentWeek, Semester }
 private fun CadenceRoot() {
     val context = LocalContext.current
     val graph = context.graph
-    val sources by graph.repository.observeSources().collectAsStateWithLifecycle(initialValue = emptyList())
+    val sources by graph.uiSources.collectAsStateWithLifecycle()
     val cardSource = sources.firstOrNull { graph.registry[it.providerId]?.campusCard != null }
     var tab by rememberSaveable { mutableStateOf(Tab.Timetable) }
-    var page by remember { mutableStateOf<SubPage?>(null) }
+    var page by viewModel<NavigationViewModel>().page
     var rootDialog by remember { mutableStateOf<RootDialog?>(null) }
     val snackState = remember { CoSnackBarState() }
     val rootScope = rememberCoroutineScope()
@@ -167,7 +178,7 @@ private fun CadenceRoot() {
                     is SubPage.CardTransactions -> click.erikaalk.cadence.ui.settings.CampusTransactionsScreen(shown.sourceId, back)
                     SubPage.Reminders -> RemindersScreen(onBack = back)
                     SubPage.Couple -> CoupleScreen(onBack = back)
-                    SubPage.ManualCourse -> ManualCourseEditor(onDone = back)
+                    is SubPage.ManualCourse -> ManualCourseEditor(shown, onDone = back)
                     SubPage.HiddenCourses -> HiddenCoursesScreen(onBack = back)
                 }
             }

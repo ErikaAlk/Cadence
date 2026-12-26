@@ -71,6 +71,26 @@ class PlanRepositoryTest {
     }
 
     @Test
+    fun `打开面板后外部改期直接保存保留新日期和编辑权限`() = runTest {
+        write(PlanWrite.Put("p1", evening))
+        val moved = evening.copy(date = monday.plusDays(1))
+        write(PlanWrite.Put("p1", moved))
+        plans.edit(id, evening, original = evening)
+        assertEquals(moved, item().draft)
+        assertFalse(item().edited)
+    }
+
+    @Test
+    fun `只修改备注时保留外部更新的时间和标题`() = runTest {
+        write(PlanWrite.Put("p1", evening))
+        val moved = PlanDraft("今天复习", null, monday.plusDays(1))
+        write(PlanWrite.Put("p1", moved))
+        plans.edit(id, evening.copy(note = "第四章"), original = evening)
+        assertEquals(moved.copy(note = "第四章"), item().draft)
+        assertTrue(item().edited)
+    }
+
+    @Test
     fun `当天待办没有时间，存取都还是没有时间`() = runTest {
         write(PlanWrite.Put("p1", PlanDraft("交报告", null, monday)))
 
@@ -229,7 +249,17 @@ class PlanRepositoryTest {
     }
 
     @Test
-    fun `按日期取：包含开头不包含结尾，之前没做完的单独取`() = runTest {
+    fun `逾期计划移到今天查询只出现一次`() = runTest {
+        write(PlanWrite.Put("p1", evening.copy(date = monday.minusDays(1))))
+        suspend fun read() = plans.window(monday, monday.plusDays(1), true).second
+        assertEquals(listOf(id), read().map { it.id })
+        write(PlanWrite.Put("p1", evening))
+        val items = read()
+        assertEquals(listOf(id), items.map { it.id })
+    }
+
+    @Test
+    fun `按日期取包含开头不包含结尾且可同时读取未完成的逾期计划`() = runTest {
         write(
             PlanWrite.Put("before", evening.copy(date = monday.minusDays(1))),
             PlanWrite.Put("start", evening),
@@ -241,7 +271,7 @@ class PlanRepositoryTest {
 
         fun ids(items: List<PlanItem>) = items.map { it.id.removePrefix(PlanRepository.externalId(app, "")) }.toSet()
         assertEquals(setOf("start", "last"), ids(plans.between(monday, monday.plusDays(7))))
-        assertEquals(setOf("before"), ids(plans.openBefore(monday)))
+        assertEquals(setOf("before", "start", "last"), ids(plans.window(monday, monday.plusDays(7), true).second))
     }
 
     @Test
