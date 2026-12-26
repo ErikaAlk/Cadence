@@ -52,6 +52,11 @@ class ScheduleBackupTest {
     private lateinit var repo: ScheduleRepository
     private lateinit var backup: ScheduleBackup
 
+    private suspend fun ScheduleBackup.export(): String =
+        java.io.StringWriter().also { exportTo(it) }.toString()
+
+    private suspend fun ScheduleBackup.import(json: String) = prepareImport(json.reader()).use { restore(it) }
+
     private val app = "top.shijian.app"
     private val week7 = externalSessionId(app, "task-1")
     private val week8 = externalSessionId(app, "task-2")
@@ -61,7 +66,7 @@ class ScheduleBackupTest {
         db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), CadenceDatabase::class.java).build()
         val periods = PeriodSchedule("p", "作息", (1..12).map { PeriodDefinition(it, LocalTime.of(7 + it, 0), LocalTime.of(7 + it, 45)) })
         repo = ScheduleRepository(db, periods, emptyMap())
-        backup = ScheduleBackup(db, repo)
+        backup = ScheduleBackup(db, repo, ApplicationProvider.getApplicationContext<android.content.Context>().cacheDir)
     }
 
     @AfterTest
@@ -128,6 +133,128 @@ class ScheduleBackupTest {
     private val monday = LocalDate.of(2026, 11, 9)
 
     private fun allPlans() = PlanRepository(db).observeAll()
+
+    @Test
+    fun `文件跨页导出后按依赖顺序恢复并保留单次安排的备注`() = runTest {
+        seedLocal()
+        val course = db.courses().byId("c1")!!
+        val session = db.sessions().byId("s1")!!
+        val local = db.overrides().bySession("s1")!!
+        val range = 2..140
+        db.courses().upsert(range.map { course.copy(id = "c$it") })
+        db.sessions().upsert(range.map { session.copy(id = "s$it", courseId = "c$it", note = "备注$it") })
+        range.forEach { db.overrides().upsert(local.copy(sessionId = "s$it")) }
+        PlanRepository(db).add(PlanDraft("计划", null, monday))
+        val plan = db.plans().getAll().single()
+        db.plans().upsert(range.map { plan.copy(id = "p$it", title = "计划$it") })
+        val dir = ApplicationProvider.getApplicationContext<android.content.Context>().cacheDir
+        val path = java.io.File.createTempFile("schedule-", ".json", dir)
+        try {
+            path.bufferedWriter().use { backup.exportTo(it) }
+            path.bufferedReader().use { reader ->
+                backup.prepareImport(reader).use { prepared ->
+                    db.courses().deleteAll()
+                    db.plans().deleteAll()
+                    backup.restore(prepared)
+                }
+            }
+        } finally {
+            path.delete()
+        }
+        assertEquals(140, db.courses().getAll().size)
+        assertEquals(140, db.sessions().getAll().size)
+        assertEquals(140, db.overrides().getAll().size)
+        assertEquals(140, db.plans().getAll().size)
+        assertEquals("备注140", db.sessions().byId("s140")?.note)
+        assertEquals("计划140", db.plans().byId("p140")?.title)
+    }
+
+    @Test
+    fun `并行准备的文件互不覆盖且顶层字段可以任意排序`() = runTest {
+        val root = JSONObject(file(overrides = """[{"sessionId":"s2","location":"新教室"}]"""))
+        val reordered = """
+            {"overrides":${root.getJSONArray("overrides")},"sessions":${root.getJSONArray("sessions")},
+             "扩展":{"extra":[1,2,3]},"courses":${root.getJSONArray("courses")},"version":1}
+        """.trimIndent()
+        backup.prepareImport(reordered.reader()).use { first ->
+            backup.prepareImport(file().reader()).use { second ->
+                backup.restore(second)
+                assertEquals(null, db.overrides().bySession("s2"))
+                backup.restore(first)
+                assertEquals("新教室", db.overrides().bySession("s2")?.location)
+            }
+        }
+    }
+
+    @Test
+    fun `课程和覆盖的重复字段及标量中的嵌套对象不能替换课表`() = runTest {
+        for (invalid in listOf(
+            file().replace(""""id": "c2"""", """"id":"c3","id":"c2""""),
+            file(overrides = """[{"sessionId":"s2","seen":{"teacher":"甲","teacher":"乙"}}]"""),
+            file(overrides = """[{"sessionId":"s2","seen":{"teacher":{"name":"甲"}}}]"""),
+            file().replace(""""officialName": "线性代数"""", """"officialName":["线性代数"]"""),
+        )) {
+            assertRejectedAndUntouched<JSONException>(invalid)
+        }
+    }
+
+    @Test
+    fun `单条异常长文本在准备阶段被拒绝`() = runTest {
+        val prefix = """{"courses":[{"id":"c2","officialName":" """
+        val data = prefix + "x".repeat(16 * 1024 * 1024) + """"}],"sessions":[],"overrides":[],"version":1}"""
+        assertFailsWith<JSONException> { backup.prepareImport(data.reader()).use {} }
+    }
+
+    @Test
+    fun `超长扩展字段名不能累计占用内存`() = runTest {
+        val data = file().replaceFirst("{", "{\"" + "x".repeat(257) + "\":true,")
+        assertFailsWith<JSONException> { backup.prepareImport(data.reader()).use {} }
+    }
+
+    @Test
+    fun `保留长备注并跳过扩展字段的嵌套列表`() = runTest {
+        val note = "一二三四".repeat(32 * 1024)
+        val extra = "[1,2,3],".repeat(20_000) + "[]"
+        val data = file().replace(""""note": null""", """"note":"$note","extra":[$extra]""")
+        backup.import(data)
+        assertEquals(note, db.courses().byId("c2")?.note)
+    }
+
+    @Test
+    fun `主动清空的教师和教室导入后仍然为空`() = runTest {
+        seedLocal()
+        repo.setOverride(SessionOverride("s1", teacher = "", location = ""))
+        backup.import(backup.export())
+        val restored = repo.currentSchedule().sessions.single()
+        assertEquals("", restored.teacher)
+        assertEquals("", restored.location)
+        assertEquals("张老师", restored.override?.seen?.teacher)
+    }
+
+    @Test
+    fun `准备备份前已经取消的线程不会写入数据`() = runTest {
+        seedLocal()
+        val reader = file().reader()
+        val cancelled = java.util.concurrent.FutureTask {
+            Thread.currentThread().interrupt()
+            assertFailsWith<java.io.InterruptedIOException> { backup.prepareImport(reader).use {} }
+        }
+        Thread(cancelled).start()
+        cancelled.get()
+        assertEquals("数据结构", db.courses().byId("c1")?.officialName)
+    }
+
+    @Test
+    fun `重复字段或尾部损坏不会替换本地课表且清理暂存数据`() = runTest {
+        seedLocal()
+        val dir = ApplicationProvider.getApplicationContext<android.content.Context>().cacheDir
+        val before = dir.listFiles()!!.toSet()
+        for (invalid in listOf(file() + "{}", file().dropLast(1), file().dropLast(1) + ""","version":1}""")) {
+            assertFailsWith<Exception> { backup.import(invalid) }
+            assertEquals(before, dir.listFiles()!!.toSet())
+            assertEquals("数据结构", db.courses().byId("c1")?.officialName)
+        }
+    }
 
     @Test
     fun `旧版手动课程保留超出当前作息的节次并能再次导入`() = runTest {

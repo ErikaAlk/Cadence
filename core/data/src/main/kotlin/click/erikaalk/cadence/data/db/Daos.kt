@@ -20,6 +20,12 @@ interface CourseDao {
     @Query("SELECT * FROM course")
     suspend fun getAll(): List<CourseEntity>
 
+    @Query("SELECT * FROM course WHERE id > :after ORDER BY id LIMIT :limit")
+    suspend fun backupPage(after: String, limit: Int): List<CourseEntity>
+
+    @Query("DELETE FROM course")
+    suspend fun deleteAll()
+
     @Query("SELECT * FROM course WHERE id = :id")
     suspend fun byId(id: String): CourseEntity?
 
@@ -27,12 +33,19 @@ interface CourseDao {
     @Query("""
         SELECT c.* FROM course c JOIN session s ON s.id = c.id AND s.courseId = c.id
         WHERE c.sourceId = :sourceId AND substr(c.id, 1, length(:prefix)) = :prefix
+          AND instr(substr(c.id, length(:prefix) + 1), ':') > 1
+        ORDER BY substr(c.id, length(:prefix) + 1, instr(substr(c.id, length(:prefix) + 1), ':') - 1),
+                 c.officialName, c.createdAt, c.id
+        LIMIT 128
     """)
     suspend fun legacyEvents(sourceId: String, prefix: String): List<CourseEntity>
 
     /** 只用来写新行。改已有的行用 [update]：REPLACE 先删后插，这门课的上课安排连同本地覆盖会被级联删掉。 */
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(courses: List<CourseEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertRestored(course: CourseEntity): Long
 
     @Update
     suspend fun update(course: CourseEntity)
@@ -49,6 +62,9 @@ interface SessionDao {
     @Query("SELECT * FROM session")
     suspend fun getAll(): List<SessionEntity>
 
+    @Query("SELECT * FROM session WHERE id > :after ORDER BY id LIMIT :limit")
+    suspend fun backupPage(after: String, limit: Int): List<SessionEntity>
+
     @Query("SELECT * FROM session WHERE courseId = :courseId")
     suspend fun byCourse(courseId: String): List<SessionEntity>
 
@@ -59,12 +75,15 @@ interface SessionDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(sessions: List<SessionEntity>)
 
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertRestored(session: SessionEntity): Long
+
     /** 原地改一行。upsert 是 REPLACE（先删后插），会把这次上课安排的本地覆盖级联删掉。 */
     @Update
     suspend fun update(session: SessionEntity)
 
-    @Query("SELECT * FROM session WHERE courseId IN (:courseIds)")
-    suspend fun byCourses(courseIds: List<String>): List<SessionEntity>
+    @Query("UPDATE session SET courseId = :target WHERE courseId IN (:courseIds)")
+    suspend fun moveLegacyEvents(courseIds: List<String>, target: String)
 
     @Query("DELETE FROM session WHERE id IN (:ids)")
     suspend fun deleteByIds(ids: List<String>)
@@ -78,11 +97,17 @@ interface OverrideDao {
     @Query("SELECT * FROM session_override")
     suspend fun getAll(): List<OverrideEntity>
 
+    @Query("SELECT * FROM session_override WHERE sessionId > :after ORDER BY sessionId LIMIT :limit")
+    suspend fun backupPage(after: String, limit: Int): List<OverrideEntity>
+
     @Query("SELECT * FROM session_override WHERE sessionId = :sessionId")
     suspend fun bySession(sessionId: String): OverrideEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(override: OverrideEntity)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertRestored(override: OverrideEntity): Long
 
     @Query("DELETE FROM session_override WHERE sessionId = :sessionId")
     suspend fun delete(sessionId: String)
@@ -144,6 +169,9 @@ interface PlanDao {
     @Query("SELECT * FROM plan_item")
     suspend fun getAll(): List<PlanEntity>
 
+    @Query("SELECT * FROM plan_item WHERE id > :after ORDER BY id LIMIT :limit")
+    suspend fun backupPage(after: String, limit: Int): List<PlanEntity>
+
     @Query("SELECT * FROM plan_item WHERE epochDay >= :from AND epochDay < :until")
     suspend fun between(from: Long, until: Long): List<PlanEntity>
 
@@ -156,6 +184,9 @@ interface PlanDao {
     /** 这张表没有子表，REPLACE 不会级联删掉什么。 */
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(plans: List<PlanEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertRestored(plan: PlanEntity): Long
 
     @Query("DELETE FROM plan_item WHERE id = :id")
     suspend fun delete(id: String)

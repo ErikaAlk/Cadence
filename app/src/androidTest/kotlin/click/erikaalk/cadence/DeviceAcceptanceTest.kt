@@ -1,0 +1,90 @@
+package click.erikaalk.cadence
+
+import android.app.Notification
+import android.app.NotificationManager
+import android.net.Uri
+import android.os.Build
+import androidx.room.Room
+import androidx.test.platform.app.InstrumentationRegistry
+import click.erikaalk.cadence.data.ScheduleBackup
+import click.erikaalk.cadence.data.ScheduleRepository
+import click.erikaalk.cadence.data.db.CadenceDatabase
+import click.erikaalk.cadence.domain.ReminderPlanner
+import click.erikaalk.cadence.reminder.LiveUpdatePresenter
+import click.erikaalk.cadence.reminder.REMINDER_NOTIFICATION_ID
+import click.erikaalk.cadence.ui.settings.exportBackup
+import click.erikaalk.cadence.ui.settings.readDocument
+import java.io.File
+import java.time.LocalDateTime
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+
+class DeviceAcceptanceTest {
+    private val context = InstrumentationRegistry.getInstrumentation().targetContext
+    private val graph get() = context.graph
+
+    @Test
+    fun restoreIntoSeparateDatabase() = runBlocking {
+        val files = context.contentResolver
+        val original = File.createTempFile("original-", ".json", context.cacheDir)
+        val restored = File.createTempFile("restored-", ".json", context.cacheDir)
+        val db = Room.inMemoryDatabaseBuilder(context, CadenceDatabase::class.java).build()
+        try {
+            val periods = graph.registry.all.mapNotNull { provider ->
+                provider.defaultPeriodSchedule()?.let { provider.metadata.providerId to it }
+            }.toMap()
+            val repo = ScheduleRepository(db, graph.defaultPeriods, periods)
+            graph.repository.activeSemester()?.let { repo.setActiveSemester(it) }
+            val backup = ScheduleBackup(db, repo, context.cacheDir)
+            files.exportBackup(Uri.fromFile(original), context.cacheDir, graph.backup)
+            files.readDocument(Uri.fromFile(original)) { backup.prepareImport(it) }.use { backup.restore(it) }
+            files.exportBackup(Uri.fromFile(restored), context.cacheDir, backup)
+            assertTrue(original.length() > 0 && original.length() == restored.length())
+            original.inputStream().buffered().use { a ->
+                restored.inputStream().buffered().use { b ->
+                    while (true) {
+                        val byte = a.read()
+                        assertTrue(byte == b.read())
+                        if (byte < 0) break
+                    }
+                }
+            }
+        } finally {
+            db.close()
+            original.delete()
+            restored.delete()
+        }
+    }
+
+    /** 需要显式指定 live 参数。只发送设备当前课表的下一次提醒，保留正在显示的提醒。 */
+    @Test
+    fun promotedReminder() = runBlocking {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("live") == "true")
+        assumeTrue(Build.VERSION.SDK_INT >= 36)
+        val presenter = LiveUpdatePresenter(context)
+        assertTrue(presenter.isAvailable())
+        val manager = context.getSystemService(NotificationManager::class.java)
+        fun active() = manager.activeNotifications.firstOrNull { it.id == REMINDER_NOTIFICATION_ID }
+        val now = LocalDateTime.now()
+        val resolver = graph.repository.currentResolver()
+        val existing = active()
+        try {
+            if (existing == null) {
+                val plan = checkNotNull(ReminderPlanner.nextWakeUp(resolver, now)) { "当前学期没有后续课程" }
+                presenter.show(plan, now, graph.reminders.canScheduleExact())
+            }
+            withTimeout(8000) {
+                while ((active()?.notification?.flags ?: 0) and Notification.FLAG_PROMOTED_ONGOING == 0) delay(100)
+            }
+        } finally {
+            if (existing == null) {
+                presenter.clear()
+                graph.reminders.reschedule()
+            }
+        }
+    }
+}

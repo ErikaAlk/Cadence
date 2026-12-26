@@ -231,6 +231,26 @@ class ExternalEventsTest {
     }
 
     @Test
+    fun `同一组旧活动超过一千次也保留后续批次的显示设置和上课覆盖`() = runTest {
+        seedOldFormat()
+        val template = db.courses().byId(week7)!!
+        val session = db.sessions().byId(week7)!!
+        val records = (1..1050).map { n ->
+            template.copy(
+                id = externalSessionId(app, "extra$n"), createdAt = n.toLong(), updatedAt = n.toLong(),
+                hidden = true, displayName = null, note = null,
+            )
+        }
+        db.courses().upsert(records)
+        db.sessions().upsert(records.map { session.copy(id = it.id, courseId = it.id) })
+        assertTrue(repo.mergeExternalEvents())
+        assertMergedSettings()
+        assertEquals(1052, sessionsOf(group).size)
+        assertEquals("A101", db.overrides().bySession(week8)?.location)
+        assertFalse(repo.mergeExternalEvents())
+    }
+
+    @Test
     fun `旧版一次一门课的数据启动时并起来`() = runTest {
         seedOldFormat()
 

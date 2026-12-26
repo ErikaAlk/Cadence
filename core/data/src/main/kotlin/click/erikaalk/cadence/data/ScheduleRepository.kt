@@ -286,32 +286,35 @@ class ScheduleRepository(
 
     /** [mergeExternalEvents] 的本体，在调用方的事务里跑。 */
     private suspend fun mergePerEventCourses(): Boolean {
-        val perEvent = db.courses().legacyEvents(Course.SOURCE_MANUAL, EXTERNAL_PREFIX).map { it.toModel() }
-        if (perEvent.isEmpty()) return false
-        // 旧课的 ID 是「ext:应用包名:外部 ID」，包名里没有冒号。不从 sourceCourseId 取：导入的文件里它可能是空的
-        perEvent.groupBy { it.id.removePrefix(EXTERNAL_PREFIX).substringBefore(':') to it.officialName }.forEach { (key, members) ->
-            val (app, title) = key
-            val courseId = externalCourseId(app, title)
-            val ordered = members.sortedWith(compareBy({ it.createdAt }, { it.id }))
-            if (db.courses().byId(courseId) == null) {
-                db.courses().upsert(listOf(Course(
-                    id = courseId,
-                    sourceId = Course.SOURCE_MANUAL,
-                    sourceCourseId = "$app#$title",
-                    officialName = title,
-                    displayName = ordered.firstNotNullOfOrNull { it.displayName },
-                    colorIndex = ordered.first().colorIndex,
-                    note = ordered.firstNotNullOfOrNull { it.note },
-                    hidden = ordered.all { it.hidden },
-                    createdAt = ordered.first().createdAt,
-                    updatedAt = ordered.maxOf { it.updatedAt },
-                ).toEntity()))
+        var changed = false
+        var merging: String? = null
+        while (true) {
+            // 查询已按应用、课程名、创建时间、ID 排序。同一组跨页时，接着补全本次新建的课程。
+            val page = db.courses().legacyEvents(Course.SOURCE_MANUAL, EXTERNAL_PREFIX)
+            if (page.isEmpty()) return changed
+            val groups = page.groupBy { it.id.removePrefix(EXTERNAL_PREFIX).substringBefore(':') to it.officialName }
+            for ((key, members) in groups) {
+                val (app, title) = key
+                val courseId = externalCourseId(app, title)
+                val existing = db.courses().byId(courseId)
+                if (existing == null || merging == courseId) {
+                    val group = (existing ?: members.first()).copy(
+                        id = courseId,
+                        sourceCourseId = "$app#$title",
+                        displayName = existing?.displayName ?: members.firstNotNullOfOrNull { it.displayName },
+                        note = existing?.note ?: members.firstNotNullOfOrNull { it.note },
+                        hidden = existing?.hidden != false && members.all { it.hidden },
+                        updatedAt = maxOf(existing?.updatedAt ?: Long.MIN_VALUE, members.maxOf { it.updatedAt }),
+                    )
+                    if (existing == null) db.courses().upsert(listOf(group)) else db.courses().update(group)
+                    merging = courseId
+                }
+                val ids = members.map { it.id }
+                db.sessions().moveLegacyEvents(ids, courseId)
+                db.courses().deleteByIds(ids)
+                changed = true
             }
-            val ids = members.map { it.id }.toSet()
-            db.sessions().byCourses(ids.toList()).forEach { db.sessions().update(it.copy(courseId = courseId)) }
-            db.courses().deleteByIds(ids.toList())
         }
-        return true
     }
 
     private suspend fun deleteIfEmpty(courseId: String) {

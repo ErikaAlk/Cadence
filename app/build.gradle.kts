@@ -16,6 +16,7 @@ android {
         targetSdk = 36
         versionCode = 35
         versionName = "0.3.1"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     buildTypes {
@@ -77,4 +78,7 @@ dependencies {
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlin.test.junit)
+    androidTestImplementation(libs.junit)
+    androidTestImplementation(libs.androidx.room.runtime)
+    androidTestImplementation("androidx.test:runner:1.7.0")
 }
