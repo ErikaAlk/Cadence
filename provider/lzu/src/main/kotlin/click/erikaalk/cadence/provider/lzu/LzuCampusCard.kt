@@ -297,7 +297,8 @@ class LzuCampusCard(private val mobile: LzuMobile) : CampusCardAdapter {
                 val name = rechargeChannelName(channel) ?: return mobileParseFailure("学校返回未支持的支付渠道")
                 val child = when (val value = row["ChildChannelId"]) {
                     null, JsonNull -> ""
-                    is JsonPrimitive -> value.content
+                    is JsonPrimitive -> if (value.isString || value.longOrNull != null) value.content
+                        else return mobileParseFailure("学校支付子渠道编号无效")
                     else -> return mobileParseFailure("学校支付子渠道编号无效")
                 }
                 CampusRechargeChannel("$channel:$child", name)

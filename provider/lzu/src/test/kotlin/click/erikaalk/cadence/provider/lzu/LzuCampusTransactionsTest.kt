@@ -48,7 +48,12 @@ class LzuCampusTransactionsTest {
         fun channels(table: String) = LzuCampusCard.parseChannels(
             kotlinx.serialization.json.Json.parseToJsonElement("""{"Code":1,"Table":$table}""") as kotlinx.serialization.json.JsonObject
         )
-        for (table in listOf("[null]", """{"PayChannelId":{}}""", """{"PayChannelId":"000001","ChildChannelId":[]}""")) {
+        for (table in listOf(
+            "[null]", """{"PayChannelId":{}}""",
+            """{"PayChannelId":"000001","ChildChannelId":[]}""",
+            """{"PayChannelId":"000001","ChildChannelId":true}""",
+            """{"PayChannelId":"000001","ChildChannelId":1.5}""",
+        )) {
             assertIs<ProviderResult.Failure>(channels(table))
         }
         assertIs<ProviderResult.Success<*>>(channels("""[{"PayChannelId":"000001"}]"""))
