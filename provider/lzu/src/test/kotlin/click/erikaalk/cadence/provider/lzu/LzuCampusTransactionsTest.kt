@@ -26,6 +26,10 @@ class LzuCampusTransactionsTest {
         assertEquals("", order["ChildChannelId"])
     }
 
+    @Test fun `学校新增未知支付渠道时不给出可选支付名称`() {
+        kotlin.test.assertNull(LzuCampusCard.rechargeChannelName("999999"))
+    }
+
     @Test fun `学校商户区分餐饮直饮水和浴室`() {
         for (merchant in listOf("芝兰苑一楼", "紫芝苑三楼", "玉树苑二楼", "综合体二楼")) assertEquals("DINING", LzuCampusCard.merchantKind(merchant))
         assertEquals("WATER", LzuCampusCard.merchantKind("后勤直饮水机"))

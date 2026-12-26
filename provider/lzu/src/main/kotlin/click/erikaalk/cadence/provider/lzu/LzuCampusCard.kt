@@ -178,8 +178,9 @@ class LzuCampusCard(private val mobile: LzuMobile) : CampusCardAdapter {
             val rows = when (table) { is JsonArray -> table; is JsonObject -> listOf(table); else -> emptyList() }
             channels = rows.map { item ->
                 val row = item.jsonObject
-                val channel = row.text("PayChannelId")
-                CampusRechargeChannel(channel + ":" + row["ChildChannelId"]?.jsonPrimitive?.content.orEmpty(), rechargeChannelName(channel))
+                val channel = row["PayChannelId"]?.jsonPrimitive?.content ?: return mobileParseFailure("学校支付渠道缺少编号")
+                val name = rechargeChannelName(channel) ?: return mobileParseFailure("学校返回未支持的支付渠道")
+                CampusRechargeChannel(channel + ":" + row["ChildChannelId"]?.jsonPrimitive?.content.orEmpty(), name)
             }
         } else {
             val channelsDoc = xml(channelsBody)
@@ -187,7 +188,8 @@ class LzuCampusCard(private val mobile: LzuMobile) : CampusCardAdapter {
             val values = mutableListOf<CampusRechargeChannel>()
             for (row in channelsDoc.select("EasyTong > Table")) {
                 val channel = row.selectFirst("PayChannelId")?.text() ?: return mobileParseFailure("学校支付渠道缺少编号")
-                values += CampusRechargeChannel(channel + ":" + row.selectFirst("ChildChannelId")?.text().orEmpty(), rechargeChannelName(channel))
+                val name = rechargeChannelName(channel) ?: return mobileParseFailure("学校返回未支持的支付渠道")
+                values += CampusRechargeChannel(channel + ":" + row.selectFirst("ChildChannelId")?.text().orEmpty(), name)
             }
             channels = values
         }
@@ -298,7 +300,7 @@ class LzuCampusCard(private val mobile: LzuMobile) : CampusCardAdapter {
         }
 
         // 渠道编号与名称来自学校公开 static/config.js。
-        internal fun rechargeChannelName(id: String): String = when (id) {
+        internal fun rechargeChannelName(id: String): String? = when (id) {
             "000001" -> "支付宝"
             "000002" -> "微信"
             "000004" -> "银联"
@@ -312,7 +314,7 @@ class LzuCampusCard(private val mobile: LzuMobile) : CampusCardAdapter {
             "000013" -> "银联商业服务"
             "000014" -> "工银融e联"
             "000015" -> "钉钉"
-            else -> error("学校返回未支持的支付渠道")
+            else -> null
         }
         private const val BASE = "http://app.lzu.edu.cn:8080/easytong_app"
         // 这是客户端展示期限，学校响应没有提供服务端有效期。
