@@ -130,9 +130,13 @@ class ScheduleRepository(
      * 存用户改过的覆盖。改了的那几项顺手记下教务现在的值（[OverrideConflicts.stamp]），
      * 之后教务再改那一项才算冲突。这节课已经被同步删掉了就什么都不做。
      */
-    suspend fun setOverride(override: SessionOverride) = db.withTransaction {
-        val remote = db.sessions().byId(override.sessionId)?.toModel() ?: return@withTransaction
-        val previous = db.overrides().bySession(override.sessionId)?.toModel()
+    suspend fun setOverride(override: SessionOverride) = setOverride(override.sessionId) { override }
+
+    suspend fun setOverride(sessionId: String, edit: (SessionOverride) -> SessionOverride) = db.withTransaction {
+        val remote = db.sessions().byId(sessionId)?.toModel() ?: return@withTransaction
+        val previous = db.overrides().bySession(sessionId)?.toModel()
+        val override = edit(previous ?: SessionOverride(sessionId))
+        require(override.sessionId == sessionId)
         override.weeks?.lastWeek()?.let { growTotalWeeks(it) }
         writeOverride(OverrideConflicts.stamp(previous, override, remote))
     }

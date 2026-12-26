@@ -325,6 +325,15 @@ class RemoteScheduleWriterTest {
     }
 
     @Test
+    fun `详情先后保存教室和教师保留两项修改`() = runTest {
+        val id = importWithOverride()
+        repo.setOverride(id) { it.copy(location = "D404") }
+        repo.setOverride(id) { it.copy(teacher = "周老师") }
+        assertEquals("D404", shownLocation())
+        assertEquals("周老师", override(id)?.teacher)
+    }
+
+    @Test
     fun `旧冲突不能确认新教室或删除后来修改的覆盖`() = runTest {
         val id = importWithOverride()
         sync(monday.copy(location = "B201"))
