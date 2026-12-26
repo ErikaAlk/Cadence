@@ -1,12 +1,14 @@
 package click.erikaalk.cadence.reminder
 
 import android.app.AlarmManager
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.util.Log
+import click.erikaalk.cadence.CadenceApp
 import click.erikaalk.cadence.CadenceGraph
 import click.erikaalk.cadence.MainActivity
 import click.erikaalk.cadence.data.CadenceSettings
@@ -14,12 +16,16 @@ import click.erikaalk.cadence.domain.ReminderPlanner
 import click.erikaalk.cadence.graph
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.temporal.ChronoUnit
+
+internal enum class ReminderAccess { ALLOWED, APP_BLOCKED, CHANNEL_BLOCKED }
 
 /**
  * 上课提醒的调度。
@@ -34,6 +40,23 @@ class ReminderScheduler(
 ) {
 
     private val alarms = context.getSystemService(AlarmManager::class.java)
+    private val notifications = context.getSystemService(NotificationManager::class.java)
+    private val access = MutableStateFlow(readAccess())
+    internal val notificationAccess = access.asStateFlow()
+
+    private fun readAccess(): ReminderAccess = when {
+        !notifications.areNotificationsEnabled() -> ReminderAccess.APP_BLOCKED
+        notifications.getNotificationChannel(CadenceApp.CHANNEL_REMINDER)?.importance == NotificationManager.IMPORTANCE_NONE ->
+            ReminderAccess.CHANNEL_BLOCKED
+        else -> ReminderAccess.ALLOWED
+    }
+
+    fun refreshAccess() {
+        val current = readAccess()
+        if (access.value == current) return
+        access.value = current
+        graph.scope.launch { reschedule() }
+    }
 
     private val livePresenter by lazy { LiveUpdatePresenter(context) }
     private val standardPresenter by lazy { StandardNotificationPresenter(context) }

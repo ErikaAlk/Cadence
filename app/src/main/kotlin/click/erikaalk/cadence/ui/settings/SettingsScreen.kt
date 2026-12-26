@@ -21,6 +21,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.glance.appwidget.GlanceAppWidgetManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import click.erikaalk.cadence.BuildConfig
+import click.erikaalk.cadence.reminder.ReminderAccess
 import click.erikaalk.cadence.data.CadenceSettings
 import click.erikaalk.cadence.data.OffWeekMode
 import click.erikaalk.cadence.data.ScheduleBackup
@@ -80,6 +81,7 @@ fun SettingsScreen(
     val sources by graph.repository.observeSources().collectAsStateWithLifecycle(initialValue = emptyList())
     val schedule by graph.repository.observeSchedule().collectAsStateWithLifecycle(initialValue = null)
     val partner by graph.couple.partner.collectAsStateWithLifecycle()
+    val access by graph.reminders.notificationAccess.collectAsStateWithLifecycle()
 
     var confirmImport by remember { mutableStateOf(false) }
     var reading by remember { mutableStateOf<Job?>(null) }
@@ -265,7 +267,11 @@ fun SettingsScreen(
                     CoListItem(
                         "上课提醒",
                         p,
-                        trailing = CoTrailing.Status(if (settings.remindersEnabled) "已开启" else "已关闭"),
+                        trailing = CoTrailing.Status(when {
+                            !settings.remindersEnabled -> "已关闭"
+                            access != ReminderAccess.ALLOWED -> "通知未允许"
+                            else -> "已开启"
+                        }),
                         onClick = { onOpen(SubPage.Reminders) },
                     )
                 }

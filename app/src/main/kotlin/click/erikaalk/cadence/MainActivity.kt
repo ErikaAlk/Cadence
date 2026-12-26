@@ -60,12 +60,12 @@ import click.erikaalk.coloroskit.tokens.CoTokens
 class MainActivity : ComponentActivity() {
 
     private val notificationPermission =
-        registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { graph.reminders.refreshAccess() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        requestNotificationPermissionIfNeeded()
+        if (savedInstanceState == null) requestNotificationPermissionIfNeeded()
         setContent {
             CadenceTheme {
                 CadenceRoot()
@@ -77,6 +77,11 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         ForegroundSync.trigger(this)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        graph.reminders.refreshAccess()
     }
 
     private fun requestNotificationPermissionIfNeeded() {

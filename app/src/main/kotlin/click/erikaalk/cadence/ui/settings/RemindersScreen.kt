@@ -18,11 +18,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import click.erikaalk.cadence.CadenceApp
 import click.erikaalk.cadence.data.CadenceSettings
 import click.erikaalk.cadence.designsystem.component.CadencePage
 import click.erikaalk.cadence.designsystem.component.CardGroup
 import click.erikaalk.cadence.graph
 import click.erikaalk.cadence.reminder.LiveUpdatePresenter
+import click.erikaalk.cadence.reminder.ReminderAccess
 import click.erikaalk.coloroskit.components.CoListItem
 import click.erikaalk.coloroskit.components.CoTrailing
 import kotlinx.coroutines.Dispatchers
@@ -37,6 +39,7 @@ fun RemindersScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val graph = context.graph
     val settings by graph.settings.settings.collectAsStateWithLifecycle(initialValue = CadenceSettings())
+    val access by graph.reminders.notificationAccess.collectAsStateWithLifecycle()
 
     // 从系统设置页回来要重查一遍：用户可能刚在那边开了精确闹钟或流体云
     var resumed by remember { mutableIntStateOf(0) }
@@ -74,13 +77,30 @@ fun RemindersScreen(onBack: () -> Unit) {
             if (!settings.remindersEnabled) return@Column
 
             CardGroup {
+                if (access != ReminderAccess.ALLOWED) {
+                    val channel = access == ReminderAccess.CHANNEL_BLOCKED
+                    row { p ->
+                        CoListItem(
+                            if (channel) "上课提醒通知类别" else "系统通知权限",
+                            p,
+                            trailing = CoTrailing.Status("未允许"),
+                            onClick = {
+                                val action = if (channel) Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS
+                                    else Settings.ACTION_APP_NOTIFICATION_SETTINGS
+                                val intent = Intent(action).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                if (channel) intent.putExtra(Settings.EXTRA_CHANNEL_ID, CadenceApp.CHANNEL_REMINDER)
+                                context.startActivity(intent)
+                            },
+                        )
+                    }
+                }
                 if (liveSupported) {
                     row { p ->
                         CoListItem(
                             "流体云",
                             p,
                             // 前提不满足时才写：没提升的通知照样以普通常驻通知显示（CLAUDE.md 第五节第 2 条）
-                            summary = "系统未允许，会以普通通知显示".takeIf { !liveAllowed },
+                            summary = "系统未允许，会以普通通知显示".takeIf { access == ReminderAccess.ALLOWED && !liveAllowed },
                             trailing = CoTrailing.Switch(settings.liveUpdateEnabled) { on -> update { graph.settings.setLiveUpdateEnabled(on) } },
                         )
                     }
