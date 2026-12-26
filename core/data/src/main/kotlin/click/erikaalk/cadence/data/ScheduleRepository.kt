@@ -231,6 +231,8 @@ class ScheduleRepository(
 
     // ── 别的应用加的活动（拾笺的讲座、晚自习） ─────────────────────
 
+    enum class EventWrite { OUTSIDE_SCHEDULE, UNCHANGED, CHANGED }
+
     /**
      * 按 [externalId] 覆盖写 [app] 的一次活动：同一个 ID 再写一遍就是改时间、改名字、改地点。
      *
@@ -241,13 +243,12 @@ class ScheduleRepository(
      */
     suspend fun putExternalEvent(
         app: String, externalId: String, title: String, location: String?, start: LocalDateTime, end: LocalDateTime,
-    ): Boolean = db.withTransaction {
-        val slot = calendarResolver(activeSemester()).eventSlot(start, end) ?: return@withTransaction false
+    ): EventWrite = db.withTransaction {
+        val slot = calendarResolver(activeSemester()).eventSlot(start, end) ?: return@withTransaction EventWrite.OUTSIDE_SCHEDULE
         putExternalEvent(app, externalId, title, location, slot)
-        true
     }
 
-    internal suspend fun putExternalEvent(app: String, externalId: String, title: String, location: String?, slot: EventSlot) {
+    internal suspend fun putExternalEvent(app: String, externalId: String, title: String, location: String?, slot: EventSlot): EventWrite {
         val sessionId = externalSessionId(app, externalId)
         val courseId = externalCourseId(app, title)
         val session = ManualSessionDraft(
@@ -258,10 +259,11 @@ class ScheduleRepository(
             weeks = WeekSet.of(slot.week),
             location = location,
         ).toSession(courseId)
-        db.withTransaction {
+        return db.withTransaction {
             // 旧版的数据先并好再写：先写的那一周要是带着自己的设置建出新课，合并时其余几周的设置就用不上了
-            mergePerEventCourses()
+            val merged = mergePerEventCourses()
             val existing = db.sessions().byId(sessionId)?.toModel()
+            if (existing == session) return@withTransaction if (merged) EventWrite.CHANGED else EventWrite.UNCHANGED
             // 改了名字的活动从原来那门课挪出来
             val previous = existing?.courseId?.takeIf { it != courseId }?.let { db.courses().byId(it)?.toModel() }
             if (db.courses().byId(courseId) == null) {
@@ -284,8 +286,7 @@ class ScheduleRepository(
             when {
                 existing == null -> db.sessions().insert(listOf(session.toEntity()))
                 // 时段和地点没变，只是换了课：原地改，用户对这次的本地调整留着
-                existing.copy(courseId = courseId) == session ->
-                    if (existing.courseId != courseId) db.sessions().update(session.toEntity())
+                existing.copy(courseId = courseId) == session -> db.sessions().update(session.toEntity())
                 // 时段或地点变了：对旧时段的本地调整一起作废
                 else -> {
                     db.sessions().deleteByIds(listOf(sessionId))
@@ -293,6 +294,7 @@ class ScheduleRepository(
                 }
             }
             previous?.let { deleteIfEmpty(it.id) }
+            EventWrite.CHANGED
         }
     }
 

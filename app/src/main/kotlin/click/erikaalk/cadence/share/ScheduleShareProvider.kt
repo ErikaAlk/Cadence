@@ -13,6 +13,7 @@ import click.erikaalk.cadence.CadenceGraph
 import click.erikaalk.cadence.data.PlanRepository
 import click.erikaalk.cadence.data.PlanWrite
 import click.erikaalk.cadence.data.PlanWriteOutcome
+import click.erikaalk.cadence.data.ScheduleRepository.EventWrite
 import click.erikaalk.cadence.domain.ActiveSessionResolver
 import click.erikaalk.cadence.domain.PLAN_ORDER
 import click.erikaalk.cadence.domain.PlanText
@@ -192,8 +193,11 @@ class ScheduleShareProvider : ContentProvider() {
                 LocalDateTime.ofInstant(Instant.ofEpochMilli(start), zone),
                 LocalDateTime.ofInstant(Instant.ofEpochMilli(end), zone),
             )
-            if (!written) return@runBlocking null
-            graph.postCommit.onScheduleChanged()
+            when (written) {
+                EventWrite.OUTSIDE_SCHEDULE -> return@runBlocking null
+                EventWrite.CHANGED -> graph.postCommit.onScheduleChanged()
+                EventWrite.UNCHANGED -> Unit
+            }
             uri.buildUpon().appendPath(externalId).build()
         }
     }

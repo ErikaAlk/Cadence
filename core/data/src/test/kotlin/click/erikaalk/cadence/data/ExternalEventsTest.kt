@@ -4,6 +4,7 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import click.erikaalk.cadence.data.ScheduleRepository.Companion.externalCourseId
 import click.erikaalk.cadence.data.ScheduleRepository.Companion.externalSessionId
+import click.erikaalk.cadence.data.ScheduleRepository.EventWrite
 import click.erikaalk.cadence.data.db.CadenceDatabase
 import click.erikaalk.cadence.data.db.toEntity
 import click.erikaalk.cadence.data.db.toModel
@@ -66,9 +67,23 @@ class ExternalEventsTest {
         val end = day.atTime(8, 45)
         assertTrue(repo.saveSemester(null, "秋季", day.minusWeeks(1), 16))
         assertTrue(repo.setSemesterStart(checkNotNull(repo.activeSemester()).id, day))
-        assertTrue(repo.putExternalEvent(app, "task-1", "晚自习", null, start, end))
-        assertFalse(repo.putExternalEvent(app, "task-1", "晚自习", null, start.minusWeeks(1), end.minusWeeks(1)))
+        assertEquals(EventWrite.CHANGED, repo.putExternalEvent(app, "task-1", "晚自习", null, start, end))
+        assertEquals(EventWrite.OUTSIDE_SCHEDULE, repo.putExternalEvent(app, "task-1", "晚自习", null, start.minusWeeks(1), end.minusWeeks(1)))
         assertEquals(listOf(week7), repo.currentResolver().classesOn(day).map { it.session.id })
+    }
+
+    @Test
+    fun `重复活动无需重排提醒但改变地点需要`() = runTest {
+        val day = java.time.LocalDate.of(2026, 9, 14)
+        val start = day.atTime(8, 0)
+        val end = day.atTime(8, 45)
+        assertTrue(repo.saveSemester(null, "秋季", day, 16))
+        val added = repo.putExternalEvent(app, "task-1", "自习", "A101", start, end)
+        val repeated = repo.putExternalEvent(app, "task-1", "自习", "A101", start, end)
+        val moved = repo.putExternalEvent(app, "task-1", "自习", "A102", start, end)
+        assertEquals(EventWrite.CHANGED, added)
+        assertEquals(EventWrite.UNCHANGED, repeated)
+        assertEquals(EventWrite.CHANGED, moved)
     }
 
     @Test
@@ -294,7 +309,9 @@ class ExternalEventsTest {
     fun `拾笺赶在启动合并之前重写一次，结果和先合并一样`() = runTest {
         seedOldFormat()
 
-        repo.putExternalEvent(app, "task-2", "晚自习", null, thursday.copy(week = 8))
+        val slot = thursday.copy(week = 8)
+        assertEquals(EventWrite.CHANGED, repo.putExternalEvent(app, "task-2", "晚自习", null, slot))
+        assertEquals(EventWrite.UNCHANGED, repo.putExternalEvent(app, "task-2", "晚自习", null, slot))
 
         assertEquals(listOf(group, "m1"), courses().map { it.id })
         assertMergedSettings()
