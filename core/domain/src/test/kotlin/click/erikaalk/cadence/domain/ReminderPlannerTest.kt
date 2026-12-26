@@ -239,6 +239,43 @@ class ReminderPlannerTest {
     }
 
     @Test
+    fun `回拨到前一天时仍能在午夜课前准时显示`() {
+        val session = TestSchedule.session("midnight", theory, DayOfWeek.SUNDAY, 1, 1, weeks = WeekSet.of(1))
+        val schedule = TestSchedule.schedule(session).copy(
+            semester = TestSchedule.semester(1).copy(startDate = LocalDate.of(2010, 11, 1)),
+            defaultPeriods = TestSchedule.periods.copy(periods = listOf(
+                PeriodDefinition(1, LocalTime.MIDNIGHT, LocalTime.of(0, 30)),
+            )),
+        )
+        val resolver = ActiveSessionResolver(schedule)
+        val zone = ZoneId.of("America/St_Johns")
+        val showAt = LocalDateTime.of(2010, 11, 6, 23, 30).atZone(zone).withEarlierOffsetAtOverlap()
+        val plan = checkNotNull(ReminderPlanner.nextWakeUp(resolver, showAt.minusMinutes(1)))
+        assertEquals(showAt, plan.showAt)
+        assertEquals(plan, ReminderPlanner.activeReminderAt(resolver, showAt))
+        assertNull(ReminderPlanner.activeReminderAt(resolver, showAt.plusHours(1)))
+    }
+
+    @Test
+    fun `当地跳过一天时下一次实际午夜课在前一个有效日期提醒`() {
+        val skipped = TestSchedule.session("fri", theory, DayOfWeek.FRIDAY, 1, 1, weeks = WeekSet.of(1))
+        val next = TestSchedule.session("sat", thermo, DayOfWeek.SATURDAY, 1, 1, weeks = WeekSet.of(1))
+        val schedule = TestSchedule.schedule(skipped, next).copy(
+            semester = TestSchedule.semester(1).copy(startDate = LocalDate.of(2011, 12, 26)),
+            defaultPeriods = TestSchedule.periods.copy(periods = listOf(
+                PeriodDefinition(1, LocalTime.of(0, 15), LocalTime.of(1, 30)),
+            )),
+        )
+        val resolver = ActiveSessionResolver(schedule)
+        val now = LocalDateTime.of(2011, 12, 29, 23, 45).atZone(ZoneId.of("Pacific/Apia"))
+        val plan = checkNotNull(ReminderPlanner.activeReminderAt(resolver, now))
+        assertEquals(now, plan.showAt)
+        assertEquals(plan, ReminderPlanner.nextWakeUp(resolver, now.minusMinutes(1)))
+        assertEquals("sat", plan.target.session.id)
+        assertEquals(plan.target, resolver.agendaAt(now).second.single().lesson)
+    }
+
+    @Test
     fun `下一次唤醒时刻是最近一条还没到的提醒`() {
         val a = TestSchedule.session("a", thermo, DayOfWeek.MONDAY, 1, 2)
         val b = TestSchedule.session("b", theory, DayOfWeek.MONDAY, 5, 6)

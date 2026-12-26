@@ -62,7 +62,8 @@ object ReminderPlanner {
         val now = from.toInstant()
         for (date in resolver.classDatesFrom(from.toLocalDate(), horizonDays)) {
             val limit = latestStart()
-            if (limit != null && date > limit.atZone(zone).toLocalDate()) return
+            // 午夜过后可能回拨到前一天。按这一天首次出现的真实时刻判断查询上限。
+            if (limit != null && date.atStartOfDay(zone).toInstant() > limit) return
             val classes = resolver.intervalsOn(date, zone)
             for (target in classes) {
                 if (target.start <= now) continue
