@@ -33,6 +33,10 @@ interface CourseDao {
     @Query("""
         SELECT c.* FROM course c JOIN session s ON s.id = c.id AND s.courseId = c.id
         WHERE c.sourceId = :sourceId AND substr(c.id, 1, length(:prefix)) = :prefix
+          AND instr(substr(c.id, length(:prefix) + 1), ':') > 1
+        ORDER BY substr(c.id, length(:prefix) + 1, instr(substr(c.id, length(:prefix) + 1), ':') - 1),
+                 c.officialName, c.createdAt, c.id
+        LIMIT 128
     """)
     suspend fun legacyEvents(sourceId: String, prefix: String): List<CourseEntity>
 
@@ -72,8 +76,8 @@ interface SessionDao {
     @Update
     suspend fun update(session: SessionEntity)
 
-    @Query("SELECT * FROM session WHERE courseId IN (:courseIds)")
-    suspend fun byCourses(courseIds: List<String>): List<SessionEntity>
+    @Query("UPDATE session SET courseId = :target WHERE courseId IN (:courseIds)")
+    suspend fun moveLegacyEvents(courseIds: List<String>, target: String)
 
     @Query("DELETE FROM session WHERE id IN (:ids)")
     suspend fun deleteByIds(ids: List<String>)
