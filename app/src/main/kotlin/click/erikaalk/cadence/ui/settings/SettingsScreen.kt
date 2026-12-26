@@ -105,9 +105,10 @@ fun SettingsScreen(
 
     val icsLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/calendar")) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
-        scope.launch {
+        val app = context.applicationContext
+        graph.scope.launch(Dispatchers.Main.immediate) {
             val ok = runCatching {
-                context.contentResolver.exportDocument(uri) { IcsExport.build(graph.repository.currentSchedule()) }
+                app.contentResolver.exportDocument(uri) { IcsExport.build(graph.repository.currentSchedule()) }
             }.isSuccess
             snackBar.show(if (ok) "已导出日历文件" else "导出失败，请稍后重试")
         }

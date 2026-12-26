@@ -47,6 +47,7 @@ import click.erikaalk.coloroskit.components.CoStepper
 import click.erikaalk.coloroskit.components.CoTrailing
 import click.erikaalk.coloroskit.tokens.CoTokens
 import java.time.Instant
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 /** 叠加颜色的三个槽。 */
@@ -92,9 +93,10 @@ fun CoupleScreen(onBack: () -> Unit) {
 
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
-        scope.launch {
+        val app = context.applicationContext
+        graph.scope.launch(Dispatchers.Main.immediate) {
             val ok = runCatching {
-                context.contentResolver.exportDocument(uri) {
+                app.contentResolver.exportDocument(uri) {
                     graph.couple.exportForPartner(graph.repository.currentSchedule())
                 }
             }.isSuccess
