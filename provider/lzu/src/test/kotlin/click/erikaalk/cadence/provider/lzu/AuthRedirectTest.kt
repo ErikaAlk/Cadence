@@ -6,6 +6,23 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class AuthRedirectTest {
+    @Test
+    fun `登录结果只认教务站点的实际页面`() {
+        val auth = LzuAuthAdapter()
+        assertTrue(auth.isLoginComplete(LzuEndpoints.HOME))
+        assertFalse(auth.isLoginComplete(LzuEndpoints.LOGIN_URL))
+        assertFalse(auth.isLoginComplete("https://sso.lzu.edu.cn/?service=" + LzuEndpoints.HOME))
+        assertFalse(auth.isLoginComplete(LzuEndpoints.BASE + "/?next=/academic/index_frame.jsp"))
+    }
+
+    @Test
+    fun `教务会话限定在原站点的加密连接`() {
+        assertTrue(LzuEndpoints.HOME.toHttpUrl().isAcademicOrigin())
+        for (url in listOf("http://jwk.lzu.edu.cn/", "https://jwk.lzu.edu.cn:8443/", "https://jwk.lzu.edu.cn.example.org/")) {
+            assertFalse(url.toHttpUrl().isAcademicOrigin())
+        }
+    }
+
 
     @Test
     fun `跳到统一身份认证才算失效`() {

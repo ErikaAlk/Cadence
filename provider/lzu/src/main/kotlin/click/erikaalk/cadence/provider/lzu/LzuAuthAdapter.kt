@@ -2,6 +2,8 @@ package click.erikaalk.cadence.provider.lzu
 
 import click.erikaalk.cadence.provider.AuthAdapter
 import click.erikaalk.cadence.provider.ProviderSession
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /**
  * 兰大认证。实测事实（2026-08-28，见 CLAUDE.md）：
@@ -21,11 +23,10 @@ class LzuAuthAdapter : AuthAdapter {
      * CAS 会带着 ticket 跳一次，那时会话还没在教务域建立起来。
      */
     override fun isLoginComplete(url: String): Boolean {
-        val u = url.lowercase()
-        if (!u.contains(LzuEndpoints.ACADEMIC_HOST)) return false
-        // 还在登录跳转链上的几个页面不算完成
-        if (u.contains("/login/") || u.contains("security/login")) return false
-        return u.contains("/academic/")
+        val page = url.toHttpUrlOrNull() ?: return false
+        if (!page.isAcademicOrigin()) return false
+        val path = page.encodedPath.lowercase()
+        return path.startsWith("/academic/") && !path.contains("/login/") && !path.contains("security/login")
     }
 
     override fun extractSession(cookies: Map<String, String>): ProviderSession? {
@@ -42,6 +43,9 @@ class LzuAuthAdapter : AuthAdapter {
         const val SESSION_COOKIE = "JSESSIONID"
     }
 }
+
+internal fun HttpUrl.isAcademicOrigin(): Boolean =
+    isHttps && host == LzuEndpoints.ACADEMIC_HOST && port == 443 && username.isEmpty() && password.isEmpty()
 
 object LzuEndpoints {
     const val ACADEMIC_HOST = "jwk.lzu.edu.cn"

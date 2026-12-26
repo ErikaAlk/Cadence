@@ -18,6 +18,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.jsoup.Jsoup
+import org.jsoup.nodes.Document
 
 /**
  * 兰州大学。v1 唯一的学校实现。
@@ -68,8 +69,8 @@ class LzuProvider(
         when (page) {
             is ProviderResult.Failure -> page
             is ProviderResult.Success -> {
-                ProviderDebug.record(page.value.url, page.value.html)
-                when (val outcome = LzuScheduleParser.parse(page.value.html)) {
+                ProviderDebug.record(page.value.page.url, page.value.page.html)
+                when (val outcome = page.value.outcome) {
                     is LzuScheduleParser.Outcome.Parsed -> {
                         ProviderLog.d(TAG, "解析到 " + outcome.courses.size + " 门课")
                         ProviderResult.Success(
@@ -109,7 +110,7 @@ class LzuProvider(
      *
      * 总请求数有上限（[MAX_PAGES]）：找不到就算了，别把学校刷一遍。
      */
-    private fun locateSchedulePage(jar: SessionJar): ProviderResult<LzuHttp.Page> {
+    private fun locateSchedulePage(jar: SessionJar): ProviderResult<SchedulePage> {
         val visited = mutableSetOf<String>()
         // 三档，越像课表越先请求：课表地址 → 菜单里含「课表」的链接 → frame 之类的结构页
         val timetable = ArrayDeque<String>()
@@ -132,8 +133,12 @@ class LzuProvider(
                 }
 
                 is ProviderResult.Success -> {
-                    if (looksLikeSchedule(page.value.html)) return page
-                    val found = followables(page.value)
+                    val doc = Jsoup.parse(page.value.html, page.value.url)
+                    val outcome = LzuScheduleParser.parse(doc)
+                    if (outcome !is LzuScheduleParser.Outcome.NotASchedule) {
+                        return ProviderResult.Success(SchedulePage(page.value, outcome))
+                    }
+                    val found = followables(page.value, doc)
                     timetable += found.timetable
                     menu += found.menu
                     structure += found.structure
@@ -144,8 +149,12 @@ class LzuProvider(
         for (url in LzuEndpoints.SCHEDULE_CANDIDATES) {
             if (!visited.add(url)) continue
             when (val page = http.get(url, jar)) {
-                is ProviderResult.Success ->
-                    if (looksLikeSchedule(page.value.html)) return page
+                is ProviderResult.Success -> {
+                    val outcome = LzuScheduleParser.parse(page.value.html)
+                    if (outcome !is LzuScheduleParser.Outcome.NotASchedule) {
+                        return ProviderResult.Success(SchedulePage(page.value, outcome))
+                    }
+                }
 
                 is ProviderResult.Failure -> {
                     if (page.error is ProviderError.AuthExpired) return page
@@ -164,8 +173,7 @@ class LzuProvider(
     )
 
     /** 这一页上值得继续跟的地址，按「像不像课表」分三档。 */
-    private fun followables(page: LzuHttp.Page): Followables {
-        val doc = Jsoup.parse(page.html, page.url)
+    private fun followables(page: LzuHttp.Page, doc: Document): Followables {
         val found = Followables(
             timetable = timetableUrlsIn(page.html, page.url).sameSite(),
             menu = doc.select("a[href]")
@@ -187,13 +195,12 @@ class LzuProvider(
     }
 
     private fun List<String>.sameSite(): List<String> =
-        filter { it.startsWith(LzuEndpoints.BASE) }.distinct()
+        filter { it.toHttpUrlOrNull()?.isAcademicOrigin() == true }.distinct()
 
     /** 日志只留 path：query 里有学号之类的东西。 */
     private fun pathOf(url: String): String = url.toHttpUrlOrNull()?.encodedPath ?: "?"
 
-    private fun looksLikeSchedule(html: String): Boolean =
-        LzuScheduleParser.parse(html) !is LzuScheduleParser.Outcome.NotASchedule
+    private data class SchedulePage(val page: LzuHttp.Page, val outcome: LzuScheduleParser.Outcome)
 
     companion object {
         const val PROVIDER_ID = "lzu"

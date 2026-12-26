@@ -11,6 +11,32 @@ import java.time.DayOfWeek
  * 拿到真实页面后应当把真实结构补成新的 fixture，而不是改这些断言去迁就代码。
  */
 class LzuScheduleParserTest {
+    @Test
+    fun `仅有表头或数据行缺列不能清空本地课表`() {
+        val head = "<table><tr><th>节次</th><th>周一</th><th>周二</th><th>周三</th><th>周四</th><th>周五</th></tr>"
+        for (row in listOf("", "<tr><td>第1节</td><td>高数</td></tr>")) {
+            assertTrue(LzuScheduleParser.parse(page(head + row + "</table>")) is LzuScheduleParser.Outcome.NotASchedule)
+        }
+    }
+
+    @Test
+    fun `课表尾注不参与节次计算`() {
+        val withNote = gridHtml.replace("</table>", "<tr><td colspan='8'>说明</td></tr><tfoot><tr><td>备注</td></tr></tfoot></table>")
+        assertEquals(parsed(gridHtml), parsed(withNote))
+    }
+
+    @Test
+    fun `中午行不占用下午的节次`() {
+        val courses = parsed(page("""
+            <table><tr><th>节次</th><th>周一</th><th>周二</th><th>周三</th><th>周四</th><th>周五</th></tr>
+            <tr><td>第4节</td><td></td><td></td><td></td><td></td><td></td></tr>
+            <tr><td>中午1节</td><td>午间安排</td><td></td><td></td><td></td><td></td></tr>
+            <tr><td></td><td>高数<br>1-8周</td><td></td><td></td><td></td><td></td></tr></table>
+        """))
+        assertEquals("高数", courses.single().officialName)
+        assertEquals(5, courses.single().sessions.single().startPeriod)
+    }
+
 
     private fun page(body: String) = "<html><head><title>学生个人课表</title></head><body>$body</body></html>"
 
