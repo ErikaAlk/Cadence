@@ -10,6 +10,8 @@ import click.erikaalk.cadence.domain.DiffEngine
 import click.erikaalk.cadence.domain.OverrideConflict
 import click.erikaalk.cadence.domain.OverrideConflicts
 import click.erikaalk.cadence.domain.RemoteMerge
+import click.erikaalk.cadence.domain.SemesterFit
+import click.erikaalk.cadence.model.AuthState
 import click.erikaalk.cadence.model.Course
 import click.erikaalk.cadence.model.CourseSession
 import click.erikaalk.cadence.model.EffectiveSession
@@ -24,6 +26,25 @@ import java.util.UUID
  * 拉课表、认证、后处理在 [SyncCoordinator]，这里只碰数据库，所以能直接在真的 SQLite 上测。
  */
 class RemoteScheduleWriter(private val db: CadenceDatabase, private val repo: ScheduleRepository) {
+
+    internal data class SyncCommit(val outcome: SyncOutcome, val weeksGrown: Boolean)
+
+    /** 来源状态、学期和课表一起提交，保证失败的同步不会推迟下一次自动同步。 */
+    internal suspend fun commitSync(sourceId: String, remote: NormalizedSchedule): SyncCommit = db.withTransaction {
+        db.sources().updateAuthState(sourceId, AuthState.CONNECTED.name)
+        db.sources().updateLastSync(sourceId, System.currentTimeMillis())
+        val weeksGrown = growTotalWeeks(remote)
+        SyncCommit(commit(remote), weeksGrown)
+    }
+
+    /** 即使课表没变，也要让学期覆盖最后一周。保留用户设置的开学日期。 */
+    private suspend fun growTotalWeeks(remote: NormalizedSchedule): Boolean {
+        val maxWeek = SemesterFit.lastWeekOf(remote) ?: return false
+        val semester = repo.activeSemester() ?: return false
+        if (maxWeek <= semester.totalWeeks) return false
+        repo.setActiveSemester(semester.copy(totalWeeks = maxWeek))
+        return true
+    }
 
     /**
      * 读本地、比对、落库在同一个事务里。中途失败不会留下半张课表；两次同步赶在一起时排队执行，
