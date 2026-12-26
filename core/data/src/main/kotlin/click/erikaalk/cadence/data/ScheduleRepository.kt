@@ -227,7 +227,7 @@ class ScheduleRepository(
 
     /** 当前已经被占用的课程色，用来给新课程避开撞色。 */
     private suspend fun usedColors(): Set<Int> =
-        db.courses().getAll().map { it.colorIndex }.toSet()
+        db.courses().usedColorIndices().toSet()
 
     // ── 别的应用加的活动（拾笺的讲座、晚自习） ─────────────────────
 
