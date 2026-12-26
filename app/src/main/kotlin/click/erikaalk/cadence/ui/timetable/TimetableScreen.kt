@@ -299,6 +299,7 @@ private fun TimetableContent(
     val totalWeeks = resolver.totalWeeks.coerceAtLeast(1)
     val todayWeek = resolver.displayWeekFor(today)
 
+    val plansByDate = remember(plans) { plans.groupBy { it.date } }
     val pager = rememberPagerState(initialPage = (todayWeek - 1).coerceIn(0, totalWeeks - 1)) { totalWeeks }
     // 跨周时只跟随原本停在本周的页面，保留正在翻阅的其他周。
     var previousWeek by remember(pager) { mutableStateOf(todayWeek) }
@@ -363,7 +364,7 @@ private fun TimetableContent(
                 resolver = resolver,
                 week = page + 1,
                 today = today,
-                plans = plans,
+                plansByDate = plansByDate,
                 offWeekMode = offWeekMode,
                 partner = partner,
                 coupleColors = coupleColors,
@@ -454,7 +455,7 @@ private fun WeekPage(
     resolver: ActiveSessionResolver,
     week: Int,
     today: LocalDate,
-    plans: List<PlanItem>,
+    plansByDate: Map<LocalDate, List<PlanItem>>,
     offWeekMode: OffWeekMode,
     partner: PartnerSchedule?,
     coupleColors: CoupleColors?,
@@ -473,7 +474,7 @@ private fun WeekPage(
     val partnerEntries = remember(week, partner, weekOffset, resolver) {
         partner?.let { resolver.partnerGrid(it, week, weekOffset) }.orEmpty()
     }
-    val planWeek = remember(week, plans, resolver) { resolver.planWeek(week, plans) }
+    val planWeek = remember(week, plansByDate, resolver) { resolver.planWeek(week, plansByDate) }
     val maxPeriod = schedule.maxPeriod.coerceAtLeast(1)
     val scroll = rememberScrollState()
     val scale = gridScale()
