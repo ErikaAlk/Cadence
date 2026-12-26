@@ -98,23 +98,49 @@ class SchoolAccounts(
         withContext(Dispatchers.IO) { authStore.rechargeAttempt(sourceId, accountKey) }
     }
 
-    suspend fun clearRechargeAttempt(sourceId: String, accountKey: String) = withSourceLock(sourceId) {
-        authStore.clearRechargeAttempt(sourceId, accountKey)
-    }
-
-    class RechargeCheck internal constructor(internal val attempt: AuthStore.RechargeAttempt, internal val revision: Long) {
+    class RechargeCheck internal constructor(
+        internal val attempt: AuthStore.RechargeAttempt,
+        private val source: String,
+        private val account: String,
+        internal val revision: Long,
+    ) {
         val amountMinor get() = attempt.amountMinor
         val createdAt get() = attempt.createdAt
+        val receipts get() = attempt.receipts
+        val paymentUrl get() = attempt.url.takeIf { receipts == null }
+        internal fun belongsTo(sourceId: String, accountKey: String) = source == sourceId && account == accountKey
+        fun sameRequest(other: RechargeCheck) =
+            other.belongsTo(source, account) && other.revision == revision && other.createdAt == createdAt &&
+                other.amountMinor == amountMinor && other.attempt.url == attempt.url
     }
 
     suspend fun rechargeCheck(sourceId: String, accountKey: String): RechargeCheck? = withSourceLock(sourceId) {
-        authStore.rechargeAttempt(sourceId, accountKey)?.let { RechargeCheck(it, revisions[sourceId] ?: 0) }
+        withContext(Dispatchers.IO) {
+            authStore.rechargeAttempt(sourceId, accountKey)?.let { RechargeCheck(it, sourceId, accountKey, revisions[sourceId] ?: 0) }
+        }
+    }
+
+    private fun currentAttempt(sourceId: String, accountKey: String, expected: RechargeCheck): AuthStore.RechargeAttempt? =
+        authStore.rechargeAttempt(sourceId, accountKey)?.takeIf {
+            expected.belongsTo(sourceId, accountKey) && expected.revision == (revisions[sourceId] ?: 0) && it.createdAt == expected.createdAt &&
+                it.amountMinor == expected.amountMinor && it.url == expected.attempt.url
+        }
+
+    /** 保留已查到的到账证据，后续分页变化或查询范围缩短都不能让付款入口重新出现。 */
+    suspend fun recordRechargeReceipts(
+        sourceId: String, accountKey: String, expected: RechargeCheck, records: List<CampusTransaction>,
+    ): RechargeCheck? = withSourceLock(sourceId) {
+        withContext(Dispatchers.IO) {
+            val current = currentAttempt(sourceId, accountKey, expected) ?: return@withContext null
+            val updated = current.withRecords(records)
+            if (updated !== current) authStore.saveRechargeAttempt(sourceId, accountKey, updated)
+            RechargeCheck(updated, sourceId, accountKey, expected.revision)
+        }
     }
 
     suspend fun clearReviewedRecharge(sourceId: String, accountKey: String, expected: RechargeCheck): Boolean = withSourceLock(sourceId) {
-        val current = authStore.rechargeAttempt(sourceId, accountKey)
-        if (expected.revision != (revisions[sourceId] ?: 0) || current?.createdAt != expected.createdAt ||
-            current.amountMinor != expected.amountMinor) return@withSourceLock false
+        val current = currentAttempt(sourceId, accountKey, expected) ?: return@withSourceLock false
+        if (current.receipts != expected.receipts) return@withSourceLock false
         authStore.clearRechargeAttempt(sourceId, accountKey)
         true
     }
