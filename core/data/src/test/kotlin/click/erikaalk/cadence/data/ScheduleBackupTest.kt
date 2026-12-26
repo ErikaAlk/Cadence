@@ -140,6 +140,34 @@ class ScheduleBackupTest {
     }
 
     @Test
+    fun `恢复的学期能翻到排课和本地覆盖的最后一周`() = runTest {
+        val schedule = JSONObject(file())
+        schedule.getJSONArray("sessions").getJSONObject(0).put("weeks", "1,19")
+        backup.import(schedule.toString())
+        assertEquals(19, repo.activeSemester()?.totalWeeks)
+        schedule.getJSONArray("overrides").put(JSONObject().put("sessionId", "s2").put("weeks", "23"))
+        backup.import(schedule.toString())
+        assertEquals(23, repo.activeSemester()?.totalWeeks)
+        assertEquals(20000L, repo.activeSemester()?.startDate?.toEpochDay())
+        schedule.getJSONObject("semester").put("totalWeeks", 26)
+        backup.import(schedule.toString())
+        assertEquals(26, repo.activeSemester()?.totalWeeks)
+    }
+
+    @Test
+    fun `旧备份未写学期时按排课扩展并保留已有开学日期`() = runTest {
+        val schedule = JSONObject(file())
+        schedule.remove("semester")
+        schedule.getJSONArray("sessions").getJSONObject(0).put("weeks", "19")
+        backup.import(schedule.toString())
+        assertEquals(19, repo.activeSemester()?.totalWeeks)
+        repo.setActiveSemester(checkNotNull(repo.activeSemester()).copy(startDate = monday, totalWeeks = 17))
+        backup.import(schedule.toString())
+        assertEquals(monday, repo.activeSemester()?.startDate)
+        assertEquals(19, repo.activeSemester()?.totalWeeks)
+    }
+
+    @Test
     fun `首次启动前导入也会恢复学期且默认初始化不能覆盖`() = runTest {
         backup.import(file())
         assertEquals(20000L, db.semesters().activeNow()?.startEpochDay)
@@ -296,7 +324,7 @@ class ScheduleBackupTest {
 
     @Test
     fun `超出周次和时间戳范围的学期不能替换课表`() = runTest {
-        for ((key, value) in listOf("totalWeeks" to Int.MAX_VALUE, "startEpochDay" to LocalDate.MAX.toEpochDay())) {
+        for ((key, value) in listOf("totalWeeks" to 0, "totalWeeks" to Int.MAX_VALUE, "startEpochDay" to LocalDate.MAX.toEpochDay())) {
             val root = JSONObject(file())
             root.getJSONObject("semester").put(key, value)
             assertRejectedAndUntouched<JSONException>(root.toString())

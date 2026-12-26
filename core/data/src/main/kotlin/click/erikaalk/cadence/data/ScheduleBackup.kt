@@ -251,6 +251,7 @@ class ScheduleBackup(
                 // 在提交前走实际的 CursorWindow 读取，超出该设备行容量时整份事务撤销。
                 check(db.courses().byId(id) == entity)
             }
+            var lastWeek = 0
             prepared.each("sessions") { row ->
                 val id = row.id()
                 val session = CourseSession(
@@ -266,6 +267,7 @@ class ScheduleBackup(
                     note = row.optionalText("note"),
                 )
                 checkPeriods(session, null)
+                lastWeek = maxOf(lastWeek, session.weeks.lastWeek() ?: 0)
                 val entity = session.toEntity()
                 if (db.sessions().insertRestored(entity) == -1L) duplicate()
                 check(db.sessions().byId(id) == entity)
@@ -275,15 +277,20 @@ class ScheduleBackup(
                 val session = db.sessions().byId(id)?.toModel() ?: throw NoSuchElementException("找不到覆盖对应的课程安排")
                 val local = row.overrideFor(session)
                 checkPeriods(session, local)
+                lastWeek = maxOf(lastWeek, local.weeks?.lastWeek() ?: 0)
                 val entity = local.toEntity()
                 if (db.overrides().insertRestored(entity) == -1L) duplicate()
                 check(db.overrides().bySession(id) == entity)
             }
-            prepared.semester?.let { sem ->
+            val sem = prepared.semester
+            if (sem == null) {
+                repo.ensureSemester(lastWeek)
+            } else {
                 val name = sem.text("name")
                 val start = LocalDate.ofEpochDay(sem.long("startEpochDay"))
-                val weeks = sem.int("totalWeeks")
-                if (!Semester.supports(start, weeks)) throw JSONException("学期日期或总周数超出范围")
+                val declared = sem.int("totalWeeks")
+                val weeks = maxOf(declared, lastWeek)
+                if (declared < 1 || !Semester.supports(start, weeks)) throw JSONException("学期日期或总周数超出范围")
                 val current = db.semesters().activeNow()
                 if (current == null) {
                     check(repo.saveSemester(null, name, start, weeks))

@@ -68,7 +68,7 @@ Cadence = 极简、无广告、local-first 的大学课表 App。教务系统只
     存在但翻不到——真实课表排到第 19 周，而默认是 16 周。开学日期**不要**自动改，
     程序没有判断依据。
 
-    手动课程和周次覆盖也在写入事务内调用 `ScheduleRepository.growTotalWeeks`。
+    手动课程和周次覆盖也在写入事务内调用 `ScheduleRepository.growTotalWeeks`。备份恢复时逐条统计排课和本地覆盖的末周，旧备份缺少学期时与首次初始化共用 `ensureSemester`。
     学期编辑用 `saveSemester` 按字段保存，校准本周用 `setSemesterStart`，保留打开面板后同步扩展的周数。
     同步补发的课程或排课编号通过 `RemoteMerge` 原地更新，仅编号变化时不提示调课。
 10c. **同步只在前台做**（`ForegroundSync`，打开 App 且距上次同步 ≥6 小时）。

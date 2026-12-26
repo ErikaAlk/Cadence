@@ -18,7 +18,6 @@ import click.erikaalk.cadence.model.AuthState
 import click.erikaalk.cadence.model.PeriodDefinition
 import click.erikaalk.cadence.model.PeriodSchedule
 import click.erikaalk.cadence.model.ScheduleSource
-import click.erikaalk.cadence.domain.TeachingWeeks
 import click.erikaalk.cadence.model.SessionOverride
 import click.erikaalk.cadence.model.SourceType
 import click.erikaalk.cadence.provider.ProviderDebug
@@ -35,7 +34,6 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import java.time.LocalDate
 import java.time.LocalTime
 
 /**
@@ -153,13 +151,11 @@ class CadenceGraph(private val app: Application) {
         // 上次拉到的 TA 的课表先读回来，别等这次同步成功才有得看
         couple.restore()
 
-        if (repository.activeSemester() == null) {
-            repository.saveSemester(null, "当前学期", TeachingWeeks.mondayOf(LocalDate.now()), DEFAULT_TOTAL_WEEKS)
-        }
+        repository.ensureSemester()
     }
 
     companion object {
-        const val DEFAULT_TOTAL_WEEKS = 16
+        const val DEFAULT_TOTAL_WEEKS = ScheduleRepository.DEFAULT_TOTAL_WEEKS
 
         /** 一个 provider 都没有时的兜底作息，正常跑不到。 */
         private val FALLBACK_PERIODS = PeriodSchedule(
