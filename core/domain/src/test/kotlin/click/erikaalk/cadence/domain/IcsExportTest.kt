@@ -63,7 +63,7 @@ class IcsExportTest {
     fun `独立回车也应转为日历文本换行`() {
         val course = math.copy(note = "带教材\r带计算器")
         val ics = build(TestSchedule.session("s", course, DayOfWeek.MONDAY, 1, 2))
-        assertTrue(field(ics, "DESCRIPTION").endsWith("带教材\\n带计算器"))
+        assertTrue(field(ics, "DESCRIPTION").endsWith("备注：带教材\\n备注：带计算器"))
     }
 
     private fun build(vararg sessions: click.erikaalk.cadence.model.EffectiveSession) =
@@ -100,6 +100,19 @@ class IcsExportTest {
         val lines = field(ics, "DESCRIPTION").split("\\n")
         assertEquals("天山堂 A110", lines[1])
         assertEquals("张三", lines[2])
+    }
+
+    @Test
+    fun `日历缺少教师或地点时备注有独立标记并保持字段位置`() {
+        val course = math.copy(note = "带教材")
+        fun description(location: String?, teacher: String?) = field(
+            build(TestSchedule.session("s", course, DayOfWeek.TUESDAY, 3, 4, location = location, teacher = teacher)),
+            "DESCRIPTION",
+        ).split("\\n")
+        assertEquals(listOf("第 3-4 节", "地点：教学楼 A101", "", "备注：带教材"), description("教学楼 A101", null))
+        assertEquals(listOf("第 3-4 节", "", "教师：杨老师", "备注：带教材"), description(null, "杨老师"))
+        assertEquals(listOf("第 3-4 节", "", "", "备注：带教材"), description(null, null))
+        assertEquals(listOf("第 3-4 节", "教学楼 A101", "杨老师", "备注：带教材"), description("教学楼 A101", "杨老师"))
     }
 
     @Test

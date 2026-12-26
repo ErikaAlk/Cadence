@@ -379,12 +379,12 @@ ColorOS 会拦 adb 安装、弹 `com.oplus.appdetail/.InstallGuideActivity` 等�
   协议没有换 token 这一步。存的只该是网盘的**应用密码**，不是网盘账号密码。
 
 **导出的 .ics 也要能被它导入**（v0.1.16 踩过，表现是「未识别到可导入课程」）。
-它的 `lib/services/ics_import_service.dart` 走的是 WakeUp 那套约定，**不满足不报错**：
+旧版 `lib/services/ics_import_service.dart` 和 Kotlin 版 `pages/import/IcsImportModel.kt` 都读取 WakeUp 的节次、地点和教师。
 
 - `DESCRIPTION` **第一行必须是「第 N-M 节」**，它只拿第一行去匹配
   `第\s*(\d+)\s*-\s*(\d+)\s*节`，匹配不上整条丢掉。
-- 第二行地点、第三行教师，并拿事件的 `LOCATION` 字段裁决谁是谁。
-  **中间不许插「第 N 周」这类行**，会顶掉地点和教师。
+- 第二行地点、第三行教师。两项都有时保留原文，和事件的 `LOCATION` 一起判断顺序。
+  轻屿会先过滤空行，缺一项时在另一项前写 `地点：` 或 `教师：`。备注各行以 `备注：` 开头，避免占据地点和教师的位置。
 - 周次靠 `RRULE` 的 `UNTIL` 和 `INTERVAL` 还原，不是靠事件条数。
   逐周展开会变成 N 门只上一周的同名课，所以 `IcsExport` 把上课日期压成等差段
   （公差 1 或 2），压不成一段的拆成几条事件。

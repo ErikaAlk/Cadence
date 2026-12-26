@@ -13,7 +13,7 @@ import java.time.temporal.ChronoUnit
  * 1. **导进手机日历**——标准 RFC 5545 就行。
  * 2. **导进别的课表 App**（轻屿课表的「.ics 日历导入」走的是 WakeUp 那套约定）。
  *    第 2 条挑剔得多，而且**不满足时不报错，只说"未识别到可导入课程"**。
- *    下面几条是硬要求，改之前先读 mikcb 的 `lib/services/ics_import_service.dart`：
+ *    修改前核对轻屿课表的 `IcsImportModel` 和旧版 `ics_import_service.dart`。
  *
  * - **`DESCRIPTION` 的第一行必须是「第 N-M 节」**。它拿
  *   `第\s*(\d+)\s*-\s*(\d+)\s*节` 只匹配 *第一行*，匹配不上整条丢掉。
@@ -86,18 +86,29 @@ object IcsExport {
         return out.toString()
     }
 
-    /**
-     * 顺序是对方的解析器定的：**节次、地点、教师**，一行一个。
-     *
-     * 地点为空而教师不为空时，对方会把教师读成地点——那是它的限制；
-     * 补一个假地点更糟，所以就这样，缺地点的课本来也少。
-     */
-    private fun describe(c: ScheduledClass): String = listOfNotNull(
-        "第 " + c.session.startPeriod + "-" + c.session.endPeriod + " 节",
-        c.session.location?.takeIf { it.isNotBlank() },
-        c.session.teacher?.takeIf { it.isNotBlank() },
-        c.course.note?.takeIf { it.isNotBlank() },
-    ).joinToString("\n")
+    /** 保留节次、地点、教师的行序。轻屿会过滤空行，缺一项时还要标明另一项的名称。 */
+    private fun describe(c: ScheduledClass): String = buildString {
+        append("第 ").append(c.session.startPeriod).append('-').append(c.session.endPeriod).append(" 节")
+        val location = c.session.location?.takeIf { it.isNotBlank() }?.lines()?.joinToString(" ")
+        val teacher = c.session.teacher?.takeIf { it.isNotBlank() }?.lines()?.joinToString(" ")
+        val note = c.course.note?.takeIf { it.isNotBlank() }
+        if (location == null && teacher == null && note == null) return@buildString
+        append('\n')
+        if (location != null) {
+            if (teacher == null) append("地点：")
+            append(location)
+        }
+        if (teacher == null && note == null) return@buildString
+        append('\n')
+        if (teacher != null) {
+            if (location == null) append("教师：")
+            append(teacher)
+        }
+        note?.lineSequence()?.forEach { line ->
+            append('\n')
+            if (line.isNotEmpty()) append("备注：").append(line)
+        }
+    }
 
     /**
      * 把一门课的全部上课日期切成若干**等差段**，公差只允许 1 或 2
