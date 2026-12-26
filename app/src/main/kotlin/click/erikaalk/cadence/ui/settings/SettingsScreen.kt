@@ -187,7 +187,7 @@ fun SettingsScreen(
                         )
                     }
                 }
-                row { p -> CoListItem("手动添加课程", p, trailing = CoTrailing.Arrow, onClick = { onOpen(SubPage.ManualCourse) }) }
+                row { p -> CoListItem("手动添加课程", p, trailing = CoTrailing.Arrow, onClick = { onOpen(SubPage.ManualCourse()) }) }
             }
 
             // ── 学期 ──

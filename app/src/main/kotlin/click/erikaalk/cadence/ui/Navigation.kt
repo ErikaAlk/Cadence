@@ -18,6 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import click.erikaalk.cadence.designsystem.CadenceMotion
 import click.erikaalk.cadence.designsystem.LocalReducedMotion
+import click.erikaalk.cadence.ui.manual.ManualCourseDraft
 import click.erikaalk.coloroskit.components.CoSnackBarState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -33,7 +34,9 @@ sealed interface SubPage {
     data class CardTransactions(val sourceId: String) : SubPage
     data object Reminders : SubPage
     data object Couple : SubPage
-    data object ManualCourse : SubPage
+    class ManualCourse : SubPage {
+        internal var draft: ManualCourseDraft? = null
+    }
     data object HiddenCourses : SubPage
 }
 
