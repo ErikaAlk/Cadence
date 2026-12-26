@@ -92,7 +92,7 @@ class PlanRepository(private val db: CadenceDatabase) {
             start = if (timeChanged) draft.start else current.start,
             end = if (timeChanged) draft.end else current.end,
         )
-        val changed = current.with(merged).copy(edited = current.isFromApp)
+        val changed = current.with(merged, keepUnconfirmed = !timeChanged).copy(edited = current.isFromApp)
         if (current == changed) return@withTransaction
         db.plans().upsert(listOf(changed.copy(updatedAt = maxOf(current.createdAt, Instant.now())).toEntity()))
     }
@@ -138,7 +138,8 @@ class PlanRepository(private val db: CadenceDatabase) {
             lastCreatedAt = created
             PlanItem(id = id, source = app, sourceName = appName, createdAt = created, updatedAt = created, draft = write.draft)
         } else {
-            val changed = current.with(write.draft).copy(sourceName = appName)
+            // 对外查询把待确认时间显示为待办。原样写回时仍保留已知分钟。
+            val changed = current.with(write.draft, keepUnconfirmed = write.draft.start == null).copy(sourceName = appName)
             if (changed == current) return PlanWriteOutcome.APPLIED
             changed.copy(updatedAt = maxOf(current.createdAt, at))
         }
@@ -186,11 +187,11 @@ private fun PlanItem(
     updatedAt = updatedAt,
 )
 
-private fun PlanItem.with(draft: PlanDraft) = copy(
+private fun PlanItem.with(draft: PlanDraft, keepUnconfirmed: Boolean) = copy(
     title = draft.title,
     note = draft.note,
     date = draft.date,
     start = draft.start,
     end = draft.end,
-    unconfirmedTime = null,
+    unconfirmedTime = unconfirmedTime.takeIf { keepUnconfirmed },
 )

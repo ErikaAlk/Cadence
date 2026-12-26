@@ -133,6 +133,25 @@ class PlanRepositoryTest {
     }
 
     @Test
+    fun `外部应用回写待办时保留旧计划待确认的分钟`() = runTest {
+        write(PlanWrite.Put("p1", evening))
+        val stored = checkNotNull(db.plans().byId(id)).copy(endMinute = 19 * 60)
+        db.plans().upsert(listOf(stored))
+        val todo = item().draft
+        assertNull(todo.start)
+        assertNull(todo.end)
+        write(PlanWrite.Put("p1", todo, updateOnly = true))
+        assertEquals(stored, db.plans().byId(id))
+
+        write(PlanWrite.Put("p1", todo.copy(note = "第四章"), updateOnly = true))
+        assertEquals(evening.start, item().unconfirmedTime)
+        assertEquals("第四章", item().note)
+        write(PlanWrite.Put("p1", evening, updateOnly = true))
+        assertEquals(evening, item().draft)
+        assertNull(item().unconfirmedTime)
+    }
+
+    @Test
     fun `本人将旧版起止分钟相同的安排改为待办`() = runTest {
         write(PlanWrite.Put("p1", evening))
         db.plans().upsert(listOf(checkNotNull(db.plans().byId(id)).copy(endMinute = 19 * 60)))
