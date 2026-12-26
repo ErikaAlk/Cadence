@@ -55,7 +55,7 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 _opener = urllib.request.build_opener(_NoRedirect)
 
 
-def alive(cookie: str) -> bool:
+def alive(cookie: str) -> bool | None:
     req = urllib.request.Request(
         PROBE_URL,
         headers={"Cookie": f"JSESSIONID={cookie}", "User-Agent": UA},
@@ -63,27 +63,33 @@ def alive(cookie: str) -> bool:
     try:
         with _opener.open(req, timeout=25) as r:
             return r.status == 200
-    except urllib.error.HTTPError:
-        return False          # 302 会走到这里，就是被踢回认证了
+    except urllib.error.HTTPError as error:
+        error.close()
+        return False if error.code in (301, 302, 303, 307, 308, 401, 403) else None
     except OSError as e:
         log.warning("探测失败（网络）：%s", e.__class__.__name__)
-        return True           # 网络问题不算会话死，别把好会话丢了
+        return None
 
 
 def _ping_loop() -> None:
     while True:
         time.sleep(PING_SECONDS)
         with _lock:
-            cookies = list(_sessions)
-        dead = [c for c in cookies if not alive(c)]
+            cookies = _sessions.copy()
+        results = {cookie: alive(cookie) for cookie in cookies}
         with _lock:
             now = time.time()
-            for c in cookies:
-                if c in dead:
-                    _sessions.pop(c, None)
-                elif c in _sessions:
+            removed = 0
+            for c, result in results.items():
+                if _sessions.get(c) != cookies[c]:
+                    continue
+                if result is False:
+                    del _sessions[c]
+                    removed += 1
+                elif result is True:
                     _sessions[c] = now
-        log.info("保活 %d 个，本轮掉了 %d 个", len(_sessions), len(dead))
+            count = len(_sessions)
+        log.info("保活 %d 个，本轮移除 %d 个", count, removed)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -106,25 +112,43 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         if self.path != "/keepalive":
             return self._send(404)
-        length = int(self.headers.get("Content-Length") or 0)
+        lengths = self.headers.get_all("Content-Length", [])
+        if len(lengths) != 1 or "Transfer-Encoding" in self.headers:
+            return self._send(400)
+        raw = lengths[0].strip()
+        if len(raw) > len(str(MAX_BODY)) or not raw.isascii() or not raw.isdecimal():
+            return self._send(400)
+        length = int(raw)
         if not 0 < length <= MAX_BODY:
             return self._send(400)
-        cookie = self.rfile.read(length).decode("utf-8", "replace").strip()
+        body = self.rfile.read(length)
+        if len(body) != length or not body.isascii():
+            return self._send(400)
+        cookie = body.decode("ascii")
         # 只收 JSESSIONID 长得出来的样子，别让任意字符串进到请求头里
         if not cookie or not all(c.isalnum() or c in ".-_" for c in cookie):
             return self._send(400)
         with _lock:
-            if cookie in _sessions:
-                _sessions[cookie] = time.time()
-                return self._send(204)
-            if len(_sessions) >= MAX_SESSIONS:
-                return self._send(503)
+            known = cookie in _sessions
+            full = len(_sessions) >= MAX_SESSIONS
+        if known:
+            return self._send(204)
+        if full:
+            return self._send(503)
         # 鉴权就是这一步：拿它真去请求一次，活的才收
-        if not alive(cookie):
+        result = alive(cookie)
+        if result is None:
+            return self._send(503)
+        if not result:
             return self._send(400, b'{"error":"session dead"}')
         with _lock:
-            _sessions[cookie] = time.time()
-        log.info("收下一个新会话，现在 %d 个", len(_sessions))
+            accepted = cookie in _sessions or len(_sessions) < MAX_SESSIONS
+            if accepted:
+                _sessions[cookie] = time.time()
+            count = len(_sessions)
+        if not accepted:
+            return self._send(503)
+        log.info("收下一个新会话，现在 %d 个", count)
         self._send(204)
 
     def log_message(self, *args) -> None:

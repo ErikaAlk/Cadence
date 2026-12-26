@@ -64,7 +64,7 @@ class ScheduleShareProvider : ContentProvider() {
         require(path == PATH_CLASSES || path == PATH_DAYS) { "只提供 $PATH_CLASSES、$PATH_DAYS 和 $PATH_PLANS" }
         val from = uri.getQueryParameter("from")?.toLongOrNull()
         val to = uri.getQueryParameter("to")?.toLongOrNull()
-        require(from != null && to != null && to > from && to - from <= MAX_RANGE_MS) {
+        require(from != null && to != null && to > from && to - from in 1L..MAX_RANGE_MS) {
             "from/to 要是毫秒时间戳，跨度不超过 8 天"
         }
         val zone = ZoneId.systemDefault()

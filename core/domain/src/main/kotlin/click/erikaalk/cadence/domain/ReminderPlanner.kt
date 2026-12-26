@@ -1,5 +1,6 @@
 package click.erikaalk.cadence.domain
 
+import click.erikaalk.cadence.model.Semester
 import java.time.Duration
 import java.time.LocalDateTime
 
@@ -80,16 +81,57 @@ object ReminderPlanner {
         resolver: ActiveSessionResolver,
         now: LocalDateTime,
         horizonDays: Int = 2,
-    ): ReminderPlan? =
-        plan(resolver, now.minusHours(12), horizonDays)
-            .filter { !now.isBefore(it.showAt) && now.isBefore(it.hideAt) }
-            .minByOrNull { it.target.start }
+    ): ReminderPlan? {
+        // 提醒最早提前 35 分钟，只有临近午夜才需要查询明天的课。
+        val latest = now.plus(NORMAL_LEAD).plus(BEFORE_CLASS_ENDS)
+        var date = now.toLocalDate()
+        val last = minOf(latest.toLocalDate(), date.plusDays(horizonDays.toLong()))
+        while (date <= last) {
+            val classes = resolver.classesOn(date)
+            val previous by lazy { resolver.classesOn(date.minusDays(1)) }
+            for (target in classes) {
+                if (target.start <= now) continue
+                if (target.start > latest) return null
+                val candidates = if (target.start.minus(NORMAL_LEAD).toLocalDate() < date) previous + classes else classes
+                val plan = showTimeFor(target, candidates)
+                if (plan.showAt <= now) return plan
+            }
+            date = date.plusDays(1)
+        }
+        return null
+    }
 
-    /** 下一次需要唤醒设备的时刻：最近一条还没到 showAt 的提醒。 */
+    /** 默认查到学期末，避免隔周课或长假让提醒中断。 */
     fun nextWakeUp(
         resolver: ActiveSessionResolver,
         now: LocalDateTime,
-        horizonDays: Int = 7,
-    ): ReminderPlan? =
-        plan(resolver, now, horizonDays).firstOrNull { it.showAt.isAfter(now) }
+        horizonDays: Int? = null,
+    ): ReminderPlan? {
+        val today = now.toLocalDate()
+        val semester = resolver.schedule.semester ?: return null
+        if (!Semester.supports(semester.startDate, semester.totalWeeks)) return null
+        val first = semester.firstMonday
+        val end = semester.lastDay
+        val last = horizonDays?.let { minOf(end, today.plusDays(it.toLong())) } ?: end
+        var date = maxOf(today, first)
+        var previous = emptyList<ScheduledClass>()
+        if (date > first && date <= last) previous = resolver.classesOn(date.minusDays(1))
+        var earliest: ReminderPlan? = null
+        // 下课前五分钟的规则最多能把正常提醒再提前五分钟。
+        val maxLead = NORMAL_LEAD.plus(BEFORE_CLASS_ENDS)
+        while (date <= last) {
+            val classes = resolver.classesOn(date)
+            val candidates = previous + classes
+            for (target in classes) {
+                if (target.start <= now) continue
+                if (earliest != null && target.start.minus(maxLead) >= earliest.showAt) return earliest
+                val plan = showTimeFor(target, candidates)
+                if (plan.showAt > now && (earliest == null || plan.showAt < earliest.showAt)) earliest = plan
+            }
+            previous = classes
+            date = date.plusDays(1)
+            if (earliest != null && date.atStartOfDay().minus(maxLead) >= earliest.showAt) return earliest
+        }
+        return earliest
+    }
 }

@@ -23,4 +23,13 @@ data class Semester(
     /** 最后一个教学日（第 totalWeeks 周的周日）。 */
     val lastDay: LocalDate
         get() = firstMonday.plusWeeks(totalWeeks.toLong()).minusDays(1)
+
+    companion object {
+        /** 整个学期都需要能换算成系统闹钟使用的毫秒时间戳，预留首周和时区边界。 */
+        fun supports(start: LocalDate, weeks: Int): Boolean {
+            if (weeks !in 1..WeekSet.MAX_WEEK) return false
+            val days = Long.MAX_VALUE / 86_400_000L
+            return start.toEpochDay() in (-days + 8)..(days - weeks * 7 - 1)
+        }
+    }
 }

@@ -1,5 +1,6 @@
 package click.erikaalk.cadence.data
 
+import android.database.sqlite.SQLiteConstraintException
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import click.erikaalk.cadence.data.db.CadenceDatabase
@@ -7,22 +8,33 @@ import click.erikaalk.cadence.data.db.toModel
 import click.erikaalk.cadence.domain.OverrideConflict
 import click.erikaalk.cadence.domain.OverrideConflicts
 import click.erikaalk.cadence.domain.OverrideField
+import click.erikaalk.cadence.model.AuthState
 import click.erikaalk.cadence.model.NormalizedCourse
 import click.erikaalk.cadence.model.NormalizedSchedule
 import click.erikaalk.cadence.model.NormalizedSession
 import click.erikaalk.cadence.model.OverrideSeen
 import click.erikaalk.cadence.model.PeriodDefinition
 import click.erikaalk.cadence.model.PeriodSchedule
+import click.erikaalk.cadence.model.ScheduleSource
+import click.erikaalk.cadence.model.Semester
 import click.erikaalk.cadence.model.SessionOverride
+import click.erikaalk.cadence.model.SourceType
 import click.erikaalk.cadence.model.WeekSet
 import java.time.DayOfWeek
+import java.time.LocalDate
 import java.time.LocalTime
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -85,6 +97,52 @@ class RemoteScheduleWriterTest {
     private suspend fun pending() = OverrideConflicts.pending(repo.currentSchedule().sessions)
 
     private suspend fun shownLocation() = repo.currentSchedule().sessions.single().location
+
+    @Test
+    fun `同步写入失败时保留来源状态、学期和原有课表`() = runTest {
+        val id = importWithOverride()
+        val source = ScheduleSource("school", "school", "教务", SourceType.SCHOOL)
+        val semester = Semester("term", source.id, null, "秋季", LocalDate.of(2026, 9, 7), 16, true)
+        repo.upsertSource(source)
+        repo.setActiveSemester(semester)
+        val schedule = remote(monday.copy(weeks = WeekSet.range(1, 19)), name = "数据结构（双语）")
+        withContext(Dispatchers.IO) {
+            db.openHelper.writableDatabase.execSQL(
+                "CREATE TRIGGER reject_update BEFORE UPDATE ON session BEGIN SELECT RAISE(ABORT, '拒绝修改'); END",
+            )
+        }
+        assertFailsWith<SQLiteConstraintException> { writer.commitSync(source.id, schedule) }
+        assertEquals(source, repo.source(source.id))
+        assertEquals(semester, repo.activeSemester())
+        assertEquals("数据结构", db.courses().getAll().single().officialName)
+        assertEquals(overriddenAt503(id), override(id))
+
+        withContext(Dispatchers.IO) { db.openHelper.writableDatabase.execSQL("DROP TRIGGER reject_update") }
+        val result = writer.commitSync(source.id, schedule)
+        assertEquals(true, result.weeksGrown)
+        assertEquals(semester.copy(totalWeeks = 19), repo.activeSemester())
+        assertEquals(AuthState.CONNECTED, repo.source(source.id)?.authState)
+        assertNotNull(repo.source(source.id)?.lastSyncTime)
+        assertEquals("数据结构（双语）", db.courses().getAll().single().officialName)
+        assertEquals(overriddenAt503(id), override(id))
+    }
+
+    @Test
+    fun `同时修改课程的不同字段时保留每次修改`() = runTest {
+        sync(monday)
+        val id = db.courses().getAll().single().id
+        coroutineScope {
+            launch { repo.setColor(id, 3) }
+            launch { repo.setHidden(id, true) }
+            launch { repo.setNote(id, "带教材") }
+            launch { repo.setDisplayName(id, "数据结构课") }
+        }
+        val course = db.courses().getAll().single()
+        assertEquals(3, course.colorIndex)
+        assertEquals(true, course.hidden)
+        assertEquals("带教材", course.note)
+        assertEquals("数据结构课", course.displayName)
+    }
 
     @Test
     fun `教务改了教室，本地覆盖留着，远端教室原地更新，冲突报出来并一直挂着`() = runTest {

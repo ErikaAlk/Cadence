@@ -83,6 +83,7 @@ import click.erikaalk.cadence.model.PartnerSchedule
 import click.erikaalk.cadence.model.PlanItem
 import click.erikaalk.cadence.model.Schedule
 import click.erikaalk.cadence.ui.Format
+import click.erikaalk.cadence.ui.LocalToday
 import click.erikaalk.cadence.ui.detail.CourseDetailSheet
 import click.erikaalk.cadence.ui.detail.OverrideConflictSheet
 import click.erikaalk.cadence.ui.plan.PlanSheets
@@ -291,13 +292,18 @@ private fun TimetableContent(
     onWeekChange: (shown: Int, today: Int) -> Unit,
 ) {
     val resolver = remember(schedule) { ActiveSessionResolver(schedule) }
-    // 按值记住：同一天里重组拿到的是同一个对象。LocalDate 在 Compose 眼里不稳定、按引用比，
-    // 每次 now() 一个新实例，这一层一重组（回到前台时课表会重发一遍），三页网格就得跟着全部重做
-    val today = LocalDate.now().let { remember(it) { it } }
+    val today = LocalToday.current
     val totalWeeks = resolver.totalWeeks.coerceAtLeast(1)
     val todayWeek = resolver.displayWeekFor(today)
 
     val pager = rememberPagerState(initialPage = (todayWeek - 1).coerceIn(0, totalWeeks - 1)) { totalWeeks }
+    // 跨周时只跟随原本停在本周的页面，保留正在翻阅的其他周。
+    var previousWeek by remember(schedule.semester) { mutableStateOf(todayWeek) }
+    LaunchedEffect(todayWeek) {
+        val follow = pager.currentPage == previousWeek - 1 && !pager.isScrollInProgress
+        previousWeek = todayWeek
+        if (follow && pager.currentPage != todayWeek - 1) pager.scrollToPage(todayWeek - 1)
+    }
     // 只记住点的是哪节课，内容每次从最新的课表里取：面板开着时改的显示名、颜色、隐藏都要立刻反映在面板上，
     // 记住点下去那一刻的对象的话，刚隐藏的课开关还显示关着，再拨一次也恢复不回来。
     // 隐藏的课照样在 schedule.sessions 里（只是 resolver 不让它出现在网格上），所以面板不会因为隐藏而关掉
@@ -384,7 +390,7 @@ private fun TimetableContent(
 private fun TimetableSkeleton(bottomInset: Dp) {
     val scale = gridScale()
     val line = cadenceColors.divider
-    DayHeaderRow(dates = emptyList(), today = LocalDate.now(), scale = scale, labels = emptyList())
+    DayHeaderRow(dates = emptyList(), today = LocalToday.current, scale = scale, labels = emptyList())
     Box(Modifier.fillMaxWidth().height(GRID_LINE).background(line))
     Column(Modifier.fillMaxSize().padding(bottom = bottomInset)) {
         repeat(SKELETON_PERIODS) {

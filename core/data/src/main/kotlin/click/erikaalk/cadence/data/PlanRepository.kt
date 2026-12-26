@@ -46,7 +46,9 @@ enum class PlanWriteOutcome {
  */
 class PlanRepository(private val db: CadenceDatabase) {
 
-    fun observeAll(): Flow<List<PlanItem>> = db.plans().observeAll().map { rows -> rows.map { it.toModel() } }
+    private val plans = db.plans().observeAll().map { rows -> rows.map { it.toModel() } }
+
+    fun observeAll(): Flow<List<PlanItem>> = plans
 
     /** [from] 到 [until]（不含）之间的计划。 */
     suspend fun between(from: LocalDate, until: LocalDate): List<PlanItem> =

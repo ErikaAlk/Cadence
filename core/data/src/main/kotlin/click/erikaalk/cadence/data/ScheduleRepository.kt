@@ -22,8 +22,7 @@ import click.erikaalk.cadence.model.SessionOverride
 import click.erikaalk.cadence.model.SourceType
 import click.erikaalk.cadence.model.WeekSet
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.map
 import java.time.Instant
 import java.util.UUID
@@ -39,23 +38,25 @@ class ScheduleRepository(
     private val adjustments: List<DayAdjustment> = emptyList(),
 ) {
 
-    fun observeSchedule(): Flow<Schedule> = combine(
-        db.courses().observeAll(),
-        db.sessions().observeAll(),
-        db.overrides().observeAll(),
-        db.semesters().observeActive(),
-    ) { courses, sessions, overrides, semester ->
+    // 一次提交可能同时修改四张表。每次从同一个事务读取，避免拼出新旧混合的课表。
+    private val schedules = db.invalidationTracker
+        .createFlow("course", "session", "session_override", "semester")
+        .conflate()
+        .map { currentSchedule() }
+    private val resolvers = schedules.map { ActiveSessionResolver(it) }
+
+    fun observeSchedule(): Flow<Schedule> = schedules
+
+    fun observeResolver(): Flow<ActiveSessionResolver> = resolvers
+
+    suspend fun currentSchedule(): Schedule = db.withTransaction {
         buildSchedule(
-            courses.map { it.toModel() },
-            sessions.map { it.toModel() },
-            overrides.map { it.toModel() },
-            semester?.toModel(),
+            db.courses().getAll().map { it.toModel() },
+            db.sessions().getAll().map { it.toModel() },
+            db.overrides().getAll().map { it.toModel() },
+            db.semesters().activeNow()?.toModel(),
         )
     }
-
-    fun observeResolver(): Flow<ActiveSessionResolver> = observeSchedule().map { ActiveSessionResolver(it) }
-
-    suspend fun currentSchedule(): Schedule = observeSchedule().first()
 
     suspend fun currentResolver(): ActiveSessionResolver = ActiveSessionResolver(currentSchedule())
 
@@ -76,14 +77,16 @@ class ScheduleRepository(
 
     // ── 课程与排课 ──────────────────────────────────────────
 
-    suspend fun coursesWithSessions(): List<CourseWithSessions> {
+    suspend fun coursesWithSessions(): List<CourseWithSessions> = db.withTransaction {
         val sessions = db.sessions().getAll().map { it.toModel() }.groupBy { it.courseId }
-        return db.courses().getAll().map { it.toModel() }
+        db.courses().getAll().map { it.toModel() }
             .map { CourseWithSessions(it, sessions[it.id].orEmpty()) }
     }
 
-    fun observeSources(): Flow<List<ScheduleSource>> =
+    private val sources =
         db.sources().observeAll().map { list -> list.map { it.toModel() } }
+
+    fun observeSources(): Flow<List<ScheduleSource>> = sources
 
     suspend fun source(id: String): ScheduleSource? = db.sources().byId(id)?.toModel()
 
@@ -95,7 +98,7 @@ class ScheduleRepository(
     suspend fun setSyncEnabled(sourceId: String, enabled: Boolean) =
         db.sources().updateSyncEnabled(sourceId, enabled)
 
-    suspend fun ensureSource(source: ScheduleSource) {
+    suspend fun ensureSource(source: ScheduleSource) = db.withTransaction {
         if (db.sources().byId(source.id) == null) db.sources().upsert(source.toEntity())
     }
 
@@ -113,8 +116,8 @@ class ScheduleRepository(
     suspend fun setHidden(courseId: String, hidden: Boolean) =
         updateCourse(courseId) { it.copy(hidden = hidden) }
 
-    private suspend fun updateCourse(courseId: String, transform: (Course) -> Course) {
-        val current = db.courses().byId(courseId)?.toModel() ?: return
+    private suspend fun updateCourse(courseId: String, transform: (Course) -> Course) = db.withTransaction {
+        val current = db.courses().byId(courseId)?.toModel() ?: return@withTransaction
         val updated = transform(current).copy(updatedAt = Instant.now())
         db.courses().update(updated.toEntity())
     }
@@ -157,12 +160,23 @@ class ScheduleRepository(
 
     // ── 手动课程 ────────────────────────────────────────────
 
+    internal fun supportsPeriods(sourceId: String, start: Int, end: Int): Boolean {
+        val periods = periodsBySource[sourceId] ?: defaultPeriods
+        return start > 0 && start <= end &&
+            (periods.startOf(start) ?: defaultPeriods.startOf(start)) != null &&
+            (periods.endOf(end) ?: defaultPeriods.endOf(end)) != null
+    }
+
     suspend fun addManualCourse(
         officialName: String,
         displayName: String? = null,
         colorIndex: Int? = null,
         sessions: List<ManualSessionDraft>,
-    ): String {
+    ): String = db.withTransaction {
+        require(sessions.isNotEmpty()) { "请至少添加一次上课安排" }
+        require(sessions.all { supportsPeriods(Course.SOURCE_MANUAL, it.startPeriod, it.endPeriod) }) {
+            "上课节次超出作息范围"
+        }
         val id = UUID.randomUUID().toString()
         val now = Instant.now()
         val course = Course(
@@ -180,7 +194,7 @@ class ScheduleRepository(
         )
         db.courses().upsert(listOf(course.toEntity()))
         db.sessions().upsert(sessions.map { it.toSession(id).toEntity() })
-        return id
+        id
     }
 
     /** 当前已经被占用的课程色，用来给新课程避开撞色。 */

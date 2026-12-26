@@ -71,11 +71,13 @@ value class WeekSet(val bits: Long) {
 
         fun of(vararg weeks: Int): WeekSet = of(weeks.asIterable())
 
-        fun range(from: Int, to: Int): WeekSet = of(from..to)
+        private fun bounded(from: Int, to: Int) = maxOf(from, 1)..minOf(to, MAX_WEEK)
 
-        fun odd(from: Int, to: Int): WeekSet = of((from..to).filter { it % 2 == 1 })
+        fun range(from: Int, to: Int): WeekSet = of(bounded(from, to))
 
-        fun even(from: Int, to: Int): WeekSet = of((from..to).filter { it % 2 == 0 })
+        fun odd(from: Int, to: Int): WeekSet = of(bounded(from, to).filter { it % 2 == 1 })
+
+        fun even(from: Int, to: Int): WeekSet = of(bounded(from, to).filter { it % 2 == 0 })
 
         /**
          * 解析 1-8,10,12-16 这类文本。无法识别的片段直接跳过——
@@ -90,9 +92,7 @@ value class WeekSet(val bits: Long) {
                 if (m != null) {
                     val a = m.groupValues[1].toIntOrNull() ?: continue
                     val b = m.groupValues[2].toIntOrNull() ?: continue
-                    for (w in minOf(a, b)..maxOf(a, b)) {
-                        if (w in 1..MAX_WEEK) bits = bits or (1L shl (w - 1))
-                    }
+                    bits = bits or range(minOf(a, b), maxOf(a, b)).bits
                 } else {
                     val w = part.toIntOrNull() ?: continue
                     if (w in 1..MAX_WEEK) bits = bits or (1L shl (w - 1))

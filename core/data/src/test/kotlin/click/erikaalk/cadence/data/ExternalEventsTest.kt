@@ -22,9 +22,11 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.flow.first
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -56,6 +58,27 @@ class ExternalEventsTest {
     private suspend fun courses() = db.courses().getAll().map { it.toModel() }.sortedBy { it.id }
     private suspend fun sessionsOf(courseId: String) = db.sessions().byCourse(courseId).map { it.toModel() }.sortedBy { it.id }
     private suspend fun course(id: String) = db.courses().byId(id)!!.toModel()
+
+    @Test
+    fun `手动课程写入安排失败时不留下空课程`() = runTest {
+        db.openHelper.writableDatabase.execSQL(
+            "CREATE TRIGGER reject_session BEFORE INSERT ON session BEGIN SELECT RAISE(ABORT, 'reject'); END",
+        )
+        val draft = ManualSessionDraft(dayOfWeek = DayOfWeek.MONDAY, startPeriod = 1, endPeriod = 2, weeks = WeekSet.of(1))
+        assertFailsWith<android.database.sqlite.SQLiteException> {
+            repo.addManualCourse("自习", sessions = listOf(draft))
+        }
+        assertTrue(courses().isEmpty())
+    }
+
+    @Test
+    fun `复用订阅时每次读取都能看到最新的完整课表`() = runTest {
+        val schedule = repo.observeSchedule()
+        assertTrue(schedule === repo.observeSchedule())
+        assertTrue(schedule.first().sessions.isEmpty())
+        repo.putExternalEvent(app, "task-1", "晚自习", null, thursday)
+        assertEquals(group, schedule.first().sessions.single().course.id)
+    }
 
     @Test
     fun `同一个应用同名的活动并成一门课，每次活动的 ID 不变`() = runTest {

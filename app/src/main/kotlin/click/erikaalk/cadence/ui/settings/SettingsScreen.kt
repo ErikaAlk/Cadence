@@ -33,6 +33,7 @@ import click.erikaalk.cadence.model.AuthState
 import click.erikaalk.cadence.model.ScheduleSource
 import click.erikaalk.cadence.model.SourceType
 import click.erikaalk.cadence.ui.Format
+import click.erikaalk.cadence.ui.LocalToday
 import click.erikaalk.cadence.ui.LocalSnackBar
 import click.erikaalk.cadence.ui.SnackBar
 import click.erikaalk.cadence.ui.SubPage
@@ -45,7 +46,6 @@ import click.erikaalk.coloroskit.components.CoDialogButtonRole
 import click.erikaalk.coloroskit.components.CoListItem
 import click.erikaalk.coloroskit.components.CoMenuItem
 import click.erikaalk.coloroskit.components.CoTrailing
-import java.time.LocalDate
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -166,8 +166,9 @@ fun SettingsScreen(
 
             // ── 学期 ──
             val semester = schedule?.semester
-            val currentWeek = remember(schedule) {
-                schedule?.let { ActiveSessionResolver(it).teachingWeekOf(LocalDate.now()) }
+            val today = LocalToday.current
+            val currentWeek = remember(schedule, today) {
+                schedule?.let { ActiveSessionResolver(it).teachingWeekOf(today) }
             }
             CardGroup {
                 row { p ->
@@ -176,7 +177,7 @@ fun SettingsScreen(
                         p,
                         // 异常状态只在出现时写一句（第 9 章）。猜出来的开学日期错了整张表一起偏一周
                         summary = "未核对".takeIf { !settings.semesterConfirmed },
-                        trailing = CoTrailing.Status(semester?.firstMonday?.let { Format.date(it) } ?: "未设置"),
+                        trailing = CoTrailing.Status(semester?.firstMonday?.let { Format.date(it, today) } ?: "未设置"),
                         onClick = onOpenSemester,
                     )
                 }

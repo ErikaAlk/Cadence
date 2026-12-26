@@ -61,7 +61,7 @@ Cadence = 极简、无广告、local-first 的大学课表 App。教务系统只
     **别为了"干净"把那条提示去掉**，也别去猜一个更聪明的默认值——教务页面上没有开学日期。
 
 10a. **总周数只扩不缩**：同步后若课表排到的最大周次超过 `totalWeeks`，把它顶上去
-    （`SemesterFit.lastWeekOf` + `SyncCoordinator.growTotalWeeks`）。不做的话那几周的课
+    （`SemesterFit.lastWeekOf` + `RemoteScheduleWriter.growTotalWeeks`）。不做的话那几周的课
     存在但翻不到——真实课表排到第 19 周，而默认是 16 周。开学日期**不要**自动改，
     程序没有判断依据。
 

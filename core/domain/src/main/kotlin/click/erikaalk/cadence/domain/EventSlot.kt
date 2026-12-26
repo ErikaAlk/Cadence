@@ -25,11 +25,7 @@ data class EventSlot(
 fun ActiveSessionResolver.eventSlot(start: LocalDateTime, end: LocalDateTime): EventSlot? {
     if (!end.isAfter(start) || end.toLocalDate() != start.toLocalDate()) return null
     val date = start.toLocalDate()
-    if (!isWithinSemester(date)) return null
-    val source = when (val adjustment = adjustmentOn(date)) {
-        null -> date
-        else -> adjustment.classesOf?.takeIf { adjustmentOn(it) != null } ?: return null
-    }
+    val source = uniqueTeachingDate(date) ?: return null
     val week = teachingWeekOf(source) ?: return null
     val periods = schedule.defaultPeriods.periodsCovering(start.toLocalTime(), end.toLocalTime())
         ?: return null

@@ -6,9 +6,22 @@
 
 import http.client
 import threading
+import unittest
 from http.server import ThreadingHTTPServer
 
 import keepalive
+
+
+class RegistrationTest(unittest.TestCase):
+    def test_invalid_length(self):
+        with ThreadingHTTPServer(("127.0.0.1", 0), keepalive.Handler) as server:
+            worker = threading.Thread(target=server.handle_request)
+            worker.start()
+            connection = http.client.HTTPConnection(*server.server_address, timeout=5)
+            connection.request("POST", "/keepalive", b"", {"Content-Length": "invalid"})
+            self.assertEqual(400, connection.getresponse().status)
+            connection.close()
+            worker.join()
 
 
 def post(port, body):

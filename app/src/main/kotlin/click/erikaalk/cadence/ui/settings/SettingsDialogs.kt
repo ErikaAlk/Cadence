@@ -43,6 +43,7 @@ import click.erikaalk.cadence.provider.ProviderDebug
 import click.erikaalk.cadence.provider.ProviderError
 import click.erikaalk.cadence.provider.ProviderLog
 import click.erikaalk.cadence.provider.ProviderResult
+import click.erikaalk.cadence.ui.LocalToday
 import click.erikaalk.coloroskit.components.CoAlertDialog
 import click.erikaalk.coloroskit.components.CoBarAction
 import click.erikaalk.coloroskit.components.CoBottomSheet
@@ -98,6 +99,10 @@ fun SemesterSheet(onDismiss: () -> Unit) {
                 dateError = "格式如 2026-09-07".takeIf { date == null }
                 weeksError = "请输入 1～60".takeIf { weeks == null || weeks !in 1..60 }
                 if (date == null || weeks == null || weeksError != null) return@CoBarAction
+                if (!Semester.supports(date, weeks)) {
+                    dateError = "学期超出系统日期范围"
+                    return@CoBarAction
+                }
                 scope.launch {
                     val current = graph.repository.activeSemester()
                     graph.repository.setActiveSemester(
@@ -159,8 +164,8 @@ fun CurrentWeekDialog(onDismiss: () -> Unit, onPickDate: () -> Unit) {
     val schedule by graph.repository.observeSchedule().collectAsStateWithLifecycle(initialValue = null)
     val current = schedule ?: return
     val semester = current.semester
-    val today = LocalDate.now()
-    val shownWeek = remember(current) { ActiveSessionResolver(current).teachingWeekOf(today) }
+    val today = LocalToday.current
+    val shownWeek = remember(current, today) { ActiveSessionResolver(current).teachingWeekOf(today) }
     if (semester == null || shownWeek == null) {
         LaunchedEffect(Unit) { onPickDate() }
         return

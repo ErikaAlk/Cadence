@@ -1,5 +1,6 @@
 package click.erikaalk.cadence.domain
 
+import click.erikaalk.cadence.model.PeriodDefinition
 import click.erikaalk.cadence.model.WeekSet
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -145,6 +146,38 @@ class ReminderPlannerTest {
         assertEquals(time(1, DayOfWeek.TUESDAY, 10, 5), plans.getValue("theory").showAt)
         // 14:30 的课，14:00 时 B 已经在 12:10 下课了 → 正常提前 30 分钟
         assertEquals(time(1, DayOfWeek.TUESDAY, 14, 0), plans.getValue("draw").showAt)
+    }
+
+    @Test
+    fun `开学前四周可以安排第一节课的提醒`() {
+        val session = TestSchedule.session("a", theory, DayOfWeek.MONDAY, 1, 2, WeekSet.odd(1, 16))
+        val resolver = TestSchedule.resolver(session)
+        val first = at(1, DayOfWeek.MONDAY, 8, 0)
+        assertEquals(first, ReminderPlanner.nextWakeUp(resolver, first.minusWeeks(4))?.showAt)
+    }
+
+    @Test
+    fun `单周课程开始后继续安排下个单周的提醒`() {
+        val session = TestSchedule.session("a", theory, DayOfWeek.MONDAY, 1, 2, WeekSet.odd(1, 16))
+        val resolver = TestSchedule.resolver(session)
+        val first = at(1, DayOfWeek.MONDAY, 8, 0)
+        assertEquals(first.plusWeeks(2), ReminderPlanner.nextWakeUp(resolver, first.plusMinutes(30))?.showAt)
+        assertNull(ReminderPlanner.nextWakeUp(resolver, first.plusWeeks(14).plusMinutes(30)))
+    }
+
+    @Test
+    fun `凌晨课程的提醒与晚课重叠时在晚课开始后接续`() {
+        val late = TestSchedule.session("a", theory, DayOfWeek.MONDAY, 1, 1)
+        val early = TestSchedule.session("b", thermo, DayOfWeek.TUESDAY, 2, 2)
+        val periods = TestSchedule.periods.copy(periods = listOf(
+            PeriodDefinition(1, LocalTime.of(23, 54), LocalTime.of(23, 59)),
+            PeriodDefinition(2, LocalTime.of(0, 1), LocalTime.of(0, 15)),
+        ))
+        val resolver = ActiveSessionResolver(TestSchedule.schedule(late, early).copy(defaultPeriods = periods))
+        val now = at(1, DayOfWeek.MONDAY, 23, 29)
+        assertEquals(now.plusMinutes(2), ReminderPlanner.nextWakeUp(resolver, now)?.showAt)
+        assertEquals("a", ReminderPlanner.activeReminderAt(resolver, now.plusMinutes(2))?.target?.session?.id)
+        assertEquals("b", ReminderPlanner.activeReminderAt(resolver, now.plusMinutes(25))?.target?.session?.id)
     }
 
     @Test

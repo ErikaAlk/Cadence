@@ -12,7 +12,11 @@ interface CampusCardAdapter {
     suspend fun wallets(session: ProviderSession): ProviderResult<List<CampusWallet>>
     suspend fun paymentCode(session: ProviderSession): ProviderResult<CampusPaymentCode>
     suspend fun rechargeOptions(session: ProviderSession): ProviderResult<CampusRechargeOptions>
-    suspend fun createRecharge(session: ProviderSession, accountKey: String, walletId: String, channelId: String, amountMinor: Long): ProviderResult<CampusRechargePayment>
+    /** 预检通过后、发送订单前调用一次 beforeSend。记录保存失败时不得发送订单。 */
+    suspend fun createRecharge(
+        session: ProviderSession, accountKey: String, walletId: String, channelId: String, amountMinor: Long,
+        beforeSend: () -> Unit,
+    ): ProviderResult<CampusRechargePayment>
     suspend fun transactions(session: ProviderSession, from: LocalDate, to: LocalDate, offset: Int, count: Int): ProviderResult<CampusTransactionPage>
 }
 

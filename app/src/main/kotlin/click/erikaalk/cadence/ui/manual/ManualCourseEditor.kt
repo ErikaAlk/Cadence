@@ -58,7 +58,6 @@ private enum class WeekMode(val label: String) {
     EVERY("每周"), ODD("单周"), EVEN("双周"), CUSTOM("自定义")
 }
 
-private const val MAX_PERIOD = 20
 private const val MAX_WEEK = 60
 
 private class SessionDraftState {
@@ -190,6 +189,7 @@ fun ManualCourseEditor(onDone: () -> Unit) {
                 SessionGroup(
                     title = "第 ${index + 1} 次上课",
                     draft = draft,
+                    maxPeriod = graph.defaultPeriods.maxPeriod,
                     onRemove = if (sessions.size > 1) ({ sessions.removeAt(index) }) else null,
                 )
             }
@@ -213,7 +213,7 @@ fun ManualCourseEditor(onDone: () -> Unit) {
 
 /** 一次上课：星期、节次、周次一张卡，教室和教师一张卡；删除排在最后（第 8 章）。 */
 @Composable
-private fun SessionGroup(title: String, draft: SessionDraftState, onRemove: (() -> Unit)?) {
+private fun SessionGroup(title: String, draft: SessionDraftState, maxPeriod: Int, onRemove: (() -> Unit)?) {
     CardGroup(title = title) {
         row { p ->
             MenuRow(
@@ -226,8 +226,18 @@ private fun SessionGroup(title: String, draft: SessionDraftState, onRemove: (() 
                 },
             )
         }
-        row { p -> StepperRow("开始节次", p, draft.start, 1..MAX_PERIOD) { draft.start = it } }
-        row { p -> StepperRow("结束节次", p, draft.end, 1..MAX_PERIOD) { draft.end = it } }
+        row { p ->
+            StepperRow("开始节次", p, draft.start, 1..maxPeriod) {
+                draft.start = it
+                draft.end = maxOf(draft.end, it)
+            }
+        }
+        row { p ->
+            StepperRow("结束节次", p, draft.end, 1..maxPeriod) {
+                draft.end = it
+                draft.start = minOf(draft.start, it)
+            }
+        }
         // 4 个互斥项、标签短、要直接比较：分段按钮
         row { p ->
             CoCardRow(p) {

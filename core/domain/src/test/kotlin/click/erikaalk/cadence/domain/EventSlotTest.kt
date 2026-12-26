@@ -18,6 +18,16 @@ import java.time.LocalTime
  */
 class EventSlotTest {
 
+    @Test
+    fun `原日期仍上课或多个补课日使用同一课表时不重复添加活动`() {
+        val ordinary = TestSchedule.resolver(adjustments = nationalDay.take(1))
+        assertNull(ordinary.eventSlot(at(holidayTuesday, 10, 30), at(holidayTuesday, 12)))
+        val duplicate = TestSchedule.resolver(
+            adjustments = nationalDay + DayAdjustment(makeUpSunday.minusDays(1), holidayTuesday, "补课"),
+        )
+        assertNull(duplicate.eventSlot(at(makeUpSunday, 10, 30), at(makeUpSunday, 12)))
+    }
+
     private val lectureDay = TestSchedule.dateOf(3, THURSDAY)
     private val makeUpSunday = TestSchedule.dateOf(2, SUNDAY)
     private val holidayTuesday = TestSchedule.dateOf(5, TUESDAY)

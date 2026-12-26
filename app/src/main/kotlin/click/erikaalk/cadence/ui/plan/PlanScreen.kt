@@ -17,9 +17,9 @@ import click.erikaalk.cadence.domain.planAgenda
 import click.erikaalk.cadence.graph
 import click.erikaalk.cadence.model.PlanItem
 import click.erikaalk.cadence.ui.Format
+import click.erikaalk.cadence.ui.LocalToday
 import click.erikaalk.coloroskit.components.CoBarAction
 import click.erikaalk.coloroskit.components.CoEmptyState
-import java.time.LocalDate
 
 /**
  * 计划页（二级页）。课表页只看得到正在翻的那一周，这一页回答「接下来要做什么」：
@@ -30,7 +30,7 @@ fun PlanScreen(onBack: () -> Unit) {
     val graph = LocalContext.current.graph
     val plans by graph.plans.observeAll().collectAsStateWithLifecycle(initialValue = null)
     val sheets = rememberPlanSheetState()
-    val today = LocalDate.now()
+    val today = LocalToday.current
     val agenda = remember(plans, today) { plans?.let { planAgenda(it, today) } }
 
     val scroll = rememberScrollState()

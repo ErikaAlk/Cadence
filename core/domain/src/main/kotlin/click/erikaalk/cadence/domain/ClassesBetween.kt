@@ -12,8 +12,10 @@ fun ActiveSessionResolver.classesBetween(from: LocalDateTime, to: LocalDateTime)
     if (!to.isAfter(from)) return emptyList()
     val out = mutableListOf<ScheduledClass>()
     var date = from.toLocalDate()
-    while (!date.isAfter(to.toLocalDate())) {
+    val last = to.minusNanos(1).toLocalDate()
+    while (!date.isAfter(last)) {
         classesOn(date).filterTo(out) { it.end.isAfter(from) && it.start.isBefore(to) }
+        if (date == last) break
         date = date.plusDays(1)
     }
     return out
