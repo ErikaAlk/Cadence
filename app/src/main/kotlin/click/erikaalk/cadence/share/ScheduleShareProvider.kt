@@ -8,8 +8,6 @@ import android.content.pm.PackageManager
 import android.database.Cursor
 import android.database.MatrixCursor
 import android.net.Uri
-import click.erikaalk.cadence.CadenceApp
-import click.erikaalk.cadence.CadenceGraph
 import click.erikaalk.cadence.data.PlanRepository
 import click.erikaalk.cadence.data.PlanWrite
 import click.erikaalk.cadence.data.PlanWriteOutcome
@@ -20,6 +18,7 @@ import click.erikaalk.cadence.domain.PlanText
 import click.erikaalk.cadence.domain.calendarDaysBetween
 import click.erikaalk.cadence.domain.classesBetween
 import click.erikaalk.cadence.domain.planPeriods
+import click.erikaalk.cadence.graph
 import click.erikaalk.cadence.model.PlanDraft
 import kotlinx.coroutines.runBlocking
 import java.time.Instant
@@ -68,7 +67,7 @@ class ScheduleShareProvider : ContentProvider() {
             "from/to 要是毫秒时间戳，跨度不超过 8 天"
         }
         val zone = ZoneId.systemDefault()
-        val repository = graph().repository
+        val repository = requireNotNull(context).graph.repository
         val resolver = if (path == PATH_DAYS) repository.calendarResolver(null)
             else runBlocking { repository.currentResolver() }
         val start = Instant.ofEpochMilli(from)
@@ -118,7 +117,7 @@ class ScheduleShareProvider : ContentProvider() {
         require(to.isAfter(from)) { "to 要晚于 from" }
         val app = caller()
         val own = PlanRepository.externalId(app, "")
-        val graph = graph()
+        val graph = requireNotNull(context).graph
         val cursor = MatrixCursor(PLAN_COLUMNS)
         runBlocking {
             val (semester, items) = graph.plans.window(from, to, uri.getQueryParameter("overdue") == "1")
@@ -146,22 +145,6 @@ class ScheduleShareProvider : ContentProvider() {
         return cursor
     }
 
-    /**
-     * 别的应用来查时本进程可能刚被拉起：provider 比 Application.onCreate 先建好，
-     * 查询有可能赶在 graph 赋值之前到。等一会儿，不直接崩在调用方脸上。
-     */
-    private fun graph(): CadenceGraph {
-        val app = context!!.applicationContext as CadenceApp
-        repeat(50) {
-            try {
-                return app.graph
-            } catch (e: UninitializedPropertyAccessException) {
-                Thread.sleep(20)
-            }
-        }
-        return app.graph
-    }
-
     override fun getType(uri: Uri): String = when (uri.pathSegments.firstOrNull()) {
         PATH_DAYS -> "vnd.android.cursor.dir/vnd.click.erikaalk.cadence.day"
         PATH_PLANS -> "vnd.android.cursor.dir/vnd.click.erikaalk.cadence.plan"
@@ -187,7 +170,7 @@ class ScheduleShareProvider : ContentProvider() {
         val app = caller()
 
         val zone = ZoneId.systemDefault()
-        val graph = graph()
+        val graph = requireNotNull(context).graph
         return runBlocking {
             val written = graph.repository.putExternalEvent(
                 app, externalId, title, location,
@@ -215,7 +198,7 @@ class ScheduleShareProvider : ContentProvider() {
         val externalId = uri.pathSegments.takeIf { it.size == 2 && it[0] == PATH_EVENTS }?.get(1)
         require(externalId != null && EXTERNAL_ID.matches(externalId)) { "只能删 $PATH_EVENTS/<external_id>" }
         val app = caller()
-        val graph = graph()
+        val graph = requireNotNull(context).graph
         return runBlocking {
             // 旧版的数据先并好：没删到的话课表也可能因为合并变了，照样要走后处理（不变量 10）
             val (merged, deleted) = graph.repository.deleteExternalEvent(app, externalId)
@@ -289,7 +272,7 @@ class ScheduleShareProvider : ContentProvider() {
             // 这个异常穿不过 Binder，会让 Cadence 进程崩溃；这样调用方能看到明确的拒绝
             throw IllegalArgumentException("认不出调用方", e)
         }
-        val graph = graph()
+        val graph = requireNotNull(context).graph
         val outcomes = runBlocking { graph.plans.applyFromApp(app, name, writes) }
         return writes.zip(outcomes) { write, outcome ->
             ContentProviderResult(

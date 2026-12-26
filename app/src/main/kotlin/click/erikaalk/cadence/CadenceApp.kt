@@ -182,13 +182,15 @@ class CadenceApp : Application() {
         })
     }
 
-    lateinit var graph: CadenceGraph
-        private set
+    // ContentProvider 可能在 onCreate 之前收到请求，各入口共用同一次初始化。
+    val graph: CadenceGraph by lazy {
+        check(!click.erikaalk.backup.CloudBackup.current().isRecoveryProcess) { "恢复管理进程不能访问课表" }
+        CadenceGraph(this)
+    }
 
     override fun onCreate() {
         super.onCreate()
         if (click.erikaalk.backup.CloudBackup.current().isRecoveryProcess) return
-        graph = CadenceGraph(this)
         click.erikaalk.backup.CloudBackup.current().start()
 
         // 日志出口带脱敏，Provider 层不许直接用 Log
