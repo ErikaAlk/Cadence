@@ -188,6 +188,22 @@ class ExternalEventsTest {
     }
 
     @Test
+    fun `重复写入活动改名和改期都保留这次上课的本人备注`() = runTest {
+        repo.putExternalEvent(app, "task-1", "晚自习", null, thursday)
+        val saved = checkNotNull(db.sessions().byId(week7)).copy(note = "带教材")
+        db.sessions().update(saved)
+        repo.setOverride(SessionOverride(week7, location = "A101"))
+
+        assertEquals(EventWrite.UNCHANGED, repo.putExternalEvent(app, "task-1", "晚自习", null, thursday))
+        repo.putExternalEvent(app, "task-1", "自习", null, thursday)
+        assertEquals("带教材", db.sessions().byId(week7)?.note)
+        assertEquals("A101", db.overrides().bySession(week7)?.location)
+        repo.putExternalEvent(app, "task-1", "自习", null, thursday.copy(week = 8))
+        assertEquals("带教材", db.sessions().byId(week7)?.note)
+        assertNull(db.overrides().bySession(week7))
+    }
+
+    @Test
     fun `只是换了课，本地调整留着；时段或地点变了才作废`() = runTest {
         repo.putExternalEvent(app, "task-1", "晚自习", null, thursday)
         val session = externalSessionId(app, "task-1")

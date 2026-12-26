@@ -251,18 +251,19 @@ class ScheduleRepository(
     internal suspend fun putExternalEvent(app: String, externalId: String, title: String, location: String?, slot: EventSlot): EventWrite {
         val sessionId = externalSessionId(app, externalId)
         val courseId = externalCourseId(app, title)
-        val session = ManualSessionDraft(
+        val draft = ManualSessionDraft(
             id = sessionId,
             dayOfWeek = slot.dayOfWeek,
             startPeriod = slot.startPeriod,
             endPeriod = slot.endPeriod,
             weeks = WeekSet.of(slot.week),
             location = location,
-        ).toSession(courseId)
+        )
         return db.withTransaction {
             // 旧版的数据先并好再写：先写的那一周要是带着自己的设置建出新课，合并时其余几周的设置就用不上了
             val merged = mergePerEventCourses()
             val existing = db.sessions().byId(sessionId)?.toModel()
+            val session = draft.toSession(courseId).copy(note = existing?.note)
             if (existing == session) return@withTransaction if (merged) EventWrite.CHANGED else EventWrite.UNCHANGED
             // 改了名字的活动从原来那门课挪出来
             val previous = existing?.courseId?.takeIf { it != courseId }?.let { db.courses().byId(it)?.toModel() }
@@ -283,15 +284,12 @@ class ScheduleRepository(
                     updatedAt = now,
                 ).toEntity()))
             }
-            when {
-                existing == null -> db.sessions().insert(listOf(session.toEntity()))
-                // 时段和地点没变，只是换了课：原地改，用户对这次的本地调整留着
-                existing.copy(courseId = courseId) == session -> db.sessions().update(session.toEntity())
-                // 时段或地点变了：对旧时段的本地调整一起作废
-                else -> {
-                    db.sessions().deleteByIds(listOf(sessionId))
-                    db.sessions().insert(listOf(session.toEntity()))
-                }
+            if (existing == null) {
+                db.sessions().insert(listOf(session.toEntity()))
+            } else {
+                // 改名只移动所属课程。时段或地点变化时移除过期的本地调整，保留本次备注。
+                if (existing.copy(courseId = courseId) != session) db.overrides().delete(sessionId)
+                db.sessions().update(session.toEntity())
             }
             previous?.let { deleteIfEmpty(it.id) }
             EventWrite.CHANGED
