@@ -54,6 +54,14 @@ data class CampusTransaction(
 
 data class CampusTransactionPage(val accountKey: String, val records: List<CampusTransaction>, val total: Int, val nextOffset: Int?)
 
+/** 同页含不完整记录时，已识别的充值仅用于阻止重复支付。 */
+class CampusCredits(val accountKey: String, val records: List<CampusTransaction>) {
+    init {
+        require(records.isNotEmpty() && records.all { it.kind == "RECHARGE" && it.id.isNotBlank() })
+    }
+    override fun toString() = "CampusCredits(redacted)"
+}
+
 data class CampusWalletSnapshot(val wallets: List<CampusWallet>, val updatedAt: Long)
 
 data class CampusWallet(val name: String, val balance: String, val unit: String)

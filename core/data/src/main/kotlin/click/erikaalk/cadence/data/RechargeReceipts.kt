@@ -2,6 +2,8 @@ package click.erikaalk.cadence.data
 
 import click.erikaalk.cadence.provider.CampusTransaction
 import click.erikaalk.cadence.provider.CampusTransactionPage
+import click.erikaalk.cadence.provider.ProviderError
+import click.erikaalk.cadence.provider.ProviderResult
 import click.erikaalk.cadence.data.CampusRechargeReviews.Review
 import java.time.Instant
 import java.time.LocalDate
@@ -31,12 +33,24 @@ class RechargeHistory(
 
     class PageResult internal constructor(val check: SchoolAccounts.RechargeCheck, val accepted: Boolean)
 
-    internal fun record(page: CampusTransactionPage, current: SchoolAccounts.RechargeCheck): PageResult {
-        if (complete || page.accountKey != accountKey || !current.sameRequest(request)) return PageResult(current, false)
-        if (accept(page)) return PageResult(current.withRecords(page.records), true)
+    internal fun record(result: ProviderResult<CampusTransactionPage>, current: SchoolAccounts.RechargeCheck): PageResult {
+        if (complete || !current.sameRequest(request)) return PageResult(current, false)
+        val partial = when (result) {
+            is ProviderResult.Success -> {
+                val page = result.value
+                if (page.accountKey != accountKey) return PageResult(current, false)
+                if (accept(page)) return PageResult(current.withRecords(page.records), true)
+                page.records
+            }
+            is ProviderResult.Failure -> {
+                val credits = (result.error as? ProviderError.ParseFailed)?.credits
+                if (credits == null || credits.accountKey != accountKey) return PageResult(current, false)
+                credits.records
+            }
+        }
         // 同一页的其他异常记录会阻止继续支付，已查到的有效到账仍需保存。
         val dates = requestedDates()
-        val records = page.records.filter { it.id.isNotBlank() && it.occurredAt in dates }
+        val records = partial.filter { it.id.isNotBlank() && it.occurredAt in dates }
         return PageResult(current.withRecords(records), false)
     }
 

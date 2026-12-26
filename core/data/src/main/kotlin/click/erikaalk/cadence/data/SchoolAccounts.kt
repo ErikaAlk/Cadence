@@ -130,7 +130,7 @@ class SchoolAccounts(
 
     /** 保留已查到的到账证据，后续分页变化或查询范围缩短都不能让付款入口重新出现。 */
     suspend fun recordRechargeReceipts(
-        sourceId: String, history: RechargeHistory, page: CampusTransactionPage,
+        sourceId: String, history: RechargeHistory, page: ProviderResult<CampusTransactionPage>,
     ): RechargeHistory.PageResult? = withSourceLock(sourceId) {
         withContext(Dispatchers.IO) {
             val accountKey = history.accountKey

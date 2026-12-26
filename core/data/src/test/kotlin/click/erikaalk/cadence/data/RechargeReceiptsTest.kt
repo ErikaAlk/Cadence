@@ -2,6 +2,9 @@ package click.erikaalk.cadence.data
 
 import click.erikaalk.cadence.provider.CampusTransaction
 import click.erikaalk.cadence.provider.CampusTransactionPage
+import click.erikaalk.cadence.provider.CampusCredits
+import click.erikaalk.cadence.provider.ProviderError
+import click.erikaalk.cadence.provider.ProviderResult
 import click.erikaalk.cadence.data.CampusRechargeReviews.Review
 import java.time.LocalDate
 import java.time.ZoneId
@@ -93,6 +96,22 @@ class RechargeReceiptsTest {
     }
 
     @Test
+    fun parsingFailureOnlyRetainsEligibleCreditsAndNeverCompletesHistory() {
+        val day = LocalDate.of(1970, 1, 1)
+        val check = checkOf(attempt)
+        val history = RechargeHistory("a", day, day, check)
+        val records = listOf(record("credit", 110_000), record("prior", 99_000), record("later", 86_400_000))
+        fun failure(account: String) = ProviderResult.Failure(ProviderError.ParseFailed("流水不完整", CampusCredits(account, records)))
+        val result = history.record(failure("a"), check)
+        assertFalse(result.accepted)
+        assertFalse(history.complete)
+        assertEquals("credit", result.check.receipts?.uniqueId)
+        assertNull(result.check.paymentUrl)
+        assertNull(history.record(failure("other"), check).check.receipts)
+        assertNull(history.record(failure("a"), checkOf(attempt, revision = 2)).check.receipts)
+    }
+
+    @Test
     fun invalidPageKeepsValidSameAccountReceiptsEvenIfTheyDisappearOnRetry() {
         val day = LocalDate.of(1970, 1, 1)
         val check = checkOf(attempt)
@@ -100,16 +119,16 @@ class RechargeReceiptsTest {
         val invalid = record("another-day", 86_400_000)
         val mixed = CampusTransactionPage("a", listOf(credit, invalid), 2, null)
         val history = RechargeHistory("a", day, day, check)
-        val result = history.record(mixed, check)
+        val result = history.record(ProviderResult.Success(mixed), check)
         assertFalse(result.accepted)
         assertFalse(history.complete)
         assertEquals("credit", result.check.receipts?.uniqueId)
         val retry = RechargeHistory("a", day, day, result.check)
-        val retried = retry.record(CampusTransactionPage("a", emptyList(), 0, null), result.check)
+        val retried = retry.record(ProviderResult.Success(CampusTransactionPage("a", emptyList(), 0, null)), result.check)
         assertTrue(retried.accepted)
         assertNull(retried.check.paymentUrl)
-        assertNull(history.record(mixed.copy(accountKey = "other"), check).check.receipts)
-        assertNull(history.record(mixed, checkOf(attempt, revision = 2)).check.receipts)
+        assertNull(history.record(ProviderResult.Success(mixed.copy(accountKey = "other")), check).check.receipts)
+        assertNull(history.record(ProviderResult.Success(mixed), checkOf(attempt, revision = 2)).check.receipts)
     }
 
     @Test

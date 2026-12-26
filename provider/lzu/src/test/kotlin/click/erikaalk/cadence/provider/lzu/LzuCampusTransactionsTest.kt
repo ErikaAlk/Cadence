@@ -139,6 +139,21 @@ class LzuCampusTransactionsTest {
         val doc = Jsoup.parse(xml, "", Parser.xmlParser())
         assertIs<ProviderResult.Failure>(LzuCampusCard.parseTransactions(doc, "account", 0))
     }
+
+    @Test fun `异常分页仍保留同页可确认的充值记录`() {
+        val credit = "<Table><Day>17日</Day><Time>12:19:28</Time><Money>20.00元</Money>" +
+            "<PayRecNum>credit</PayRecNum><Unit>元</Unit><FeeCategory>2</FeeCategory></Table>"
+        val broken = "<Table><Day>17日</Day><Time>12:19:29</Time><Money>-2.00元</Money>" +
+            "<PayRecNum>other</PayRecNum><Unit>元</Unit></Table>"
+        for (rows in listOf(credit + broken, broken + credit, credit + credit)) {
+            val doc = response("<Code>1</Code><AllRecSum>2</AllRecSum><Row><Month>202611</Month>$rows</Row>")
+            val failure = assertIs<ProviderResult.Failure>(LzuCampusCard.parseTransactions(doc, "account", 0))
+            val credits = assertNotNull(assertIs<ProviderError.ParseFailed>(failure.error).credits)
+            assertEquals("account", credits.accountKey)
+            assertEquals("credit", credits.records.single().id)
+            assertEquals(2000L, credits.records.single().amountMinor)
+        }
+    }
     @Test fun `金额多余有效小数与溢出明确失败`() {
         assertIs<ProviderResult.Failure>(parse("-1.239元"))
         assertIs<ProviderResult.Failure>(parse("-92233720368547758.09元"))

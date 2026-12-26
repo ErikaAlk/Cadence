@@ -104,7 +104,7 @@ sealed interface ProviderError {
     data object AuthExpired : ProviderError
 
     /** 页面结构变了，解析不出来。要开发者介入，本地课表必须原样保留。 */
-    data class ParseFailed(val detail: String) : ProviderError
+    data class ParseFailed(val detail: String, val credits: CampusCredits? = null) : ProviderError
 
     /** 学校服务器自己出错。 */
     data class Server(val code: Int) : ProviderError

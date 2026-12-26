@@ -9,6 +9,7 @@ import kotlinx.serialization.json.*
 import okhttp3.*
 import okio.ByteString.Companion.toByteString
 import org.jsoup.nodes.Document
+import org.jsoup.nodes.Element
 import java.time.ZonedDateTime
 import java.time.LocalDate
 import java.time.LocalTime
@@ -388,42 +389,69 @@ class LzuCampusCard(private val mobile: LzuMobile) : CampusCardAdapter {
             })
         }
 
-        internal fun parseTransactions(doc: org.jsoup.nodes.Document, accountKey: String, offset: Int): ProviderResult<CampusTransactionPage> {
+        internal fun parseTransactions(doc: Document, accountKey: String, offset: Int): ProviderResult<CampusTransactionPage> {
             val total = doc.selectFirst("AllRecSum")?.text()?.toIntOrNull()
-                ?: return mobileParseFailure("校园卡交易响应缺少总记录数")
             val records = mutableListOf<CampusTransaction>()
+            var error: String? = null
             for (month in doc.select("EasyTong > Row")) {
-                val yearMonth = month.selectFirst("Month")?.text().orEmpty()
+                val value = month.selectFirst("Month")?.text().orEmpty()
+                if (!MONTH_PATTERN.matches(value)) {
+                    error = "校园卡交易月份无效"
+                    continue
+                }
+                val yearMonth = YearMonth.of(value.take(4).toInt(), value.takeLast(2).toInt())
                 for (row in month.select("Table")) {
-                    val id = row.selectFirst("PayRecNum")?.text()?.takeIf { it.isNotBlank() }
-                        ?: return mobileParseFailure("校园卡交易缺少唯一编号")
-                    val day = row.selectFirst("Day")?.text()?.removeSuffix("日")?.toIntOrNull()
-                        ?: return mobileParseFailure("校园卡交易日期无效")
-                    val unit = row.selectFirst("Unit")?.text()
-                    if (unit != "元") return mobileParseFailure("校园卡交易币种无效")
-                    val amount = row.selectFirst("Money")?.text()?.removeSuffix(unit)?.toBigDecimalOrNull()
-                        ?: return mobileParseFailure("校园卡交易金额无效")
-                    if (amount.stripTrailingZeros().scale() > 2 || amount.abs() > Long.MAX_VALUE.toBigDecimal().movePointLeft(2))
-                        return mobileParseFailure("校园卡交易金额超出支持范围")
-                    if (!Regex("[0-9]{4}(0[1-9]|1[0-2])").matches(yearMonth)) return mobileParseFailure("校园卡交易月份无效")
-                    val ym = YearMonth.of(yearMonth.take(4).toInt(), yearMonth.takeLast(2).toInt())
-                    if (!ym.isValidDay(day)) return mobileParseFailure("校园卡交易日期无效")
-                    val timeText = row.selectFirst("Time")?.text().orEmpty()
-                    if (!Regex("([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]").matches(timeText)) return mobileParseFailure("校园卡交易时间无效")
-                    val time = LocalTime.parse(timeText)
-                    val date = ym.atDay(day)
-                    val fee = row.selectFirst("FeeCategory")?.text()?.takeIf { it.isNotBlank() }
-                        ?: return mobileParseFailure("校园卡交易缺少类别")
-                    records += CampusTransaction(id, date.atTime(time).atZone(ZoneId.of("Asia/Shanghai")).toInstant().toEpochMilli(),
-                        amount.movePointRight(2).longValueExact(), when (fee) { "1" -> "CONSUMPTION"; "2" -> "RECHARGE"; "3" -> "SUBSIDY"; "4" -> "TRANSFER"; else -> "OTHER" },
-                        row.selectFirst("TypeName")?.text().orEmpty(), row.selectFirst("UploadTime")?.text().orEmpty(),
-                        row.selectFirst("BusinessName")?.text().orEmpty(), merchantKind(row.selectFirst("BusinessName")?.text().orEmpty()))
+                    when (val result = parseTransaction(row, yearMonth)) {
+                        is ProviderResult.Success -> records += result.value
+                        is ProviderResult.Failure -> error = (result.error as ProviderError.ParseFailed).detail
+                    }
                 }
             }
-            if (total < 0 || records.map { it.id }.distinct().size != records.size || offset + records.size > total ||
-                (records.isEmpty() && offset < total)) return mobileParseFailure("校园卡交易分页返回不完整")
-            val next = (offset + records.size).takeIf { it < total }
-            return ProviderResult.Success(CampusTransactionPage(accountKey, records, total, next))
+            val count = offset.toLong() + records.size
+            if (total == null) error = "校园卡交易响应缺少总记录数"
+            else if (error == null && (count > total || records.map { it.id }.toSet().size != records.size ||
+                    (records.isEmpty() && offset < total))) error = "校园卡交易分页返回不完整"
+            if (error != null) {
+                val credits = records.filter { it.kind == "RECHARGE" }.distinct()
+                val evidence = if (credits.isEmpty()) null else CampusCredits(accountKey, credits)
+                return ProviderResult.Failure(ProviderError.ParseFailed(error, evidence))
+            }
+            val size = checkNotNull(total)
+            return ProviderResult.Success(CampusTransactionPage(accountKey, records, size, count.toInt().takeIf { it < size }))
+        }
+
+        private val MONTH_PATTERN = Regex("[0-9]{4}(0[1-9]|1[0-2])")
+        private val TIME_PATTERN = Regex("([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]")
+        private val TRANSACTION_ZONE = ZoneId.of("Asia/Shanghai")
+
+        private fun parseTransaction(row: Element, month: YearMonth): ProviderResult<CampusTransaction> {
+            val id = row.selectFirst("PayRecNum")?.text()?.takeIf { it.isNotBlank() }
+                ?: return mobileParseFailure("校园卡交易缺少唯一编号")
+            val day = row.selectFirst("Day")?.text()?.removeSuffix("日")?.toIntOrNull()?.takeIf(month::isValidDay)
+                ?: return mobileParseFailure("校园卡交易日期无效")
+            val unit = row.selectFirst("Unit")?.text()
+            if (unit != "元") return mobileParseFailure("校园卡交易币种无效")
+            val amount = row.selectFirst("Money")?.text()?.removeSuffix(unit)?.toBigDecimalOrNull()
+                ?: return mobileParseFailure("校园卡交易金额无效")
+            if (amount.stripTrailingZeros().scale() > 2 || amount.abs() > Long.MAX_VALUE.toBigDecimal().movePointLeft(2))
+                return mobileParseFailure("校园卡交易金额超出支持范围")
+            val timeText = row.selectFirst("Time")?.text().orEmpty()
+            if (!TIME_PATTERN.matches(timeText)) return mobileParseFailure("校园卡交易时间无效")
+            val at = month.atDay(day).atTime(LocalTime.parse(timeText)).atZone(TRANSACTION_ZONE).toInstant()
+            val kind = when (row.selectFirst("FeeCategory")?.text()) {
+                null, "" -> return mobileParseFailure("校园卡交易缺少类别")
+                "1" -> "CONSUMPTION"
+                "2" -> "RECHARGE"
+                "3" -> "SUBSIDY"
+                "4" -> "TRANSFER"
+                else -> "OTHER"
+            }
+            val merchant = row.selectFirst("BusinessName")?.text().orEmpty()
+            return ProviderResult.Success(CampusTransaction(
+                id, at.toEpochMilli(), amount.movePointRight(2).longValueExact(), kind,
+                row.selectFirst("TypeName")?.text().orEmpty(), row.selectFirst("UploadTime")?.text().orEmpty(),
+                merchant, merchantKind(merchant),
+            ))
         }
 
         internal fun merchantKind(name: String): String = when {
