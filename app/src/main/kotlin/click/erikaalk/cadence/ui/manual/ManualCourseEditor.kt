@@ -226,8 +226,18 @@ private fun SessionGroup(title: String, draft: SessionDraftState, maxPeriod: Int
                 },
             )
         }
-        row { p -> StepperRow("开始节次", p, draft.start, 1..maxPeriod) { draft.start = it } }
-        row { p -> StepperRow("结束节次", p, draft.end, 1..maxPeriod) { draft.end = it } }
+        row { p ->
+            StepperRow("开始节次", p, draft.start, 1..maxPeriod) {
+                draft.start = it
+                draft.end = maxOf(draft.end, it)
+            }
+        }
+        row { p ->
+            StepperRow("结束节次", p, draft.end, 1..maxPeriod) {
+                draft.end = it
+                draft.start = minOf(draft.start, it)
+            }
+        }
         // 4 个互斥项、标签短、要直接比较：分段按钮
         row { p ->
             CoCardRow(p) {

@@ -229,8 +229,8 @@ class ScheduleBackup(private val db: CadenceDatabase, private val repo: Schedule
         for (session in parsedSessions) {
             val source = sources[session.courseId] ?: continue // 缺少课程由数据库外键拒绝
             val local = overridesById[session.id]
-            if (!repo.supportsPeriods(source, session.startPeriod, session.endPeriod) ||
-                (local != null && !repo.supportsPeriods(
+            if (!canImportPeriods(source, session.startPeriod, session.endPeriod) ||
+                (local != null && !canImportPeriods(
                     source, local.startPeriod ?: session.startPeriod, local.endPeriod ?: session.endPeriod,
                 ))
             ) throw JSONException("备份中的上课节次与当前作息不符")
@@ -297,6 +297,11 @@ class ScheduleBackup(private val db: CadenceDatabase, private val repo: Schedule
     }
 
     private data class ImportedSemester(val name: String, val startDate: LocalDate, val totalWeeks: Int)
+
+    // 旧版编辑器允许手动课排到第 20 节。保留原始节次，不为它猜测上课时间。
+    private fun canImportPeriods(source: String, start: Int, end: Int): Boolean =
+        repo.supportsPeriods(source, start, end) ||
+            (source == Course.SOURCE_MANUAL && start in 1..20 && end in start..20)
 
     private fun JSONObject.records(key: String, idKey: String = "id"): JSONArray {
         val records = getJSONArray(key)

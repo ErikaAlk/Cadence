@@ -130,6 +130,17 @@ class ScheduleBackupTest {
     private fun allPlans() = PlanRepository(db).observeAll()
 
     @Test
+    fun `旧版手动课程保留超出当前作息的节次并能再次导入`() = runTest {
+        val root = JSONObject(file())
+        root.getJSONArray("sessions").getJSONObject(0).put("startPeriod", 13).put("endPeriod", 20)
+        backup.import(root.toString())
+        backup.import(backup.export())
+        val restored = repo.currentSchedule().sessions.single()
+        assertEquals(13, restored.startPeriod)
+        assertEquals(20, restored.endPeriod)
+    }
+
+    @Test
     fun `超出作息的节次不能覆盖原课表`() = runTest {
         val root = JSONObject(file())
         root.getJSONArray("sessions").getJSONObject(0).put("startPeriod", 999).put("endPeriod", 999)
