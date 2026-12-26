@@ -5,30 +5,13 @@ import androidx.work.WorkManager
 import click.erikaalk.cadence.data.SyncOutcome
 import click.erikaalk.cadence.graph
 import click.erikaalk.cadence.model.AuthState
-import click.erikaalk.cadence.model.ScheduleSource
-import click.erikaalk.cadence.model.SourceType
 import click.erikaalk.cadence.provider.ProviderLog
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import java.time.Duration
-import java.time.Instant
 import java.util.concurrent.atomic.AtomicBoolean
 
-/**
- * 打开 App 时顺手同步一次。
- *
- * **为什么不是后台定时任务。** 教务的 `JSESSIONID` 空闲几十分钟就失效，
- * 而定时任务是隔天才跑的，跑起来会话必然已经死了——原来那个"每天一次"
- * 从来没有成功的机会，只会半夜弹一条"需要重新登录"。
- * 兰大 SSO 有图形验证码还要短信验证，后台静默重登这条路走不通，
- * 所以同步只在你打开 App、会话还热着的时候做。
- *
- * 课表一学期也改不了几次，这个频率足够；真要立刻拉一次，设置里点学校名。
- */
+/** 打开应用时按来源检查同步条件，用户也可以在设置中手动同步。 */
 object ForegroundSync {
-
-    /** 距上次同步不到这么久就不再打扰教务。 */
-    private val MIN_INTERVAL: Duration = Duration.ofHours(6)
 
     private val running = AtomicBoolean(false)
 
@@ -51,9 +34,8 @@ object ForegroundSync {
                         .forEach { s -> graph.authStore.load(s.id)?.let { KeepAlive.register(it) } }
                 }
                 sources
-                    .filter { it.shouldSyncOnOpen() }
                     .forEach { source ->
-                        when (val outcome = graph.sync.sync(source.id)) {
+                        when (val outcome = graph.sync.syncOnOpen(source)) {
                             is SyncOutcome.Applied -> ProviderLog.d(
                                 TAG,
                                 "打开同步：" + outcome.diff.changeCount + " 处变化，" + outcome.conflicts.size + " 处和本地覆盖冲突",
@@ -84,15 +66,6 @@ object ForegroundSync {
         graph.couple.push(graph.repository.currentSchedule())
             ?.let { ProviderLog.d(TAG, "情侣课表上传：$it") }
         graph.couple.pull(automatic = true)?.let { ProviderLog.d(TAG, "情侣课表拉取：$it") }
-    }
-
-    private fun ScheduleSource.shouldSyncOnOpen(): Boolean {
-        if (sourceType != SourceType.SCHOOL) return false
-        if (!enabled || !syncEnabled) return false
-        // 失效了就等用户重新登录，别每次打开都去撞一次墙
-        if (authState != AuthState.CONNECTED) return false
-        val last = lastSyncTime ?: return true
-        return Duration.between(last, Instant.now()) >= MIN_INTERVAL
     }
 
     /**
