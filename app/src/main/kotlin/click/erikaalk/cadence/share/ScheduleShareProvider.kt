@@ -170,7 +170,7 @@ class ScheduleShareProvider : ContentProvider() {
      */
     override fun insert(uri: Uri, values: ContentValues?): Uri? {
         requireNotNull(values) { "没有内容" }
-        if (uri.pathSegments == listOf(PATH_PLANS)) return applyPlans(listOf(planPut(values))).single().uri
+        if (uri.pathSegments.firstOrNull() == PATH_PLANS) return applyPlans(listOf(planPut(uri, values))).single().uri
         require(uri.pathSegments == listOf(PATH_EVENTS)) { "只能往 $PATH_EVENTS 和 $PATH_PLANS 写" }
         val externalId = values.getAsString("external_id")
         require(externalId != null && EXTERNAL_ID.matches(externalId)) { "external_id 要是 1-64 位字母、数字或 -_.:" }
@@ -236,14 +236,15 @@ class ScheduleShareProvider : ContentProvider() {
             throw IllegalArgumentException("计划的批量写入不支持反向引用", e)
         }
         return when {
-            operation.isInsert -> planPut(values())
+            operation.isInsert -> planPut(uri, values())
             operation.isUpdate -> planMark(uri, values())
             operation.isDelete -> PlanWrite.Remove(planIdOf(uri))
             else -> throw IllegalArgumentException("计划只能 insert、update、delete")
         }
     }
 
-    private fun planPut(values: ContentValues): PlanWrite.Put {
+    private fun planPut(uri: Uri, values: ContentValues): PlanWrite.Put {
+        require(uri.pathSegments == listOf(PATH_PLANS)) { "写入计划时地址必须为 $PATH_PLANS，编号放在 external_id 里" }
         val id = values.getAsString("external_id")
         require(id != null && EXTERNAL_ID.matches(id)) { "external_id 要是 1-64 位字母、数字或 -_.:" }
         val draft = PlanDraft(
