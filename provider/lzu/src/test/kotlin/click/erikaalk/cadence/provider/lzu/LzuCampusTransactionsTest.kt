@@ -37,7 +37,7 @@ class LzuCampusTransactionsTest {
     }
 
     @Test fun `校园卡会话必须有账户和可用于请求头的令牌`() {
-        fun parseSession(body: String) = LzuCampusCard.parseCardSession(body, ProviderSession(emptyMap()), 1)
+        fun parseSession(body: String) = LzuCampusCard.parseCardSession(MobileBody.decode(body), ProviderSession(emptyMap()), 1)
         assertIs<ProviderResult.Success<*>>(parseSession("""{"code":1,"accNum":"001","token":"abc"}"""))
         for (body in listOf(
             """{"code":1,"accNum":"","token":"abc"}""", """{"code":1,"accNum":"a","token":[]}""",
@@ -46,19 +46,19 @@ class LzuCampusTransactionsTest {
     }
 
     @Test fun `付款码只接受非空字符串且保留开头的零`() {
-        val valid = LzuCampusCard.parsePaymentCode("""{"code":1,"qRCode":"00123"}""")
+        val valid = LzuCampusCard.parsePaymentCode(MobileBody.decode("""{"code":1,"qRCode":"00123"}"""))
         assertEquals("00123", assertIs<ProviderResult.Success<CampusPaymentCode>>(valid).value.value)
         for (code in listOf("123", "true", "null", "[]", "{}", "\"  \"", "\"null\"")) {
-            val result = LzuCampusCard.parsePaymentCode("""{"code":1,"qRCode":$code}""")
+            val result = LzuCampusCard.parsePaymentCode(MobileBody.decode("""{"code":1,"qRCode":$code}"""))
             assertIs<ProviderError.ParseFailed>(assertIs<ProviderResult.Failure>(result).error)
         }
     }
 
     @Test fun `付款码缺字段时不触发重新登录`() {
         for (body in listOf("""{"code":1}""", """{"code":{}}""", "[]", "", "<html></html>")) {
-            assertIs<ProviderError.ParseFailed>(assertIs<ProviderResult.Failure>(LzuCampusCard.parsePaymentCode(body)).error)
+            assertIs<ProviderError.ParseFailed>(assertIs<ProviderResult.Failure>(LzuCampusCard.parsePaymentCode(MobileBody.decode(body))).error)
         }
-        val expired = LzuCampusCard.parsePaymentCode("""{"code":40014}""")
+        val expired = LzuCampusCard.parsePaymentCode(MobileBody.decode("""{"code":40014}"""))
         assertIs<ProviderError.AuthExpired>(assertIs<ProviderResult.Failure>(expired).error)
     }
 
@@ -67,15 +67,16 @@ class LzuCampusTransactionsTest {
         for (body in listOf(
             """{"Code":1,"Url":"$url"}""",
             "<EasyTong><Code>1</Code><Url>https://example.org/path?id=a%2Bb&amp;channel=3</Url></EasyTong>",
-        )) assertEquals(url, assertIs<ProviderResult.Success<CampusRechargePayment>>(LzuCampusCard.parsePayment(body)).value.url)
+        )) assertEquals(url, assertIs<ProviderResult.Success<CampusRechargePayment>>(LzuCampusCard.parsePayment(MobileBody.decode(body))).value.url)
         for (urlValue in listOf("https://", "https://bad host/", "http://account@example.org/", "https://example.org:99999/")) {
-            assertIs<ProviderResult.Failure>(LzuCampusCard.parsePayment("""{"Code":1,"Url":"$urlValue"}"""))
+            val body = MobileBody.decode("""{"Code":1,"Url":"$urlValue"}""")
+            assertIs<ProviderResult.Failure>(LzuCampusCard.parsePayment(body))
         }
     }
 
     @Test fun `支付响应字段类型不正确时返回解析失败`() {
         for (body in listOf("""{"Code":1,"Url":{}}""", """{"Code":[],"Url":"https://example.org"}""")) {
-            assertIs<ProviderError.ParseFailed>(assertIs<ProviderResult.Failure>(LzuCampusCard.parsePayment(body)).error)
+            assertIs<ProviderError.ParseFailed>(assertIs<ProviderResult.Failure>(LzuCampusCard.parsePayment(MobileBody.decode(body))).error)
         }
     }
 

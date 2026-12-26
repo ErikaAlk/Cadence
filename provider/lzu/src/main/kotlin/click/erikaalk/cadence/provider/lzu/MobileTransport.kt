@@ -2,45 +2,83 @@ package click.erikaalk.cadence.provider.lzu
 
 import click.erikaalk.cadence.provider.*
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody
+import okhttp3.ResponseBody
+import org.jsoup.Jsoup
+import org.jsoup.nodes.Document
+import org.jsoup.parser.Parser
 import retrofit2.Call
 import retrofit2.Callback
+import retrofit2.Converter
 import retrofit2.Response
 import retrofit2.Retrofit
-import retrofit2.converter.scalars.ScalarsConverterFactory
 import retrofit2.http.*
+import java.lang.reflect.Type
 import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
-/** Retrofit 完成响应读取，网络失败通过 onFailure 返回，解析异常保持原位失败。 */
-internal class MobileTransport(client: OkHttpClient) {
+/** 在 Retrofit 的响应转换阶段解码。原始响应、票据和解析错误中的原文都不进入日志。 */
+internal class MobileBody private constructor(val json: JsonObject? = null, val xml: Document? = null) {
+    companion object {
+        fun decode(text: String, encrypted: Boolean = false): MobileBody {
+            val raw = text.trim()
+            if (!encrypted && raw.startsWith('<')) return MobileBody(xml = Jsoup.parse(raw, "", Parser.xmlParser()))
+            val json = when {
+                raw.startsWith('{') -> raw
+                encrypted && raw.isNotEmpty() && raw.length % 32 == 0 && raw.all { it in "0123456789abcdefABCDEF" } ->
+                    MobileCipher.decrypt(raw)
+                else -> return MobileBody()
+            }
+            if (!json.startsWith('{')) return MobileBody()
+            return MobileBody(json = Json.parseToJsonElement(json) as? JsonObject)
+        }
+    }
+}
+
+internal class MobileTransport(client: OkHttpClient, encrypted: Boolean = false) {
     private interface Endpoint {
-        @GET fun get(@Url url: String, @HeaderMap headers: Map<String, String>): Call<String>
-        @POST fun post(@Url url: String, @HeaderMap headers: Map<String, String>, @Body body: RequestBody): Call<String>
+        @GET fun get(@Url url: String, @HeaderMap headers: Map<String, String>): Call<MobileBody>
+        @POST fun post(@Url url: String, @HeaderMap headers: Map<String, String>, @Body body: RequestBody): Call<MobileBody>
     }
     private val endpoint = Retrofit.Builder().baseUrl(LzuMobile.BASE).client(client)
-        .addConverterFactory(ScalarsConverterFactory.create()).build().create(Endpoint::class.java)
+        .addConverterFactory(object : Converter.Factory() {
+            override fun responseBodyConverter(type: Type, annotations: Array<out Annotation>, retrofit: Retrofit) =
+                if (type == MobileBody::class.java) Converter<ResponseBody, MobileBody> { MobileBody.decode(it.string(), encrypted) }
+                else null
+        }).build().create(Endpoint::class.java)
 
-    suspend fun execute(request: Request): ProviderResult<String> = suspendCancellableCoroutine { continuation ->
+    suspend fun execute(request: Request): ProviderResult<MobileBody> = suspendCancellableCoroutine { continuation ->
         val started = System.nanoTime()
         val headers = request.headers.toMap()
         val call = if (request.method == "POST") endpoint.post(request.url.toString(), headers, checkNotNull(request.body))
             else endpoint.get(request.url.toString(), headers)
         continuation.invokeOnCancellation { call.cancel() }
-        call.enqueue(object : Callback<String> {
-            override fun onResponse(call: Call<String>, response: Response<String>) {
+        call.enqueue(object : Callback<MobileBody> {
+            override fun onResponse(call: Call<MobileBody>, response: Response<MobileBody>) {
                 ProviderLog.d("SchoolRequest", "${request.url.encodedPath.substringAfterLast('/')} ${response.code()} ${(System.nanoTime() - started) / 1_000_000}ms")
+                val body = response.body()
                 val result = when {
                     response.code() == 401 || response.code() == 403 -> ProviderResult.Failure(ProviderError.AuthExpired)
                     !response.isSuccessful -> ProviderResult.Failure(ProviderError.Server(response.code()))
-                    else -> ProviderResult.Success(checkNotNull(response.body()))
+                    body == null || (body.json == null && body.xml == null) -> mobileParseFailure("学校接口响应为空或格式无效")
+                    else -> ProviderResult.Success(body)
                 }
                 response.errorBody()?.close()
                 if (continuation.isActive) continuation.resume(result)
             }
-            override fun onFailure(call: Call<String>, error: Throwable) {
-                if (continuation.isActive) continuation.resume(ProviderResult.Failure(ProviderError.Network(error.javaClass.simpleName)))
+            override fun onFailure(call: Call<MobileBody>, error: Throwable) {
+                if (!continuation.isActive) return
+                val failure = when (error) {
+                    is SerializationException -> mobileParseFailure("学校接口返回的 JSON 不完整或格式无效")
+                    is java.io.IOException -> ProviderResult.Failure(ProviderError.Network(error.javaClass.simpleName))
+                    else -> return continuation.resumeWithException(error)
+                }
+                continuation.resume(failure)
             }
         })
     }

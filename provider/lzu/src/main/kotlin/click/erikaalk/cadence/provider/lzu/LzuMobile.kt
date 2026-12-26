@@ -26,7 +26,7 @@ class LzuMobile : AccountAdapter {
     private val client = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS).readTimeout(20, TimeUnit.SECONDS)
         .followRedirects(false).build()
-    private val transport = MobileTransport(client)
+    private val transport = MobileTransport(client, encrypted = true)
 
     override suspend fun login(username: String, password: String): ProviderResult<ProviderSession> =
         withContext(Dispatchers.IO) {
@@ -80,14 +80,7 @@ class LzuMobile : AccountAdapter {
             else MobileCipher.encrypt(body.toString()).toRequestBody("application/json;charset=UTF-8".toMediaType()))
         val response = transport.execute(builder.build())
         if (response is ProviderResult.Failure) return response
-        val raw = (response as ProviderResult.Success).value.trim()
-        val json = if (raw.startsWith("{")) raw else {
-            if (raw.isEmpty() || raw.length % 32 != 0 || raw.any { it !in "0123456789abcdefABCDEF" })
-                return mobileParseFailure("学校接口没有返回可识别的加密响应")
-            MobileCipher.decrypt(raw)
-        }
-        if (!json.startsWith("{")) return mobileParseFailure("学校接口响应不是 JSON 对象")
-        val root = Json.parseToJsonElement(json) as? JsonObject
+        val root = (response as ProviderResult.Success).value.json
             ?: return mobileParseFailure("学校接口响应不是 JSON 对象")
         return ProviderResult.Success(root)
     }

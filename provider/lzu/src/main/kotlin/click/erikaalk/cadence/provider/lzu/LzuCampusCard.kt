@@ -8,8 +8,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.*
 import okhttp3.*
 import okio.ByteString.Companion.toByteString
-import org.jsoup.Jsoup
-import org.jsoup.parser.Parser
+import org.jsoup.nodes.Document
 import java.time.ZonedDateTime
 import java.time.LocalDate
 import java.time.LocalTime
@@ -91,9 +90,9 @@ class LzuCampusCard(private val mobile: LzuMobile) : CampusCardAdapter {
     private suspend fun accountId(card: CardSession, refresh: Boolean = false): ProviderResult<String> =
         card.accountLock.withLock {
             if (!refresh) card.epid?.let { return@withLock ProviderResult.Success(it) }
-            val account = signed("GetAccInfo", card)
+            val account = signedXml("GetAccInfo", card)
             if (account is ProviderResult.Failure) return@withLock account
-            val parsed = parseAccountId(xml((account as ProviderResult.Success).value))
+            val parsed = parseAccountId((account as ProviderResult.Success).value)
             if (parsed is ProviderResult.Success) card.epid = parsed.value
             parsed
         }
@@ -102,9 +101,9 @@ class LzuCampusCard(private val mobile: LzuMobile) : CampusCardAdapter {
         withCard(session) { card ->
             val epid = accountId(card)
             if (epid is ProviderResult.Failure) return@withCard epid
-            val result = signed("GetWalletMoney", card, mapOf("EPID" to (epid as ProviderResult.Success).value))
+            val result = signedXml("GetWalletMoney", card, mapOf("EPID" to (epid as ProviderResult.Success).value))
             if (result is ProviderResult.Failure) return@withCard result
-            parseWallets(xml((result as ProviderResult.Success).value))
+            parseWallets((result as ProviderResult.Success).value)
         }
     }
 
@@ -118,16 +117,16 @@ class LzuCampusCard(private val mobile: LzuMobile) : CampusCardAdapter {
 
     override suspend fun rechargeOptions(session: ProviderSession): ProviderResult<CampusRechargeOptions> = withContext(Dispatchers.IO) {
         withCard(session) { card ->
-            val result = signed("GetSelfTransferParams", card)
+            val result = signedXml("GetSelfTransferParams", card)
             if (result is ProviderResult.Failure) return@withCard result
-            val doc = xml((result as ProviderResult.Success).value)
+            val doc = (result as ProviderResult.Success).value
             val code = doc.selectFirst("Code")?.text()
             if (code in setOf("40004", "40014", "40015")) return@withCard ProviderResult.Failure(ProviderError.AuthExpired)
             if (code != "1") return@withCard mobileParseFailure(doc.selectFirst("Msg")?.text() ?: "无法读取学校充值设置")
             if (doc.selectFirst("IsSelf")?.text() != "1") return@withCard ProviderResult.Success(CampusRechargeOptions(false, "学校未为当前账户开通自助充值"))
-            val authority = signed("GetAccRechargeAuthority", card)
+            val authority = signedXml("GetAccRechargeAuthority", card)
             if (authority is ProviderResult.Failure) return@withCard authority
-            val permissions = xml((authority as ProviderResult.Success).value)
+            val permissions = (authority as ProviderResult.Success).value
             if (permissions.selectFirst("Code")?.text() != "1") return@withCard mobileParseFailure(permissions.selectFirst("Msg")?.text() ?: "无法读取充值权限")
             if (permissions.selectFirst("Authority")?.text() != "1") return@withCard ProviderResult.Success(CampusRechargeOptions(false, "学校不允许当前账户自助充值"))
             rechargeChoices(card)
@@ -138,9 +137,9 @@ class LzuCampusCard(private val mobile: LzuMobile) : CampusCardAdapter {
         val account = accountId(card, refresh = true)
         if (account is ProviderResult.Failure) return account
         val epid = (account as ProviderResult.Success).value
-        val walletsResult = signed("GetBankTransferWallet", card, mapOf("CardAccNum" to "0", "EPID" to epid))
+        val walletsResult = signedXml("GetBankTransferWallet", card, mapOf("CardAccNum" to "0", "EPID" to epid))
         if (walletsResult is ProviderResult.Failure) return walletsResult
-        val walletsDoc = xml((walletsResult as ProviderResult.Success).value)
+        val walletsDoc = (walletsResult as ProviderResult.Success).value
         if (walletsDoc.selectFirst("Code")?.text() != "1") return mobileParseFailure("无法读取充值钱包")
         val wallets = mutableListOf<CampusRechargeWallet>()
         for (row in walletsDoc.select("EasyTong > Table")) {
@@ -148,9 +147,9 @@ class LzuCampusCard(private val mobile: LzuMobile) : CampusCardAdapter {
             if (!name.contains("CPU", ignoreCase = true)) continue
             val cardId = row.selectFirst("CardAccNum")?.text()?.takeIf { it.isNotBlank() } ?: return mobileParseFailure("充值钱包缺少卡片编号")
             val walletId = row.selectFirst("WalletNum")?.text()?.takeIf { it.isNotBlank() } ?: return mobileParseFailure("充值钱包缺少编号")
-            val limitResult = signed("GetRechargeLimit", card, mapOf("CardAccNum" to cardId, "WalletNum" to walletId, "EPID" to epid))
+            val limitResult = signedXml("GetRechargeLimit", card, mapOf("CardAccNum" to cardId, "WalletNum" to walletId, "EPID" to epid))
             if (limitResult is ProviderResult.Failure) return limitResult
-            val limitDoc = xml((limitResult as ProviderResult.Success).value)
+            val limitDoc = (limitResult as ProviderResult.Success).value
             if (limitDoc.selectFirst("Code")?.text() != "1") return mobileParseFailure("无法读取学校充值限额")
             val limit = limitDoc.selectFirst("OneLimit")?.text()?.toBigDecimalOrNull() ?: return mobileParseFailure("学校充值限额无效")
             if (limit.signum() <= 0 || limit.stripTrailingZeros().scale() > 2 || limit > Long.MAX_VALUE.toBigDecimal().movePointLeft(2)) return mobileParseFailure("学校充值限额无效")
@@ -161,12 +160,12 @@ class LzuCampusCard(private val mobile: LzuMobile) : CampusCardAdapter {
         if (channelsResult is ProviderResult.Failure) return channelsResult
         val channelsBody = (channelsResult as ProviderResult.Success).value
         val channels: List<CampusRechargeChannel>
-        if (channelsBody.trimStart().startsWith("{")) {
-            val parsed = parseChannels(Json.parseToJsonElement(channelsBody).jsonObject)
+        if (channelsBody.json != null) {
+            val parsed = parseChannels(channelsBody.json)
             if (parsed is ProviderResult.Failure) return parsed
             channels = (parsed as ProviderResult.Success).value
         } else {
-            val channelsDoc = xml(channelsBody)
+            val channelsDoc = channelsBody.xml ?: return mobileParseFailure("支付渠道响应格式无效")
             if (channelsDoc.selectFirst("Code")?.text() != "1") return mobileParseFailure("学校支付渠道不可用：" + channelsDoc.selectFirst("Msg")?.text().orEmpty())
             val values = mutableListOf<CampusRechargeChannel>()
             for (row in channelsDoc.select("EasyTong > Table")) {
@@ -204,13 +203,13 @@ class LzuCampusCard(private val mobile: LzuMobile) : CampusCardAdapter {
         withCard(session) { card ->
             val epid = accountId(card)
             if (epid is ProviderResult.Failure) return@withCard epid
-            val result = signed("GetDealRec", card, mapOf(
+            val result = signedXml("GetDealRec", card, mapOf(
                 "BeginDate" to from.format(DateTimeFormatter.BASIC_ISO_DATE), "EndDate" to to.format(DateTimeFormatter.BASIC_ISO_DATE),
                 "CardAccNum" to "-1", "WalletNum" to "0", "TypeNum" to "-1", "BeginRecNum" to (offset + 1).toString(),
                 "Count" to count.toString(), "EPID" to (epid as ProviderResult.Success).value,
             ))
             if (result is ProviderResult.Failure) return@withCard result
-            val doc = xml((result as ProviderResult.Success).value)
+            val doc = (result as ProviderResult.Success).value
             val status = doc.selectFirst("Code")?.text()
             if (status in setOf("40004", "40014", "40015")) return@withCard ProviderResult.Failure(ProviderError.AuthExpired)
             if (status != "1") return@withCard mobileParseFailure("校园卡交易接口返回状态 $status")
@@ -219,13 +218,20 @@ class LzuCampusCard(private val mobile: LzuMobile) : CampusCardAdapter {
         }
     }
 
-    private suspend fun signed(path: String, session: CardSession, extra: Map<String, String> = emptyMap(), includeAccount: Boolean = true): ProviderResult<String> {
+    private suspend fun signedXml(path: String, session: CardSession, extra: Map<String, String> = emptyMap()): ProviderResult<Document> {
+        val result = signed(path, session, extra)
+        if (result is ProviderResult.Failure) return result
+        val document = (result as ProviderResult.Success).value.xml ?: return mobileParseFailure("校园卡响应格式无效")
+        return ProviderResult.Success(document)
+    }
+
+    private suspend fun signed(path: String, session: CardSession, extra: Map<String, String> = emptyMap(), includeAccount: Boolean = true): ProviderResult<MobileBody> {
         val values = (mapOf("Time" to now()) + (if (includeAccount) mapOf("AccNum" to session.account) else emptyMap()) + extra).toSortedMap()
         val signature = sign(values, session.token)
         return post(path, values + mapOf("Sign" to signature, "ContentType" to "application/json"), session.token)
     }
 
-    private suspend fun post(path: String, values: Map<String, String>, token: String? = null): ProviderResult<String> {
+    private suspend fun post(path: String, values: Map<String, String>, token: String? = null): ProviderResult<MobileBody> {
         val form = FormBody.Builder()
         values.forEach { (key, value) -> form.add(key, value) }
         val encoded = form.build()
@@ -243,8 +249,6 @@ class LzuCampusCard(private val mobile: LzuMobile) : CampusCardAdapter {
     private fun now() = ZonedDateTime.now(ZoneId.of("Asia/Shanghai")).format(DateTimeFormatter.ofPattern("yyyyMMddHHmmss"))
 
     companion object {
-        private fun xml(value: String) = Jsoup.parse(value, "", Parser.xmlParser())
-
         internal fun parseTicket(root: JsonObject): ProviderResult<String> {
             val status = root.intOrNull("code") ?: return mobileParseFailure("校园卡票据响应缺少状态码")
             if (status != 1) return ProviderResult.Failure(ProviderError.AuthExpired)
@@ -252,9 +256,8 @@ class LzuCampusCard(private val mobile: LzuMobile) : CampusCardAdapter {
             return ProviderResult.Success(ticket)
         }
 
-        internal fun parseCardSession(body: String, session: ProviderSession, version: Long): ProviderResult<CardSession> {
-            if (!body.trimStart().startsWith("{")) return mobileParseFailure("校园卡认证响应格式无效")
-            val value = Json.parseToJsonElement(body).jsonObject
+        internal fun parseCardSession(body: MobileBody, session: ProviderSession, version: Long): ProviderResult<CardSession> {
+            val value = body.json ?: return mobileParseFailure("校园卡认证响应格式无效")
             val status = value.intOrNull("code") ?: return mobileParseFailure("校园卡认证响应缺少状态码")
             if (status != 1) return ProviderResult.Failure(ProviderError.AuthExpired)
             val account = value.requiredText("accNum") ?: return mobileParseFailure("学校未返回校园卡账户")
@@ -263,24 +266,23 @@ class LzuCampusCard(private val mobile: LzuMobile) : CampusCardAdapter {
             return ProviderResult.Success(CardSession(account, token, session, version))
         }
 
-        internal fun parsePaymentCode(body: String): ProviderResult<CampusPaymentCode> {
-            if (!body.trimStart().startsWith("{")) return mobileParseFailure("付款码响应格式无效")
-            val root = Json.parseToJsonElement(body).jsonObject
+        internal fun parsePaymentCode(body: MobileBody): ProviderResult<CampusPaymentCode> {
+            val root = body.json ?: return mobileParseFailure("付款码响应格式无效")
             val status = root.intOrNull("code") ?: return mobileParseFailure("付款码响应缺少状态码")
             if (status != 1) return ProviderResult.Failure(ProviderError.AuthExpired)
             val code = root.requiredText("qRCode") ?: return mobileParseFailure("学校未返回有效付款码")
             return ProviderResult.Success(CampusPaymentCode(code, System.currentTimeMillis() + DISPLAY_MILLIS))
         }
 
-        internal fun parsePayment(body: String): ProviderResult<CampusRechargePayment> {
+        internal fun parsePayment(body: MobileBody): ProviderResult<CampusRechargePayment> {
             val paymentUrl: String?
-            if (body.trimStart().startsWith("{")) {
-                val response = Json.parseToJsonElement(body).jsonObject
+            if (body.json != null) {
+                val response = body.json
                 if (((response["Code"] ?: response["code"]) as? JsonPrimitive)?.contentOrNull != "1")
                     return mobileParseFailure("学校未返回有效订单状态，请核对支付记录")
                 paymentUrl = (response["Url"] as? JsonPrimitive)?.takeIf { it.isString }?.content
             } else {
-                val response = xml(body)
+                val response = body.xml ?: return mobileParseFailure("学校未返回有效订单状态，请核对支付记录")
                 if (response.selectFirst("Code")?.text() != "1") return mobileParseFailure(response.selectFirst("Msg")?.text() ?: "学校未创建充值订单")
                 paymentUrl = response.selectFirst("Url")?.text()
             }
