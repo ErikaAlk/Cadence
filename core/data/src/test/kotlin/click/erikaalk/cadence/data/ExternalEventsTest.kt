@@ -354,6 +354,19 @@ class ExternalEventsTest {
     }
 
     @Test
+    fun `含其他上课安排的手动课程不按旧版单次活动移动`() = runTest {
+        seedOldFormat()
+        val original = course(week7)
+        val extra = CourseSession("personal", week7, null, DayOfWeek.MONDAY, 1, 2, WeekSet.of(8))
+        db.sessions().insert(listOf(extra.toEntity()))
+        assertTrue(repo.mergeExternalEvents())
+        assertEquals(original, course(week7))
+        assertEquals(setOf(week7, extra.id), sessionsOf(week7).map { it.id }.toSet())
+        assertEquals(listOf(week8), sessionsOf(group).map { it.id })
+        assertFalse(repo.mergeExternalEvents())
+    }
+
+    @Test
     fun `旧活动的来源应用与编号冲突时单独保留并保护其他活动`() = runTest {
         seedOldFormat()
         val original = checkNotNull(db.courses().byId(week7)).copy(sourceCourseId = "other.app:task-1")
