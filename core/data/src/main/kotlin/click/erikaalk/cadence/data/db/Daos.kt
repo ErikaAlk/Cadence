@@ -35,6 +35,9 @@ interface CourseDao {
     @Query("SELECT DISTINCT colorIndex FROM course")
     suspend fun usedColorIndices(): List<Int>
 
+    @Query("DELETE FROM course WHERE id = :courseId AND NOT EXISTS (SELECT 1 FROM session WHERE courseId = :courseId)")
+    suspend fun deleteIfEmpty(courseId: String)
+
     /** 旧版外部活动的课程和上课安排共用同一个 ID。 */
     @Query("""
         SELECT c.* FROM course c JOIN session s ON s.id = c.id AND s.courseId = c.id

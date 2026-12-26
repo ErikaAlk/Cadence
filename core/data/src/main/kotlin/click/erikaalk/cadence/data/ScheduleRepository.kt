@@ -291,7 +291,7 @@ class ScheduleRepository(
                 if (existing.copy(courseId = courseId) != session) db.overrides().delete(sessionId)
                 db.sessions().update(session.toEntity())
             }
-            previous?.let { deleteIfEmpty(it.id) }
+            previous?.let { db.courses().deleteIfEmpty(it.id) }
             EventWrite.CHANGED
         }
     }
@@ -305,7 +305,7 @@ class ScheduleRepository(
         val session = db.sessions().byId(externalSessionId(app, externalId))
             ?: return@withTransaction EventDeletion(merged, false)
         db.sessions().deleteByIds(listOf(session.id))
-        deleteIfEmpty(session.courseId)
+        db.courses().deleteIfEmpty(session.courseId)
         EventDeletion(merged, true)
     }
 
@@ -350,10 +350,6 @@ class ScheduleRepository(
                 changed = true
             }
         }
-    }
-
-    private suspend fun deleteIfEmpty(courseId: String) {
-        if (db.sessions().byCourse(courseId).isEmpty()) db.courses().deleteByIds(listOf(courseId))
     }
 
     suspend fun renameCourse(courseId: String, officialName: String) =
