@@ -22,9 +22,16 @@ data class CourseDiff(
     val addedSessions: List<NormalizedSession>,
     val removedSessions: List<CourseSession>,
     val changedSessions: List<SessionChange>,
-    /** 匹配上且完全没变的 session，同步时原样跳过。 */
+    /** 排课内容相同，仍可能需要补录教务编号。 */
     val unchangedSessions: List<Pair<CourseSession, NormalizedSession>>,
 ) {
+    val courseIdChanged: Boolean
+        get() = !remote.sourceCourseId.isNullOrBlank() && remote.sourceCourseId != local.sourceCourseId
+
+    val sessionIdsChanged = unchangedSessions.filter { (existing, incoming) ->
+        !incoming.sourceSessionId.isNullOrBlank() && incoming.sourceSessionId != existing.sourceSessionId
+    }
+
     val hasChanges: Boolean
         get() = nameChange != null || addedSessions.isNotEmpty() ||
             removedSessions.isNotEmpty() || changedSessions.isNotEmpty()
@@ -36,6 +43,8 @@ data class ScheduleDiff(
     val removedCourses: List<Course>,
     val changedCourses: List<CourseDiff>,
     val unchangedCourseCount: Int,
+    /** 只补录编号的课程不计入面向用户的调课提示。 */
+    val identityUpdates: List<CourseDiff> = emptyList(),
 ) {
     val hasChanges: Boolean
         get() = addedCourses.isNotEmpty() || removedCourses.isNotEmpty() || changedCourses.isNotEmpty()
@@ -99,6 +108,7 @@ object DiffEngine {
             .groupBy { it.course.officialName.trim() }
         val added = mutableListOf<NormalizedCourse>()
         val changed = mutableListOf<CourseDiff>()
+        val identityUpdates = mutableListOf<CourseDiff>()
         var unchanged = 0
 
         for ((index, rc) in remote.courses.withIndex()) {
@@ -111,14 +121,17 @@ object DiffEngine {
             }
             usedLocal += match.course.id
             val d = diffCourse(match, rc)
-            if (d.hasChanges) changed += d else unchanged++
+            if (d.hasChanges) changed += d else {
+                unchanged++
+                if (d.courseIdChanged || d.sessionIdsChanged.isNotEmpty()) identityUpdates += d
+            }
         }
 
         val removed = localOfSource
             .filter { it.course.id !in usedLocal }
             .map { it.course }
 
-        return ScheduleDiff(sourceId, added, removed, changed, unchanged)
+        return ScheduleDiff(sourceId, added, removed, changed, unchanged, identityUpdates)
     }
 
     private fun diffCourse(local: CourseWithSessions, remote: NormalizedCourse): CourseDiff {

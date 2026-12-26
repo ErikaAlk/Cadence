@@ -44,8 +44,11 @@ object LzuScheduleParser {
             ?: return Outcome.NotASchedule("页面里没有找到含星期表头的课表表格")
 
         val dayColumns = readDayColumns(table)
-        if (dayColumns.size < MIN_DAY_COLUMNS) {
-            return Outcome.NotASchedule("表头里只认出 " + dayColumns.size + " 个星期列")
+        val width = directCells(requireNotNull(headerRowOf(table))).size
+        if (dayColumns.size < MIN_DAY_COLUMNS || dayColumns.values.toSet().size != dayColumns.size ||
+            dayColumns.keys.first() > 1 || dayColumns.keys.first() + dayColumns.size != width
+        ) {
+            return Outcome.NotASchedule("课表星期列缺失或重复")
         }
 
         val cells = readGrid(table, dayColumns)
@@ -54,7 +57,9 @@ object LzuScheduleParser {
 
         val byName = LinkedHashMap<String, MutableList<NormalizedSession>>()
         for (cell in cells) {
-            for (entry in splitEntries(cell.lines)) {
+            val entries = splitEntries(cell.lines)
+            if (entries.isEmpty()) return Outcome.NotASchedule("课表中有无法识别的课程")
+            for (entry in entries) {
                 byName.getOrPut(entry.name) { mutableListOf() } += NormalizedSession(
                     sourceSessionId = null,
                     dayOfWeek = cell.day,
@@ -66,7 +71,6 @@ object LzuScheduleParser {
                 )
             }
         }
-        if (byName.isEmpty()) return Outcome.NotASchedule("课表内容中没有可识别的课程名称")
 
         return Outcome.Parsed(
             byName.map { (name, sessions) ->
@@ -123,7 +127,7 @@ object LzuScheduleParser {
                 last.location == s.location &&
                 last.endPeriod + 1 == s.startPeriod
             if (continues) {
-                out[out.lastIndex] = last!!.copy(endPeriod = s.endPeriod)
+                out[out.lastIndex] = last.copy(endPeriod = s.endPeriod)
             } else {
                 out += s
             }
@@ -261,7 +265,7 @@ object LzuScheduleParser {
                 skipOccupied()
             }
             if (noon) continue
-            if (column <= lastDayColumn) return null
+            if (column != lastDayColumn + 1) return null
             rowPeriod = periodsHere?.last ?: (rowPeriod + 1)
         }
         return out.takeIf { rowPeriod > 0 }

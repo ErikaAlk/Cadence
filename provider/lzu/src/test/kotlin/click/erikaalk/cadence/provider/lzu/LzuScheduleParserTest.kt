@@ -40,6 +40,19 @@ class LzuScheduleParserTest {
 
     private fun page(body: String) = "<html><head><title>学生个人课表</title></head><body>$body</body></html>"
 
+    @Test
+    fun `星期列损坏或部分单元格无法识别时拒绝整张表`() {
+        for (html in listOf(
+            gridHtml.replace("星期三", "未知"),
+            gridHtml.replace("星期三", "星期二"),
+            gridHtml.replace("星期日", "未知"),
+            gridHtml.replaceFirst("第1-2节</td>", "第1-2节</td><td></td>"),
+            gridHtml.replaceFirst("&nbsp;", "第9周<br>讲课学时"),
+        )) {
+            assertTrue(LzuScheduleParser.parse(html) is LzuScheduleParser.Outcome.NotASchedule)
+        }
+    }
+
     private val gridHtml = page(
         """
         <table border="1">

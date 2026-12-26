@@ -96,6 +96,19 @@ class RemoteScheduleWriterTest {
     /** 课表上挂着的冲突，和界面上看到的是同一份：从库里推出来。 */
     private suspend fun pending() = OverrideConflicts.pending(repo.currentSchedule().sessions)
 
+    @Test
+    fun `补发编号后改名和调课仍保留用户覆盖`() = runTest {
+        val anonymous = NormalizedCourse(null, "数据结构", listOf(monday.copy(sourceSessionId = null)))
+        writer.commit(NormalizedSchedule("school", null, listOf(anonymous)))
+        val id = db.sessions().getAll().single().id
+        repo.setOverride(SessionOverride(id, location = "A101"))
+        assertEquals(SyncOutcome.NoChanges, writer.commit(remote(monday)))
+        assertEquals("s1", db.sessions().getAll().single().sourceSessionId)
+        sync(monday.copy(dayOfWeek = DayOfWeek.FRIDAY, startPeriod = 7, endPeriod = 8), name = "算法")
+        assertEquals(id, db.sessions().getAll().single().id)
+        assertEquals("A101", override(id)?.location)
+    }
+
     private suspend fun shownLocation() = repo.currentSchedule().sessions.single().location
 
     @Test

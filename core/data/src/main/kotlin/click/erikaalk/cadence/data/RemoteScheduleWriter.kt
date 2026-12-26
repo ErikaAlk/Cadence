@@ -54,6 +54,7 @@ class RemoteScheduleWriter(private val db: CadenceDatabase, private val repo: Sc
         require(remote.sourceId != Course.SOURCE_MANUAL) { "手动课程不能通过教务同步修改" }
         val local = repo.coursesWithSessions()
         val diff = DiffEngine.diff(local, remote)
+        diff.identityUpdates.forEach { applyCourseChange(it) }
         if (!diff.hasChanges) return@withTransaction SyncOutcome.NoChanges
 
         if (diff.addedCourses.isNotEmpty()) {
@@ -91,7 +92,7 @@ class RemoteScheduleWriter(private val db: CadenceDatabase, private val repo: Sc
     /** 返回这门课改到的上课安排上待用户拿主意的覆盖冲突，给同步结果报数用。 */
     private suspend fun applyCourseChange(change: CourseDiff): List<OverrideConflict> {
         // 合并只走 RemoteMerge —— user-owned 字段的保护只有那一处实现，也只有那一处测试。
-        val course = if (change.nameChange != null) {
+        val course = if (change.nameChange != null || change.courseIdChanged) {
             RemoteMerge.mergeCourse(change.local, change.remote, Instant.now()).also { db.courses().update(it.toEntity()) }
         } else {
             change.local
@@ -104,6 +105,9 @@ class RemoteScheduleWriter(private val db: CadenceDatabase, private val repo: Sc
             db.sessions().upsert(change.addedSessions.map { newSession(change.local.id, it).toEntity() })
         }
 
+        for ((local, remote) in change.sessionIdsChanged) {
+            db.sessions().update(RemoteMerge.mergeSession(local, remote).toEntity())
+        }
         return change.changedSessions.flatMap { sc ->
             // 远端原始值原地改，override 叠在它上面，两者互不吞噬。
             // upsert 是 REPLACE（先删后插），会把这节课的 override 级联删掉
