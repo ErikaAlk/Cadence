@@ -147,6 +147,17 @@ class ActiveSessionResolverTest {
     }
 
     @Test
+    fun `长假后第一节课可以查到学期末且保留指定的查询天数`() {
+        val a = TestSchedule.session("a", math, DayOfWeek.MONDAY, 1, 2, weeks = WeekSet.of(16))
+        val resolver = TestSchedule.resolver(a)
+        val before = at(1, DayOfWeek.MONDAY, 0, 0).minusWeeks(4)
+        assertNull(resolver.nextClass(before))
+        val last = at(16, DayOfWeek.MONDAY, 8, 30)
+        assertEquals(last, resolver.nextClass(before, horizonDays = null)?.start)
+        assertNull(resolver.nextClass(last, horizonDays = null))
+    }
+
+    @Test
     fun `今天课上完之后下一节课落到后面的日子`() {
         val a = TestSchedule.session("a", math, DayOfWeek.MONDAY, 1, 2)
         val b = TestSchedule.session("b", physics, DayOfWeek.WEDNESDAY, 1, 2)

@@ -5,6 +5,7 @@ import click.erikaalk.cadence.model.EffectiveSession
 import click.erikaalk.cadence.model.PartnerSchedule
 import click.erikaalk.cadence.model.PartnerSession
 import click.erikaalk.cadence.model.Schedule
+import click.erikaalk.cadence.model.Semester
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -315,19 +316,25 @@ class ActiveSessionResolver(val schedule: Schedule) {
 
     fun isInClass(at: LocalDateTime): Boolean = currentClass(at) != null
 
-    /** [from] 之后的下一节课；[horizonDays] 天内找不到就返回 null。 */
-    fun nextClass(from: LocalDateTime, horizonDays: Int = DEFAULT_HORIZON_DAYS): ScheduledClass? =
+    /** [from] 之后的下一节课。[horizonDays] 为 null 时一直查到学期结束。 */
+    fun nextClass(from: LocalDateTime, horizonDays: Int? = DEFAULT_HORIZON_DAYS): ScheduledClass? =
         upcomingClasses(from, horizonDays, limit = 1).firstOrNull()
 
     /** [from] 之后的所有课，按时间排序。 */
     fun upcomingClasses(
         from: LocalDateTime,
-        horizonDays: Int = DEFAULT_HORIZON_DAYS,
+        horizonDays: Int? = DEFAULT_HORIZON_DAYS,
         limit: Int = Int.MAX_VALUE,
     ): List<ScheduledClass> {
+        val term = semester ?: return emptyList()
+        if (visibleSessions.isEmpty() || limit <= 0 || !Semester.supports(term.startDate, term.totalWeeks)) return emptyList()
+        val today = from.toLocalDate()
+        var date = maxOf(today, term.firstMonday)
+        val end = term.lastDay
+        if (date > end) return emptyList()
+        if (horizonDays != null && horizonDays < 0) return emptyList()
+        val lastDate = horizonDays?.let { minOf(end, today.plusDays(it.toLong())) } ?: end
         val result = mutableListOf<ScheduledClass>()
-        var date = from.toLocalDate()
-        val lastDate = date.plusDays(horizonDays.toLong())
         while (!date.isAfter(lastDate) && result.size < limit) {
             for (c in classesOn(date)) {
                 if (c.start.isAfter(from)) {

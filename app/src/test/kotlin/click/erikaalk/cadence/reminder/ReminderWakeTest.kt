@@ -37,6 +37,18 @@ class ReminderWakeTest {
     }
 
     @Test
+    fun `未获通知权限时不为尚未到达的提前提醒唤醒`() {
+        val before = now.minusHours(3)
+        for (access in listOf(ReminderAccess.APP_BLOCKED, ReminderAccess.CHANNEL_BLOCKED)) {
+            assertNull(nextWake(before, null, now, punctual = true, access = access))
+            for (punctual in listOf(true, false)) {
+                val wake = nextWake(before, null, now, punctual, access = access, upcomingStartAt = classStart)
+                assertEquals(Wake(classStart, punctual), wake)
+            }
+        }
+    }
+
+    @Test
     fun `普通通知由系统倒计时直到上课才唤醒`() {
         for (punctual in listOf(true, false)) {
             val wake = nextWake(now, classStart, null, punctual, liveUpdate = false)
