@@ -223,6 +223,30 @@ class ExternalEventsTest {
     }
 
     @Test
+    fun `活动编号与教务排课冲突时不能覆盖或删除教务课程`() = runTest {
+        val school = Course("c1", "school", "101", "高等数学", note = "笔记")
+        val session = CourseSession(week7, school.id, "s1", DayOfWeek.MONDAY, 1, 2, WeekSet.of(7))
+        db.courses().insert(listOf(school.toEntity()))
+        db.sessions().insert(listOf(session.toEntity()))
+        assertFailsWith<IllegalArgumentException> { repo.putExternalEvent(app, "task-1", "自习", null, thursday) }
+        assertFailsWith<IllegalArgumentException> { repo.deleteExternalEvent(app, "task-1") }
+        assertEquals(listOf(school), courses())
+        assertEquals(listOf(session), sessionsOf(school.id))
+    }
+
+    @Test
+    fun `目标课程属于教务来源时不能插入活动或合并旧数据`() = runTest {
+        val school = Course(group, "school", "101", "高等数学")
+        db.courses().insert(listOf(school.toEntity()))
+        assertFailsWith<IllegalArgumentException> { repo.putExternalEvent(app, "task-1", "晚自习", null, thursday) }
+        seedOldFormat()
+        assertFailsWith<IllegalArgumentException> { repo.mergeExternalEvents() }
+        assertEquals(school, course(group))
+        assertEquals(week7, db.sessions().byId(week7)?.courseId)
+        assertTrue(sessionsOf(group).isEmpty())
+    }
+
+    @Test
     fun `删一次活动只删那一次，最后一次删掉连课一起删`() = runTest {
         repo.putExternalEvent(app, "task-1", "晚自习", null, thursday)
         repo.putExternalEvent(app, "task-2", "晚自习", null, thursday.copy(week = 8))

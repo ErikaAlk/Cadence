@@ -264,10 +264,11 @@ class ScheduleRepository(
             val merged = mergePerEventCourses()
             val existing = db.sessions().byId(sessionId)?.toModel()
             val session = draft.toSession(courseId).copy(note = existing?.note)
+            val target = externalCourse(app, courseId)
             if (existing == session) return@withTransaction if (merged) EventWrite.CHANGED else EventWrite.UNCHANGED
             // 改了名字的活动从原来那门课挪出来
-            val previous = existing?.courseId?.takeIf { it != courseId }?.let { db.courses().byId(it)?.toModel() }
-            if (db.courses().byId(courseId) == null) {
+            val previous = existing?.courseId?.takeIf { it != courseId }?.let { checkNotNull(externalCourse(app, it)) }
+            if (target == null) {
                 val now = Instant.now()
                 db.courses().insert(listOf(Course(
                     id = courseId,
@@ -304,9 +305,18 @@ class ScheduleRepository(
         val merged = mergePerEventCourses()
         val session = db.sessions().byId(externalSessionId(app, externalId))
             ?: return@withTransaction EventDeletion(merged, false)
+        checkNotNull(externalCourse(app, session.courseId))
         db.sessions().deleteByIds(listOf(session.id))
         db.courses().deleteIfEmpty(session.courseId)
         EventDeletion(merged, true)
+    }
+
+    /** 备份中的排课编号可以和外部活动相同，写入前核对所属课程。旧文件可能缺少 sourceCourseId。 */
+    private suspend fun externalCourse(app: String, id: String) = db.courses().byId(id)?.also { course ->
+        require(
+            course.sourceId == Course.SOURCE_MANUAL && id.startsWith(externalCourseId(app, "")) &&
+                (course.sourceCourseId == null || course.sourceCourseId == id.removePrefix(EXTERNAL_PREFIX))
+        ) { "活动编号与原有课程的来源不一致" }
     }
 
     /**
@@ -331,7 +341,7 @@ class ScheduleRepository(
             for ((key, members) in groups) {
                 val (app, title) = key
                 val courseId = externalCourseId(app, title)
-                val existing = db.courses().byId(courseId)
+                val existing = externalCourse(app, courseId)
                 if (existing == null || merging == courseId) {
                     val group = (existing ?: members.first()).copy(
                         id = courseId,
