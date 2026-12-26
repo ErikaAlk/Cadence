@@ -13,8 +13,7 @@ import click.erikaalk.cadence.MainActivity
 import click.erikaalk.cadence.R
 import click.erikaalk.cadence.domain.ReminderPlan
 import java.time.Duration
-import java.time.LocalDateTime
-import java.time.ZoneId
+import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 
 /**
@@ -26,7 +25,7 @@ interface ReminderPresenter {
     fun isAvailable(): Boolean
 
     /** [punctual] = 能按分钟准时刷新。做不到时只显示不会过期的内容。 */
-    fun show(plan: ReminderPlan, now: LocalDateTime, punctual: Boolean)
+    fun show(plan: ReminderPlan, now: ZonedDateTime, punctual: Boolean)
 
     fun clear()
 }
@@ -41,7 +40,7 @@ internal const val REMINDER_NOTIFICATION_ID = 1001
  * - 每分钟准时刷新时写剩余分钟；
  * - 刷新可能被系统拖后时写上课时间，什么时候看都是对的。
  */
-internal fun chipText(now: LocalDateTime, start: LocalDateTime, punctual: Boolean): String {
+internal fun chipText(now: ZonedDateTime, start: ZonedDateTime, punctual: Boolean): String {
     if (!punctual) return start.format(TIME)
     // 不足一分钟按一分钟算：闹钟总会晚到几十毫秒，向下取整的话刚到 14:00 就少算一分钟
     return Duration.between(now, start).plusMinutes(1).minusNanos(1).toMinutes().toString() + " min"
@@ -58,7 +57,7 @@ internal fun reminderTitle(name: String, location: String?): String =
  * 上课那一刻由系统自己撤掉通知（`setTimeoutAfter`），不等我们的闹钟。
  * App 被清后台、自启动又没放开时闹钟醒不过来，没有这条通知会停在「0 min」一直挂着。
  */
-internal fun timeoutMillis(plan: ReminderPlan, now: LocalDateTime): Long =
+internal fun timeoutMillis(plan: ReminderPlan, now: ZonedDateTime): Long =
     Duration.between(now, plan.hideAt).toMillis().coerceAtLeast(1)
 
 internal fun contentIntent(context: Context): PendingIntent = PendingIntent.getActivity(
@@ -86,17 +85,17 @@ class LiveUpdatePresenter(private val context: Context) : ReminderPresenter {
         return manager.canPostPromotedNotifications()
     }
 
-    override fun show(plan: ReminderPlan, now: LocalDateTime, punctual: Boolean) {
+    override fun show(plan: ReminderPlan, now: ZonedDateTime, punctual: Boolean) {
         if (Build.VERSION.SDK_INT < LIVE_UPDATE_SDK) return
         val target = plan.target
-        val startMillis = target.start.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val startMillis = plan.hideAt.toInstant().toEpochMilli()
 
         val extras = Bundle().apply { putBoolean(EXTRA_REQUEST_PROMOTED_ONGOING, true) }
 
         val builder = Notification.Builder(context, CadenceApp.CHANNEL_REMINDER)
             .setSmallIcon(R.drawable.ic_stat_cadence)
             .setContentTitle(reminderTitle(target.course.shownName, target.session.location))
-            .setContentText(target.start.format(TIME))
+            .setContentText(plan.hideAt.format(TIME))
             .setOngoing(true)
             .setCategory(Notification.CATEGORY_PROGRESS)
             .setWhen(startMillis)
@@ -105,7 +104,7 @@ class LiveUpdatePresenter(private val context: Context) : ReminderPresenter {
             .setChronometerCountDown(true)
             // 每分钟更新同一条通知，只在第一次出现时响
             .setOnlyAlertOnce(true)
-            .setShortCriticalText(chipText(now, target.start, punctual))
+            .setShortCriticalText(chipText(now, plan.hideAt, punctual))
             // 流体云要在锁屏上也能看见，所以必须 PUBLIC
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setContentIntent(contentIntent(context))
@@ -113,7 +112,7 @@ class LiveUpdatePresenter(private val context: Context) : ReminderPresenter {
             .addExtras(extras)
 
         // 进度条从"提醒出现"走到"上课"，是 Live Update 的标准表达
-        val totalSeconds = Duration.between(plan.showAt, target.start).seconds.coerceAtLeast(1)
+        val totalSeconds = Duration.between(plan.showAt, plan.hideAt).seconds.coerceAtLeast(1)
         val elapsed = Duration.between(plan.showAt, now).seconds.coerceIn(0, totalSeconds)
         builder.setStyle(
             Notification.ProgressStyle()
@@ -149,15 +148,15 @@ class StandardNotificationPresenter(private val context: Context) : ReminderPres
 
     override fun isAvailable(): Boolean = true
 
-    override fun show(plan: ReminderPlan, now: LocalDateTime, punctual: Boolean) {
+    override fun show(plan: ReminderPlan, now: ZonedDateTime, punctual: Boolean) {
         val target = plan.target
-        val startMillis = target.start.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val startMillis = plan.hideAt.toInstant().toEpochMilli()
 
         val notification = NotificationCompat.Builder(context, CadenceApp.CHANNEL_REMINDER)
             .setSmallIcon(R.drawable.ic_stat_cadence)
             .setContentTitle(reminderTitle(target.course.shownName, target.session.location))
             // 剩余时间由下面的系统倒计时来画，正文只写不会过期的上课时间
-            .setContentText(target.start.format(TIME))
+            .setContentText(plan.hideAt.format(TIME))
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setWhen(startMillis)

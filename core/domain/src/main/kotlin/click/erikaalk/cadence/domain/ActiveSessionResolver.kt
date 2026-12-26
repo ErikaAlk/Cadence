@@ -5,10 +5,13 @@ import click.erikaalk.cadence.model.EffectiveSession
 import click.erikaalk.cadence.model.PartnerSchedule
 import click.erikaalk.cadence.model.PartnerSession
 import click.erikaalk.cadence.model.Schedule
+import click.erikaalk.cadence.model.Semester
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
+import java.time.ZoneOffset
+import java.time.ZonedDateTime
 import java.time.temporal.ChronoUnit
 
 /**
@@ -266,23 +269,29 @@ class ActiveSessionResolver(val schedule: Schedule) {
     fun agendaDayAt(at: LocalDateTime): LocalDate = agendaAt(at).first
 
     fun agendaAt(at: LocalDateTime, maxRows: Int = Int.MAX_VALUE): Pair<LocalDate, List<ScheduledClass>> {
+        val (day, intervals) = agendaAt(at.atZone(ZoneOffset.UTC), maxRows)
+        return day to intervals.map { it.lesson }
+    }
+
+    fun agendaAt(at: ZonedDateTime, maxRows: Int = Int.MAX_VALUE): Pair<LocalDate, List<ClassInterval>> {
         require(maxRows > 0)
         val today = at.toLocalDate()
-        val classes = classesOn(today)
-        if (classes.any { it.end.isAfter(at) }) {
+        val now = at.toInstant()
+        val classes = intervalsOn(today, at.zone)
+        if (classes.any { it.end > now }) {
             if (classes.size <= maxRows) return today to classes
             // 按开始时间排列的课可能彼此重叠，优先移除已经结束的课程。
             var excess = classes.size - maxRows
             val rows = classes.asSequence().filter { item ->
-                if (excess > 0 && !item.end.isAfter(at)) {
+                if (excess > 0 && item.end <= now) {
                     excess--
                     false
                 } else true
             }.take(maxRows).toList()
             return today to rows
         }
-        val tomorrow = today.plusDays(1)
-        val next = classesOn(tomorrow)
+        val tomorrow = today.plusDays(1).atStartOfDay(at.zone).toLocalDate()
+        val next = intervalsOn(tomorrow, at.zone)
         return tomorrow to if (next.size > maxRows) next.take(maxRows) else next
     }
 
@@ -315,27 +324,44 @@ class ActiveSessionResolver(val schedule: Schedule) {
 
     fun isInClass(at: LocalDateTime): Boolean = currentClass(at) != null
 
-    /** [from] 之后的下一节课；[horizonDays] 天内找不到就返回 null。 */
-    fun nextClass(from: LocalDateTime, horizonDays: Int = DEFAULT_HORIZON_DAYS): ScheduledClass? =
+    /** [from] 之后的下一节课。[horizonDays] 为 null 时一直查到学期结束。 */
+    fun nextClass(from: LocalDateTime, horizonDays: Int? = DEFAULT_HORIZON_DAYS): ScheduledClass? =
         upcomingClasses(from, horizonDays, limit = 1).firstOrNull()
+
+    fun nextClass(from: ZonedDateTime, horizonDays: Int? = DEFAULT_HORIZON_DAYS): ClassInterval? {
+        val now = from.toInstant()
+        for (date in classDatesFrom(from.toLocalDate(), horizonDays)) {
+            intervalsOn(date, from.zone).firstOrNull { it.start > now }?.let { return it }
+        }
+        return null
+    }
+
+    internal fun classDatesFrom(today: LocalDate, horizonDays: Int?): Sequence<LocalDate> {
+        val term = semester ?: return emptySequence()
+        if (visibleSessions.isEmpty() || !Semester.supports(term.startDate, term.totalWeeks)) return emptySequence()
+        val first = maxOf(today, term.firstMonday)
+        val end = term.lastDay
+        if (first > end || (horizonDays != null && horizonDays < 0)) return emptySequence()
+        val last = horizonDays?.let { minOf(end, today.plusDays(it.toLong())) } ?: end
+        if (first > last) return emptySequence()
+        return generateSequence(first) { if (it < last) it.plusDays(1) else null }
+    }
 
     /** [from] 之后的所有课，按时间排序。 */
     fun upcomingClasses(
         from: LocalDateTime,
-        horizonDays: Int = DEFAULT_HORIZON_DAYS,
+        horizonDays: Int? = DEFAULT_HORIZON_DAYS,
         limit: Int = Int.MAX_VALUE,
     ): List<ScheduledClass> {
+        if (limit <= 0) return emptyList()
         val result = mutableListOf<ScheduledClass>()
-        var date = from.toLocalDate()
-        val lastDate = date.plusDays(horizonDays.toLong())
-        while (!date.isAfter(lastDate) && result.size < limit) {
+        for (date in classDatesFrom(from.toLocalDate(), horizonDays)) {
             for (c in classesOn(date)) {
                 if (c.start.isAfter(from)) {
                     result += c
-                    if (result.size >= limit) break
+                    if (result.size >= limit) return result
                 }
             }
-            date = date.plusDays(1)
         }
         return result
     }

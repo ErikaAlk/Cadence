@@ -6,6 +6,8 @@ import click.erikaalk.cadence.model.CourseWithSessions
 import click.erikaalk.cadence.model.NormalizedCourse
 import click.erikaalk.cadence.model.NormalizedSchedule
 import click.erikaalk.cadence.model.NormalizedSession
+import click.erikaalk.cadence.model.WeekSet
+import java.time.DayOfWeek
 
 data class FieldChange(val field: String, val from: String, val to: String)
 
@@ -97,29 +99,20 @@ object DiffEngine {
         val sourceId = remote.sourceId
         val localOfSource = local.filter { it.course.sourceId == sourceId }
 
-        val byRemoteId = localOfSource.groupBy { it.course.sourceCourseId }
-        // 先为整张课表保留编号匹配的课程。新出现的同名课程可能排在原课之前。
-        val usedLocal = mutableSetOf<String>()
-        val idMatches = remote.courses.map { rc ->
-            val id = rc.sourceCourseId?.takeIf { it.isNotBlank() } ?: return@map null
-            byRemoteId[id]?.firstOrNull { usedLocal.add(it.course.id) }
-        }
-        val byName = localOfSource.filter { it.course.id !in usedLocal }
-            .groupBy { it.course.officialName.trim() }
+        val usedLocal = BooleanArray(localOfSource.size)
+        val matches = matchCourses(localOfSource, remote.courses, usedLocal)
         val added = mutableListOf<NormalizedCourse>()
         val changed = mutableListOf<CourseDiff>()
         val identityUpdates = mutableListOf<CourseDiff>()
         var unchanged = 0
 
         for ((index, rc) in remote.courses.withIndex()) {
-            val match = idMatches[index]
-                ?: byName[rc.officialName.trim()]?.firstOrNull { it.course.id !in usedLocal }
+            val match = matches[index]
 
             if (match == null) {
                 added += rc
                 continue
             }
-            usedLocal += match.course.id
             val d = diffCourse(match, rc)
             if (d.hasChanges) changed += d else {
                 unchanged++
@@ -128,10 +121,75 @@ object DiffEngine {
         }
 
         val removed = localOfSource
-            .filter { it.course.id !in usedLocal }
+            .filterIndexed { index, _ -> !usedLocal[index] }
             .map { it.course }
 
         return ScheduleDiff(sourceId, added, removed, changed, unchanged, identityUpdates)
+    }
+
+    /** 先给整张课表保留课程编号，再处理同名课。每组内用原始排课区分班次。 */
+    private fun matchCourses(
+        local: List<CourseWithSessions>,
+        remote: List<NormalizedCourse>,
+        used: BooleanArray,
+    ): Array<CourseWithSessions?> {
+        val matches = arrayOfNulls<CourseWithSessions>(remote.size)
+        fun take(li: Int, ri: Int) {
+            used[li] = true
+            matches[ri] = local[li]
+        }
+        fun matchGroup(left: List<Int>, right: List<Int>) {
+            if (left.size == 1 && right.size == 1) {
+                take(left.single(), right.single())
+                return
+            }
+            // 有些来源会在每门课程内重新编号，只有能唯一确定班次的整组排课编号才可单独使用。
+            fun <K> reserve(
+                localKey: (CourseWithSessions) -> K?,
+                remoteKey: (NormalizedCourse) -> K?,
+                unique: Boolean = false,
+            ) {
+                val available = left.filterNot { used[it] }.groupBy { localKey(local[it]) }
+                if (available.isEmpty()) return
+                val pending = right.filter { matches[it] == null }.groupBy { remoteKey(remote[it]) }
+                for ((key, incoming) in pending) {
+                    val existing = available[key ?: continue] ?: continue
+                    if (unique && (existing.size != 1 || incoming.size != 1)) continue
+                    for (i in 0 until minOf(existing.size, incoming.size)) take(existing[i], incoming[i])
+                }
+            }
+            fun ids(values: List<String?>) = values.takeIf { list ->
+                list.isNotEmpty() && list.none { it.isNullOrBlank() }
+            }?.groupingBy { it }?.eachCount()
+            reserve(
+                { item -> ids(item.sessions.map { it.sourceSessionId }) },
+                { item -> ids(item.sessions.map { it.sourceSessionId }) },
+                unique = true,
+            )
+            // 先比较完整排课，再处理仅调换教师或教室的班次。计数保留重复排课且不依赖返回顺序。
+            fun layout(key: (SessionKey) -> SessionKey) = reserve(
+                { item -> item.course.officialName.trim() to item.sessions.groupingBy { key(it.key()) }.eachCount() },
+                { item -> item.officialName.trim() to item.sessions.groupingBy { key(it.key()) }.eachCount() },
+            )
+            layout { it }
+            layout { it.copy(teacher = "", location = "") }
+            val remaining = left.asSequence().filterNot { used[it] }.iterator()
+            for (ri in right) {
+                if (!remaining.hasNext()) break
+                if (matches[ri] == null) take(remaining.next(), ri)
+            }
+        }
+        fun matchBy(localKey: (CourseWithSessions) -> String?, remoteKey: (NormalizedCourse) -> String?) {
+            val available = local.indices.filterNot { used[it] }.groupBy { localKey(local[it]) }
+            val pending = remote.indices.filter { matches[it] == null }.groupBy { remoteKey(remote[it]) }
+            for ((key, group) in pending) {
+                if (key == null) continue
+                matchGroup(available[key] ?: continue, group)
+            }
+        }
+        matchBy({ it.course.sourceCourseId?.takeIf(String::isNotBlank) }, { it.sourceCourseId?.takeIf(String::isNotBlank) })
+        matchBy({ it.course.officialName.trim() }, { it.officialName.trim() })
+        return matches
     }
 
     private fun diffCourse(local: CourseWithSessions, remote: NormalizedCourse): CourseDiff {
@@ -192,6 +250,21 @@ object DiffEngine {
 
     private fun displayOrUnset(v: String?): String = v.orEmpty().trim().ifBlank { "未填" }
 
+    private data class SessionKey(
+        val day: DayOfWeek,
+        val start: Int,
+        val end: Int,
+        val weeks: WeekSet,
+        val teacher: String,
+        val location: String,
+    )
+
+    private fun CourseSession.key() =
+        SessionKey(dayOfWeek, startPeriod, endPeriod, weeks, teacher.orEmpty().trim(), location.orEmpty().trim())
+
+    private fun NormalizedSession.key() =
+        SessionKey(dayOfWeek, startPeriod, endPeriod, weeks, teacher.orEmpty().trim(), location.orEmpty().trim())
+
     /**
      * 先固定远端编号和完全一致的排课，再按相似度匹配。
      * 分数低于 [MIN_SCORE] 的安排分别计入删除和新增。
@@ -204,49 +277,69 @@ object DiffEngine {
         val takenLocal = BooleanArray(local.size)
         val takenRemote = BooleanArray(remote.size)
 
-        val remoteById = remote.indices.groupBy { remote[it].sourceSessionId }
-        for ((li, l) in local.withIndex()) {
-            val id = l.sourceSessionId?.takeIf { it.isNotBlank() } ?: continue
-            val ri = remoteById[id]?.firstOrNull { !takenRemote[it] } ?: continue
-            pairs += l to remote[ri]
+        fun take(li: Int, ri: Int) {
+            pairs += local[li] to remote[ri]
             takenLocal[li] = true
             takenRemote[ri] = true
         }
 
-        // 先固定未调整的课，避免为了多配一对而挪走原本完全一致的安排。
-        for ((li, l) in local.withIndex()) {
-            if (takenLocal[li]) continue
-            val ri = remote.indices.firstOrNull {
-                !takenRemote[it] && l.dayOfWeek == remote[it].dayOfWeek &&
-                    l.startPeriod == remote[it].startPeriod && l.endPeriod == remote[it].endPeriod &&
-                    l.weeks == remote[it].weeks && compareSession(l, remote[it]).isEmpty()
-            } ?: continue
-            pairs += l to remote[ri]
-            takenLocal[li] = true
-            takenRemote[ri] = true
+        fun matchGroup(locals: List<Int>, remotes: List<Int>, sameId: Boolean) {
+            if (locals.isEmpty() || remotes.isEmpty()) return
+            if (sameId && locals.size == 1 && remotes.size == 1) {
+                take(locals.single(), remotes.single())
+                return
+            }
+            // 编号重复时也先固定完全相同的排课，避免换序挪走用户的本地覆盖。
+            val available = HashMap<SessionKey, ArrayDeque<Int>>()
+            for (ri in remotes) available.getOrPut(remote[ri].key()) { ArrayDeque(1) }.addLast(ri)
+            for (li in locals) {
+                val ri = available[local[li].key()]?.removeFirstOrNull() ?: continue
+                take(li, ri)
+            }
+            val left = locals.filterNot { takenLocal[it] }
+            if (left.isEmpty()) return
+            val right = remotes.filterNot { takenRemote[it] }
+            assignBest(left, right, { li, ri ->
+                val score = score(local[li], remote[ri])
+                if (sameId) score + 1 else score.takeIf { it >= MIN_SCORE } ?: 0
+            }, ::take)
         }
 
-        val left = local.indices.filterNot { takenLocal[it] }
-        val right = remote.indices.filterNot { takenRemote[it] }
+        val remoteById = remote.indices.filterNot { remote[it].sourceSessionId.isNullOrBlank() }
+            .groupBy { remote[it].sourceSessionId }
+        if (remoteById.isNotEmpty()) {
+            val localById = local.indices.filter { local[it].sourceSessionId in remoteById }
+                .groupBy { local[it].sourceSessionId }
+            for ((id, indices) in localById) matchGroup(indices, remoteById.getValue(id), sameId = true)
+        }
+        if (pairs.size < minOf(local.size, remote.size)) {
+            matchGroup(local.indices.filterNot { takenLocal[it] }, remote.indices.filterNot { takenRemote[it] }, sameId = false)
+        }
+        return SessionMatches(pairs, remote.filterIndexed { index, _ -> !takenRemote[index] })
+    }
+
+    private inline fun assignBest(
+        left: List<Int>,
+        right: List<Int>,
+        weight: (Int, Int) -> Int,
+        take: (Int, Int) -> Unit,
+    ) {
+        if (left.isEmpty() || right.isEmpty()) return
         // 较少的一侧作行，避免单次排课与大量安排比较时补成方阵。
         val transpose = left.size > right.size
         val rows = if (transpose) right else left
         val columns = if (transpose) left else right
         val weights = Array(rows.size) { i ->
             IntArray(columns.size) { j ->
-                val l = local[if (transpose) columns[j] else rows[i]]
-                val r = remote[if (transpose) rows[i] else columns[j]]
-                score(l, r).takeIf { it >= MIN_SCORE } ?: 0
+                if (transpose) weight(columns[j], rows[i]) else weight(rows[i], columns[j])
             }
         }
         for ((j, i) in maximumWeightAssignment(weights).withIndex()) {
             if (i < 0 || weights[i][j] == 0) continue
             val li = if (transpose) columns[j] else rows[i]
             val ri = if (transpose) rows[i] else columns[j]
-            pairs += local[li] to remote[ri]
-            takenRemote[ri] = true
+            take(li, ri)
         }
-        return SessionMatches(pairs, remote.filterIndexed { index, _ -> !takenRemote[index] })
     }
 
     /** 矩形匈牙利算法。用负分作代价，零分表示不配对。内部第 0 列是每次搜索的起点。 */

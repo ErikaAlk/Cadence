@@ -54,6 +54,16 @@ class ClassesBetweenTest {
     }
 
     @Test
+    fun `时钟回拨后小组件不再为已结束的课程倒计时`() {
+        val repeated = Instant.parse("2026-11-01T06:05:00Z").atZone(zone)
+        val (date, classes) = early.agendaAt(repeated)
+        assertEquals(repeated.toLocalDate().plusDays(1), date)
+        assertEquals(0, classes.size)
+        val first = repeated.minusHours(1)
+        assertEquals(Instant.parse("2026-11-01T05:15:00Z"), early.agendaAt(first).second.single().start)
+    }
+
+    @Test
     fun `宽时间范围只遍历当前学期内的课程`() {
         val classes = early.classesBetween(Instant.MIN, Instant.MAX, zone)
         assertEquals(16, classes.size)

@@ -7,8 +7,12 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.DayOfWeek
+import java.time.Instant
+import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
+import java.time.ZoneId
+import java.time.ZoneOffset
 
 /**
  * 设计需求 §26-§30 的规则，逐条钉死。
@@ -20,7 +24,7 @@ class ReminderPlannerTest {
     private val drawing = TestSchedule.course("draw", "工程制图")
 
     private fun at(week: Int, day: DayOfWeek, h: Int, m: Int) =
-        LocalDateTime.of(TestSchedule.dateOf(week, day), LocalTime.of(h, m))
+        LocalDateTime.of(TestSchedule.dateOf(week, day), LocalTime.of(h, m)).atZone(ZoneOffset.UTC)
 
     private fun time(week: Int, day: DayOfWeek, h: Int, m: Int) = at(week, day, h, m)
 
@@ -178,6 +182,97 @@ class ReminderPlannerTest {
         assertEquals(now.plusMinutes(2), ReminderPlanner.nextWakeUp(resolver, now)?.showAt)
         assertEquals("a", ReminderPlanner.activeReminderAt(resolver, now.plusMinutes(2))?.target?.session?.id)
         assertEquals("b", ReminderPlanner.activeReminderAt(resolver, now.plusMinutes(25))?.target?.session?.id)
+    }
+
+    @Test
+    fun `时钟回拨后不再唤醒已经上过的课`() {
+        val session = TestSchedule.session("early", theory, DayOfWeek.SUNDAY, 1, 1, weeks = WeekSet.of(8))
+        val periods = TestSchedule.periods.copy(periods = listOf(
+            PeriodDefinition(1, LocalTime.of(1, 45), LocalTime.of(1, 55)),
+        ))
+        val resolver = ActiveSessionResolver(TestSchedule.schedule(session).copy(defaultPeriods = periods))
+        val zone = ZoneId.of("America/New_York")
+        val repeated = Instant.parse("2026-11-01T06:05:00Z").atZone(zone)
+        assertNull(ReminderPlanner.nextWakeUp(resolver, repeated))
+        assertNull(ReminderPlanner.activeReminderAt(resolver, repeated.plusMinutes(20)))
+        assertNull(resolver.nextClass(repeated, horizonDays = null))
+        val first = repeated.minusHours(1)
+        assertEquals(Instant.parse("2026-11-01T05:15:00Z"), ReminderPlanner.nextWakeUp(resolver, first)?.showAt?.toInstant())
+        assertEquals(Instant.parse("2026-11-01T05:45:00Z"), resolver.nextClass(first, horizonDays = null)?.start)
+    }
+
+    @Test
+    fun `跨过时钟回拨点时提前三十分钟指向第二次一点四十分`() {
+        val session = TestSchedule.session("late", theory, DayOfWeek.SUNDAY, 1, 1, weeks = WeekSet.of(8))
+        val periods = TestSchedule.periods.copy(periods = listOf(
+            PeriodDefinition(1, LocalTime.of(2, 10), LocalTime.of(2, 55)),
+        ))
+        val resolver = ActiveSessionResolver(TestSchedule.schedule(session).copy(defaultPeriods = periods))
+        val zone = ZoneId.of("America/New_York")
+        val before = Instant.parse("2026-11-01T05:05:00Z").atZone(zone)
+        val plan = checkNotNull(ReminderPlanner.nextWakeUp(resolver, before))
+        assertEquals(Instant.parse("2026-11-01T06:40:00Z"), plan.showAt.toInstant())
+        assertNull(ReminderPlanner.activeReminderAt(resolver, plan.showAt.minusHours(1)))
+        assertEquals(plan, ReminderPlanner.activeReminderAt(resolver, plan.showAt))
+        assertEquals(Instant.parse("2026-11-01T07:10:00Z"), plan.hideAt.toInstant())
+    }
+
+    @Test
+    fun `调快时钟时在实际上课前三十分钟唤醒并跳过无效节次`() {
+        val missing = TestSchedule.session("missing", theory, DayOfWeek.SUNDAY, 1, 1, weeks = WeekSet.of(1))
+        val valid = TestSchedule.session("valid", thermo, DayOfWeek.SUNDAY, 2, 2, weeks = WeekSet.of(1))
+        val schedule = TestSchedule.schedule(missing, valid).copy(
+            semester = TestSchedule.semester(1).copy(startDate = LocalDate.of(2026, 3, 2)),
+            defaultPeriods = TestSchedule.periods.copy(periods = listOf(
+                PeriodDefinition(1, LocalTime.of(2, 30), LocalTime.of(3, 10)),
+                PeriodDefinition(2, LocalTime.of(3, 15), LocalTime.of(4, 0)),
+            )),
+        )
+        val resolver = ActiveSessionResolver(schedule)
+        val before = Instant.parse("2026-03-08T06:30:00Z").atZone(ZoneId.of("America/New_York"))
+        val plan = ReminderPlanner.plan(resolver, before).single()
+        assertEquals("valid", plan.target.session.id)
+        assertEquals(Instant.parse("2026-03-08T06:45:00Z"), plan.showAt.toInstant())
+        assertEquals(plan, ReminderPlanner.nextWakeUp(resolver, before))
+        assertEquals(plan, ReminderPlanner.activeReminderAt(resolver, before.plusMinutes(15)))
+        assertNull(ReminderPlanner.activeReminderAt(resolver, before.plusMinutes(45)))
+    }
+
+    @Test
+    fun `回拨到前一天时仍能在午夜课前准时显示`() {
+        val session = TestSchedule.session("midnight", theory, DayOfWeek.SUNDAY, 1, 1, weeks = WeekSet.of(1))
+        val schedule = TestSchedule.schedule(session).copy(
+            semester = TestSchedule.semester(1).copy(startDate = LocalDate.of(2010, 11, 1)),
+            defaultPeriods = TestSchedule.periods.copy(periods = listOf(
+                PeriodDefinition(1, LocalTime.MIDNIGHT, LocalTime.of(0, 30)),
+            )),
+        )
+        val resolver = ActiveSessionResolver(schedule)
+        val zone = ZoneId.of("America/St_Johns")
+        val showAt = LocalDateTime.of(2010, 11, 6, 23, 30).atZone(zone).withEarlierOffsetAtOverlap()
+        val plan = checkNotNull(ReminderPlanner.nextWakeUp(resolver, showAt.minusMinutes(1)))
+        assertEquals(showAt, plan.showAt)
+        assertEquals(plan, ReminderPlanner.activeReminderAt(resolver, showAt))
+        assertNull(ReminderPlanner.activeReminderAt(resolver, showAt.plusHours(1)))
+    }
+
+    @Test
+    fun `当地跳过一天时下一次实际午夜课在前一个有效日期提醒`() {
+        val skipped = TestSchedule.session("fri", theory, DayOfWeek.FRIDAY, 1, 1, weeks = WeekSet.of(1))
+        val next = TestSchedule.session("sat", thermo, DayOfWeek.SATURDAY, 1, 1, weeks = WeekSet.of(1))
+        val schedule = TestSchedule.schedule(skipped, next).copy(
+            semester = TestSchedule.semester(1).copy(startDate = LocalDate.of(2011, 12, 26)),
+            defaultPeriods = TestSchedule.periods.copy(periods = listOf(
+                PeriodDefinition(1, LocalTime.of(0, 15), LocalTime.of(1, 30)),
+            )),
+        )
+        val resolver = ActiveSessionResolver(schedule)
+        val now = LocalDateTime.of(2011, 12, 29, 23, 45).atZone(ZoneId.of("Pacific/Apia"))
+        val plan = checkNotNull(ReminderPlanner.activeReminderAt(resolver, now))
+        assertEquals(now, plan.showAt)
+        assertEquals(plan, ReminderPlanner.nextWakeUp(resolver, now.minusMinutes(1)))
+        assertEquals("sat", plan.target.session.id)
+        assertEquals(plan.target, resolver.agendaAt(now).second.single().lesson)
     }
 
     @Test

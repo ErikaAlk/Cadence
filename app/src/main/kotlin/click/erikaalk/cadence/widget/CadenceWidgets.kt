@@ -35,14 +35,15 @@ import click.erikaalk.cadence.R
 import click.erikaalk.cadence.designsystem.CadenceType
 import click.erikaalk.coloroskit.tokens.CoTokens
 import click.erikaalk.cadence.domain.ActiveSessionResolver
-import click.erikaalk.cadence.domain.ScheduledClass
+import click.erikaalk.cadence.domain.ClassInterval
 import click.erikaalk.cadence.graph
 import click.erikaalk.cadence.reminder.canRefreshOnTime
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
+import java.time.Instant
 import java.time.LocalDate
-import java.time.LocalDateTime
 import java.time.ZoneId
+import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 
 private val TIME = DateTimeFormatter.ofPattern("HH:mm")
@@ -90,8 +91,8 @@ private fun <T> latest(first: T, firstRequest: Int, load: suspend () -> T): T {
 // ── 下一节课 ────────────────────────────────────────────────
 
 private class NextClassContent(
-    val next: ScheduledClass?,
-    val current: ScheduledClass?,
+    val next: ClassInterval?,
+    val current: ClassInterval?,
     val tomorrow: Boolean,
     val countdown: RemoteViews?,
 )
@@ -99,12 +100,13 @@ private class NextClassContent(
 class NextClassWidget : GlanceAppWidget() {
     private suspend fun load(context: Context): NextClassContent {
         val resolver = resolverOf(context)
-        val now = LocalDateTime.now()
+        val now = ZonedDateTime.now()
+        val instant = now.toInstant()
         // 今天的课上完了（或者本来就没课）就看明天
         val (day, classes) = resolver.agendaAt(now)
         val tomorrow = day != now.toLocalDate()
-        val next = classes.firstOrNull { it.start.isAfter(now) }
-        val current = classes.firstOrNull { it.isRunningAt(now) }
+        val next = classes.firstOrNull { it.start > instant }
+        val current = classes.firstOrNull { it.start <= instant && instant < it.end }
         // 倒计时走到上课那一刻要换成下一节，靠准点的提醒闹钟来刷新；没有它就只写上课时间
         val countdown = next?.takeIf { !tomorrow }
             ?.takeIf { context.graph.settings.current().canRefreshOnTime(context.graph.reminders.canScheduleExact()) }
@@ -142,8 +144,8 @@ class NextClassWidget : GlanceAppWidget() {
 }
 
 /** 到 [start] 的倒计时。系统自己走时，小组件不刷新它也准。 */
-private fun countdownViews(context: Context, start: LocalDateTime): RemoteViews {
-    val startMillis = start.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+private fun countdownViews(context: Context, start: Instant): RemoteViews {
+    val startMillis = start.toEpochMilli()
     val base = SystemClock.elapsedRealtime() + startMillis - System.currentTimeMillis()
     return RemoteViews(context.packageName, R.layout.widget_countdown).apply {
         setChronometer(R.id.widget_countdown, base, "还有 %s", true)
@@ -151,7 +153,7 @@ private fun countdownViews(context: Context, start: LocalDateTime): RemoteViews 
 }
 
 @androidx.compose.runtime.Composable
-private fun ClassLine(target: ScheduledClass, prefix: String?, countdown: RemoteViews? = null) {
+private fun ClassLine(target: ClassInterval, prefix: String?, countdown: RemoteViews? = null) {
     Column {
         if (prefix != null) {
             Text(
@@ -160,7 +162,7 @@ private fun ClassLine(target: ScheduledClass, prefix: String?, countdown: Remote
             )
         }
         Text(
-            target.course.shownName,
+            target.lesson.course.shownName,
             maxLines = 1,
             style = TextStyle(
                 color = GlanceTheme.colors.onSurface,
@@ -171,14 +173,14 @@ private fun ClassLine(target: ScheduledClass, prefix: String?, countdown: Remote
         Spacer(GlanceModifier.height(2.dp()))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                target.start.format(TIME),
+                target.start.atZone(ZoneId.systemDefault()).format(TIME),
                 style = TextStyle(
                     color = accentText,
                     fontSize = CadenceType.secondary.fontSize,
                     fontWeight = FontWeight.Medium,
                 ),
             )
-            target.session.location?.takeIf { it.isNotBlank() }?.let {
+            target.lesson.session.location?.takeIf { it.isNotBlank() }?.let {
                 Spacer(GlanceModifier.width(6.dp()))
                 Text(
                     it,
@@ -212,10 +214,10 @@ class NextClassWidgetReceiver : GlanceAppWidgetReceiver() {
 // ── 今日课程 ────────────────────────────────────────────────
 
 private class TodayContent(
-    val now: LocalDateTime,
+    val now: ZonedDateTime,
     val day: LocalDate,
     val week: Int?,
-    val classes: List<ScheduledClass>,
+    val classes: List<ClassInterval>,
 ) {
     val tomorrow: Boolean get() = day != now.toLocalDate()
 }
@@ -223,7 +225,7 @@ private class TodayContent(
 class TodayWidget : GlanceAppWidget() {
     private suspend fun load(context: Context): TodayContent {
         val resolver = resolverOf(context)
-        val now = LocalDateTime.now()
+        val now = ZonedDateTime.now()
         // 今天的课上完了（或者本来就没课）就换成明天的
         val (day, classes) = resolver.agendaAt(now, MAX_ROWS)
         return TodayContent(now, day, resolver.teachingWeekOf(day), classes)
@@ -265,10 +267,9 @@ class TodayWidget : GlanceAppWidget() {
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(
-                                    item.start.format(TIME),
+                                    item.start.atZone(content.now.zone).format(TIME),
                                     style = TextStyle(
-                                        // 上过的课退到次级灰，不是只靠颜色——它同时排在更早的位置
-                                        color = if (!item.end.isAfter(content.now)) {
+                                        color = if (item.end <= content.now.toInstant()) {
                                             GlanceTheme.colors.onSurfaceVariant
                                         } else {
                                             accentText
@@ -279,14 +280,14 @@ class TodayWidget : GlanceAppWidget() {
                                 )
                                 Spacer(GlanceModifier.width(8.dp()))
                                 Text(
-                                    item.course.shownName,
+                                    item.lesson.course.shownName,
                                     maxLines = 1,
                                     style = TextStyle(
                                         color = GlanceTheme.colors.onSurface,
                                         fontSize = CadenceType.secondary.fontSize,
                                     ),
                                 )
-                                item.session.location?.takeIf { it.isNotBlank() }?.let {
+                                item.lesson.session.location?.takeIf { it.isNotBlank() }?.let {
                                     Spacer(GlanceModifier.width(6.dp()))
                                     Text(
                                         it,

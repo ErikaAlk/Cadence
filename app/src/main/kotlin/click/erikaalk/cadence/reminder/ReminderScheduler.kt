@@ -21,8 +21,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import java.time.LocalDateTime
-import java.time.ZoneId
+import java.time.ZonedDateTime
 import java.time.temporal.ChronoUnit
 
 internal enum class ReminderAccess { ALLOWED, APP_BLOCKED, CHANNEL_BLOCKED }
@@ -95,30 +94,32 @@ class ReminderScheduler(
         }
 
         val resolver = graph.repository.currentResolver()
-        val now = LocalDateTime.now()
+        val now = ZonedDateTime.now()
 
-        val active = ReminderPlanner.activeReminderAt(resolver, now)
+        val allowed = permission == ReminderAccess.ALLOWED
+        val active = if (allowed) ReminderPlanner.activeReminderAt(resolver, now) else null
         val exact = canScheduleExact()
         val punctual = settings.canRefreshOnTime(exact)
-        val showing = active != null && permission == ReminderAccess.ALLOWED
+        val showing = active != null
         if (showing) {
             channel.show(active, now, punctual)
         } else {
             channel.clear()
         }
 
-        // 下一次唤醒：正在显示时定期刷新胶囊里的剩余分钟和进度条，否则等下一条提醒开始。
-        // 两种唤醒都用同一档精度：普通精确闹钟会被 ColorOS 加上约 75% 的窗口。
+        // 通知关闭时只需在上课时刷新小组件，查到学期末才能跨过长假。
+        val nextStart = if (!allowed) resolver.nextClass(now, horizonDays = null)?.start?.atZone(now.zone) else null
         val wake = nextWake(
             now,
             activeHideAt = active?.hideAt,
-            upcomingShowAt = if (active == null) ReminderPlanner.nextWakeUp(resolver, now)?.showAt else null,
+            upcomingShowAt = if (allowed && active == null) ReminderPlanner.nextWakeUp(resolver, now)?.showAt else null,
+            upcomingStartAt = nextStart,
             punctual = punctual,
             liveUpdate = channel is LiveUpdatePresenter,
             access = permission,
         )
         if (wake != null) {
-            scheduleAlarm(wake.at, punctual = wake.punctual, exact = exact, classStarts = wake.at == active?.hideAt)
+            scheduleAlarm(wake.at, punctual = wake.punctual, exact = exact, classStarts = wake.at == (nextStart ?: active?.hideAt))
         } else {
             cancelAlarm()
         }
@@ -139,8 +140,8 @@ class ReminderScheduler(
      * 走普通精确闹钟的话刷新会被窗口拖到十几分钟后，胶囊上的分钟数就是死的。
      * 用户可以在设置里关掉，代价是提醒可能晚十几分钟、显示期间只能 10 分钟刷一次。
      */
-    private fun scheduleAlarm(at: LocalDateTime, punctual: Boolean, exact: Boolean, classStarts: Boolean) {
-        val millis = at.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+    private fun scheduleAlarm(at: ZonedDateTime, punctual: Boolean, exact: Boolean, classStarts: Boolean) {
+        val millis = at.toInstant().toEpochMilli()
         val intent = alarmIntent(classStarts)
         try {
             if (punctual) {
@@ -190,7 +191,7 @@ class ReminderScheduler(
 }
 
 /** 一次唤醒：什么时候、用不用闹钟级 API。 */
-internal data class Wake(val at: LocalDateTime, val punctual: Boolean)
+internal data class Wake(val at: ZonedDateTime, val punctual: Boolean)
 
 /** 胶囊与小组件的倒计时都需要能在上课时准点刷新。 */
 internal fun CadenceSettings.canRefreshOnTime(exact: Boolean): Boolean =
@@ -214,15 +215,17 @@ internal const val REFRESH_IDLE_MINUTES = 10L
  * 首次提醒和刷新共用根据开关与系统权限确定的精度。
  */
 internal fun nextWake(
-    now: LocalDateTime,
-    activeHideAt: LocalDateTime?,
-    upcomingShowAt: LocalDateTime?,
+    now: ZonedDateTime,
+    activeHideAt: ZonedDateTime?,
+    upcomingShowAt: ZonedDateTime?,
     punctual: Boolean,
     liveUpdate: Boolean = true,
     access: ReminderAccess = ReminderAccess.ALLOWED,
+    upcomingStartAt: ZonedDateTime? = null,
 ): Wake? {
     val at = when {
-        activeHideAt != null && (!liveUpdate || access != ReminderAccess.ALLOWED) -> activeHideAt
+        access != ReminderAccess.ALLOWED -> activeHideAt ?: upcomingStartAt
+        activeHideAt != null && !liveUpdate -> activeHideAt
         activeHideAt != null -> {
             val refreshAt = if (punctual) {
                 now.truncatedTo(ChronoUnit.MINUTES).plusMinutes(REFRESH_PUNCTUAL_MINUTES)

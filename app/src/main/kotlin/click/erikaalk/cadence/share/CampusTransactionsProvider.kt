@@ -9,7 +9,6 @@ import android.os.Bundle
 import click.erikaalk.cadence.graph
 import click.erikaalk.cadence.provider.*
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.flow.first
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
 
@@ -22,7 +21,7 @@ class CampusTransactionsProvider : ContentProvider() {
         return runBlocking {
             when (uri.pathSegments.singleOrNull()) {
                 "sources" -> MatrixCursor(arrayOf("source_id", "name")).apply {
-                    graph.repository.observeSources().first().forEach { source ->
+                    graph.repository.currentSources().forEach { source ->
                         val provider = graph.registry[source.id]
                         if (provider?.campusCard != null) addRow(arrayOf(source.id, provider.metadata.displayName))
                     }

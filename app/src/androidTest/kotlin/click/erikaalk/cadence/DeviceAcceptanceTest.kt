@@ -8,17 +8,24 @@ import androidx.room.Room
 import androidx.test.platform.app.InstrumentationRegistry
 import click.erikaalk.cadence.data.ScheduleBackup
 import click.erikaalk.cadence.data.ScheduleRepository
+import click.erikaalk.cadence.data.SyncCoordinator
+import click.erikaalk.cadence.data.SyncOutcome
 import click.erikaalk.cadence.data.db.CadenceDatabase
 import click.erikaalk.cadence.domain.ReminderPlanner
+import click.erikaalk.cadence.model.AuthState
+import click.erikaalk.cadence.model.ScheduleSource
+import click.erikaalk.cadence.model.SourceType
 import click.erikaalk.cadence.reminder.LiveUpdatePresenter
 import click.erikaalk.cadence.reminder.REMINDER_NOTIFICATION_ID
 import click.erikaalk.cadence.ui.settings.exportBackup
 import click.erikaalk.cadence.ui.settings.readDocument
 import java.io.File
-import java.time.LocalDateTime
+import java.time.Instant
+import java.time.ZonedDateTime
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
@@ -26,6 +33,31 @@ import org.junit.Test
 class DeviceAcceptanceTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
     private val graph get() = context.graph
+
+    @Test
+    fun automaticSyncRechecksSource() = runBlocking {
+        val db = Room.inMemoryDatabaseBuilder(context, CadenceDatabase::class.java).build()
+        try {
+            val repo = ScheduleRepository(db, graph.defaultPeriods, emptyMap())
+            val sync = SyncCoordinator(db, repo, graph.registry, graph.authStore, graph.postCommit)
+            // 未安装适配器的来源会返回 NotConnected，借此区分是否已经进入同步流程。
+            val school = ScheduleSource("archived", "archived", "旧学校", SourceType.SCHOOL, authState = AuthState.CONNECTED)
+            repo.upsertSource(school)
+            val opened = repo.currentSources().single()
+            assertEquals(SyncOutcome.NotConnected, sync.syncOnOpen(opened))
+            db.sources().updateLastSync(school.id, Instant.now().toEpochMilli())
+            assertEquals(SyncOutcome.NoChanges, sync.syncOnOpen(opened))
+            assertEquals(SyncOutcome.NotConnected, sync.sync(school.id))
+            repo.upsertSource(school.copy(syncEnabled = false))
+            assertEquals(SyncOutcome.NoChanges, sync.syncOnOpen(opened))
+            repo.upsertSource(school.copy(authState = AuthState.NOT_CONNECTED))
+            assertEquals(SyncOutcome.NoChanges, sync.syncOnOpen(opened))
+            repo.upsertSource(school.copy(lastSyncTime = Instant.now().minusSeconds(6 * 3600L)))
+            assertEquals(SyncOutcome.NotConnected, sync.syncOnOpen(opened))
+        } finally {
+            db.close()
+        }
+    }
 
     @Test
     fun restoreIntoSeparateDatabase() = runBlocking {
@@ -69,7 +101,7 @@ class DeviceAcceptanceTest {
         assertTrue(presenter.isAvailable())
         val manager = context.getSystemService(NotificationManager::class.java)
         fun active() = manager.activeNotifications.firstOrNull { it.id == REMINDER_NOTIFICATION_ID }
-        val now = LocalDateTime.now()
+        val now = ZonedDateTime.now()
         val resolver = graph.repository.currentResolver()
         val existing = active()
         try {

@@ -6,12 +6,16 @@ import click.erikaalk.cadence.domain.OverrideConflict
 import click.erikaalk.cadence.domain.OverrideConflicts
 import click.erikaalk.cadence.domain.ScheduleDiff
 import click.erikaalk.cadence.model.AuthState
+import click.erikaalk.cadence.model.ScheduleSource
+import click.erikaalk.cadence.model.SourceType
 import click.erikaalk.cadence.provider.ProviderError
 import click.erikaalk.cadence.provider.ProviderLog
 import click.erikaalk.cadence.provider.ProviderRegistry
 import click.erikaalk.cadence.provider.ProviderResult
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
+import java.time.Duration
+import java.time.Instant
 
 /**
  * 同步之后必须统一走的后处理。少一步就会出现"调课了但还按老时间提醒"。
@@ -53,10 +57,25 @@ class SyncCoordinator(
 
     private val writer = RemoteScheduleWriter(db, repo)
 
-    suspend fun sync(sourceId: String): SyncOutcome = accounts.withSyncLock(sourceId) { syncLocked(sourceId) }
+    suspend fun sync(sourceId: String): SyncOutcome = accounts.withSyncLock(sourceId) {
+        syncLocked(sourceId, automatic = false)
+    }
 
-    private suspend fun syncLocked(sourceId: String): SyncOutcome {
+    suspend fun syncOnOpen(source: ScheduleSource): SyncOutcome {
+        if (!source.shouldSyncOnOpen()) return SyncOutcome.NoChanges
+        return accounts.withSyncLock(source.id) { syncLocked(source.id, automatic = true) }
+    }
+
+    private fun ScheduleSource.shouldSyncOnOpen(): Boolean {
+        if (sourceType != SourceType.SCHOOL || !enabled || !syncEnabled || authState != AuthState.CONNECTED) return false
+        val last = lastSyncTime ?: return true
+        return Duration.between(last, Instant.now()) >= MIN_INTERVAL
+    }
+
+    private suspend fun syncLocked(sourceId: String, automatic: Boolean): SyncOutcome {
         val source = repo.source(sourceId) ?: return SyncOutcome.NotConnected
+        // 排队期间手动同步可能已经完成，用户也可能关闭了同步或退出账号。
+        if (automatic && !source.shouldSyncOnOpen()) return SyncOutcome.NoChanges
         val provider = registry[source.providerId] ?: return SyncOutcome.NotConnected
         val authentication = accounts.access(sourceId, fresh = true)
         if (authentication is ProviderResult.Failure) return when (authentication.error) {
@@ -98,6 +117,7 @@ class SyncCoordinator(
     }
 
     private companion object {
+        val MIN_INTERVAL: Duration = Duration.ofHours(6)
         const val TAG = "SyncCoordinator"
     }
 }
