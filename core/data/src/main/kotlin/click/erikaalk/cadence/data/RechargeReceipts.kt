@@ -45,6 +45,8 @@ class RechargeHistory(
 
     fun accept(page: CampusTransactionPage): Boolean {
         if (complete || page.accountKey != accountKey || (total != null && total != page.total)) return false
+        // 未知类别不能作为充值回执，也不能据此认定尚未到账。
+        if (page.records.any { it.kind == "OTHER" && request.attempt.sameAmountSinceRequest(it) }) return false
         total = page.total
         if (page.records.any { !seen.add(it.id) }) return false
         if (page.nextOffset != null) {
@@ -118,8 +120,11 @@ data class RechargeReceipts internal constructor(
 }
 
 /** 学校流水精确到秒。 */
+private fun AuthStore.RechargeAttempt.sameAmountSinceRequest(record: CampusTransaction) =
+    record.amountMinor == amountMinor && record.occurredAt >= createdAt / 1000 * 1000
+
 private fun AuthStore.RechargeAttempt.matches(record: CampusTransaction) =
-    record.kind == "RECHARGE" && record.amountMinor == amountMinor && record.occurredAt >= createdAt / 1000 * 1000
+    record.kind == "RECHARGE" && sameAmountSinceRequest(record)
 
 internal fun AuthStore.RechargeAttempt.withRecords(records: List<CampusTransaction>): AuthStore.RechargeAttempt {
     val matching = records.filter { matches(it) }
