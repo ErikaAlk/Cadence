@@ -190,6 +190,22 @@ class PlanRepositoryTest {
     }
 
     @Test
+    fun `同样的内容和完成状态重复写入时保留最后修改时间`() = runTest {
+        write(PlanWrite.Put("p1", evening))
+        val saved = checkNotNull(db.plans().byId(id)).copy(createdAt = 1_000, updatedAt = 2_000)
+        db.plans().upsert(listOf(saved))
+        val repeated = write(PlanWrite.Put("p1", evening, updateOnly = true), PlanWrite.Mark("p1", false))
+        assertEquals(listOf(PlanWriteOutcome.APPLIED, PlanWriteOutcome.APPLIED), repeated)
+        assertEquals(saved, db.plans().byId(id))
+        plans.setDone(id, false)
+        assertEquals(saved, db.plans().byId(id))
+
+        plans.applyFromApp(app, "新名称", listOf(PlanWrite.Put("p1", evening)))
+        assertEquals("新名称", item().sourceName)
+        assertTrue(item().updatedAt.toEpochMilli() > saved.updatedAt)
+    }
+
+    @Test
     fun `一批写进来的待办按写入的顺序列`() = runTest {
         val titles = (1..8).map { "待办$it" }
 

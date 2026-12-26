@@ -93,9 +93,8 @@ class PlanRepository(private val db: CadenceDatabase) {
         db.plans().upsert(listOf(changed.copy(edited = current.isFromApp, updatedAt = Instant.now()).toEntity()))
     }
 
-    suspend fun setDone(id: String, done: Boolean) = db.withTransaction {
-        val current = db.plans().byId(id)?.toModel() ?: return@withTransaction
-        db.plans().upsert(listOf(current.copy(done = done, updatedAt = Instant.now()).toEntity()))
+    suspend fun setDone(id: String, done: Boolean) {
+        db.withTransaction { mark(db.plans().byId(id)?.toModel(), done) }
     }
 
     suspend fun delete(id: String) {
@@ -126,8 +125,13 @@ class PlanRepository(private val db: CadenceDatabase) {
     private suspend fun put(id: String, app: String, appName: String, current: PlanItem?, write: PlanWrite.Put, at: Instant): PlanWriteOutcome {
         if (current?.isHeldByUser == true) return PlanWriteOutcome.KEPT_BY_USER
         if (current == null && write.updateOnly) return PlanWriteOutcome.MISSING
-        val item = current?.with(write.draft)?.copy(sourceName = appName, updatedAt = at)
-            ?: PlanItem(id = id, source = app, sourceName = appName, createdAt = at, updatedAt = at, draft = write.draft)
+        val item = if (current == null) {
+            PlanItem(id = id, source = app, sourceName = appName, createdAt = at, updatedAt = at, draft = write.draft)
+        } else {
+            val changed = current.with(write.draft).copy(sourceName = appName)
+            if (changed == current) return PlanWriteOutcome.APPLIED
+            changed.copy(updatedAt = at)
+        }
         db.plans().upsert(listOf(item.toEntity()))
         return PlanWriteOutcome.APPLIED
     }
@@ -141,6 +145,7 @@ class PlanRepository(private val db: CadenceDatabase) {
 
     private suspend fun mark(current: PlanItem?, done: Boolean): PlanWriteOutcome {
         if (current == null) return PlanWriteOutcome.MISSING
+        if (current.done == done) return PlanWriteOutcome.APPLIED
         db.plans().upsert(listOf(current.copy(done = done, updatedAt = Instant.now()).toEntity()))
         return PlanWriteOutcome.APPLIED
     }
