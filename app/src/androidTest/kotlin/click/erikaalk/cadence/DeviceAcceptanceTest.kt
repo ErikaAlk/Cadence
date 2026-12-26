@@ -21,7 +21,7 @@ import click.erikaalk.cadence.ui.settings.exportBackup
 import click.erikaalk.cadence.ui.settings.readDocument
 import java.io.File
 import java.time.Instant
-import java.time.LocalDateTime
+import java.time.ZonedDateTime
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -101,7 +101,7 @@ class DeviceAcceptanceTest {
         assertTrue(presenter.isAvailable())
         val manager = context.getSystemService(NotificationManager::class.java)
         fun active() = manager.activeNotifications.firstOrNull { it.id == REMINDER_NOTIFICATION_ID }
-        val now = LocalDateTime.now()
+        val now = ZonedDateTime.now()
         val resolver = graph.repository.currentResolver()
         val existing = active()
         try {

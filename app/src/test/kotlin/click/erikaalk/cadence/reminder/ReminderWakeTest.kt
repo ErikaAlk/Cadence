@@ -5,7 +5,10 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.Instant
 import java.time.LocalDateTime
+import java.time.ZoneId
+import java.time.ZoneOffset
 
 /**
  * 唤醒策略。钉住的是 ColorOS 上踩过的坑：显示期间的刷新如果不走闹钟级 API，
@@ -13,8 +16,8 @@ import java.time.LocalDateTime
  */
 class ReminderWakeTest {
 
-    private val now = LocalDateTime.of(2026, 9, 2, 14, 0)
-    private val classStart = LocalDateTime.of(2026, 9, 2, 14, 30)
+    private val now = LocalDateTime.of(2026, 9, 2, 14, 0).atZone(ZoneOffset.UTC)
+    private val classStart = now.plusMinutes(30)
 
     @Test
     fun `只有开启准点提醒且系统允许时才能显示倒计时`() {
@@ -64,6 +67,16 @@ class ReminderWakeTest {
     }
 
     @Test
+    fun `回拨后的倒计时刷新不会排到过去`() {
+        val zone = ZoneId.of("America/New_York")
+        val secondHour = Instant.parse("2026-11-01T06:43:12Z").atZone(zone)
+        val hide = secondHour.plusMinutes(27).withSecond(0)
+        val wake = nextWake(secondHour, hide, null, punctual = true)
+        assertEquals(Instant.parse("2026-11-01T06:44:00Z"), wake?.at?.toInstant())
+        assertEquals("27 min", chipText(secondHour, hide, punctual = true))
+    }
+
+    @Test
     fun `刷新不越过上课那一刻`() {
         val wake = nextWake(now.plusMinutes(29).plusSeconds(1), activeHideAt = classStart, upcomingShowAt = null, punctual = true)
         assertEquals(classStart, wake?.at)
@@ -78,7 +91,7 @@ class ReminderWakeTest {
 
     @Test
     fun `没在显示时等下一条提醒出现`() {
-        val showAt = LocalDateTime.of(2026, 9, 2, 16, 0)
+        val showAt = now.plusHours(2)
         val wake = nextWake(now, activeHideAt = null, upcomingShowAt = showAt, punctual = true)
         assertEquals(showAt, wake?.at)
         assertTrue(wake!!.punctual)

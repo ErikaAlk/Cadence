@@ -15,9 +15,10 @@ private val byTime = compareBy<ClassInterval>({ it.start }, { it.end })
 private fun ScheduledClass.intervalIn(zone: ZoneId): ClassInterval? {
     val begins = start.atZone(zone)
     if (begins.toLocalDate() != date) return null
+    val starts = begins.toInstant()
     val ends = end.atZone(zone).toInstant()
-    if (begins.toInstant() >= ends) return null
-    return ClassInterval(this, begins.toInstant(), ends)
+    if (starts >= ends) return null
+    return ClassInterval(this, starts, ends)
 }
 
 internal fun ActiveSessionResolver.intervalsOn(date: LocalDate, zone: ZoneId): List<ClassInterval> =

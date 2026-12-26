@@ -328,29 +328,40 @@ class ActiveSessionResolver(val schedule: Schedule) {
     fun nextClass(from: LocalDateTime, horizonDays: Int? = DEFAULT_HORIZON_DAYS): ScheduledClass? =
         upcomingClasses(from, horizonDays, limit = 1).firstOrNull()
 
+    fun nextClass(from: ZonedDateTime, horizonDays: Int? = DEFAULT_HORIZON_DAYS): ClassInterval? {
+        val now = from.toInstant()
+        for (date in classDatesFrom(from.toLocalDate(), horizonDays)) {
+            intervalsOn(date, from.zone).firstOrNull { it.start > now }?.let { return it }
+        }
+        return null
+    }
+
+    internal fun classDatesFrom(today: LocalDate, horizonDays: Int?): Sequence<LocalDate> {
+        val term = semester ?: return emptySequence()
+        if (visibleSessions.isEmpty() || !Semester.supports(term.startDate, term.totalWeeks)) return emptySequence()
+        val first = maxOf(today, term.firstMonday)
+        val end = term.lastDay
+        if (first > end || (horizonDays != null && horizonDays < 0)) return emptySequence()
+        val last = horizonDays?.let { minOf(end, today.plusDays(it.toLong())) } ?: end
+        if (first > last) return emptySequence()
+        return generateSequence(first) { if (it < last) it.plusDays(1) else null }
+    }
+
     /** [from] 之后的所有课，按时间排序。 */
     fun upcomingClasses(
         from: LocalDateTime,
         horizonDays: Int? = DEFAULT_HORIZON_DAYS,
         limit: Int = Int.MAX_VALUE,
     ): List<ScheduledClass> {
-        val term = semester ?: return emptyList()
-        if (visibleSessions.isEmpty() || limit <= 0 || !Semester.supports(term.startDate, term.totalWeeks)) return emptyList()
-        val today = from.toLocalDate()
-        var date = maxOf(today, term.firstMonday)
-        val end = term.lastDay
-        if (date > end) return emptyList()
-        if (horizonDays != null && horizonDays < 0) return emptyList()
-        val lastDate = horizonDays?.let { minOf(end, today.plusDays(it.toLong())) } ?: end
+        if (limit <= 0) return emptyList()
         val result = mutableListOf<ScheduledClass>()
-        while (!date.isAfter(lastDate) && result.size < limit) {
+        for (date in classDatesFrom(from.toLocalDate(), horizonDays)) {
             for (c in classesOn(date)) {
                 if (c.start.isAfter(from)) {
                     result += c
-                    if (result.size >= limit) break
+                    if (result.size >= limit) return result
                 }
             }
-            date = date.plusDays(1)
         }
         return result
     }
