@@ -53,6 +53,18 @@ class LzuScheduleParserTest {
         }
     }
 
+    @Test fun `显式周次超界时拒绝整份课表`() {
+        for (weeks in listOf("第0周", "第61周", "1,61周", "1-61周", "第9周<br>第61周")) {
+            assertTrue(weeks, LzuScheduleParser.parse(gridHtml.replaceFirst("1-16周", weeks)) is LzuScheduleParser.Outcome.NotASchedule)
+        }
+    }
+
+    @Test fun `同一排课分行列出的周次都保留`() {
+        val math = parsed(gridHtml.replaceFirst("1-16周", "第9周<br>第11周"))
+            .single { it.officialName.startsWith("高等数学") }.sessions.single()
+        assertEquals(WeekSet.parse("9,11"), math.weeks)
+    }
+
     private val gridHtml = page(
         """
         <table border="1">

@@ -363,7 +363,11 @@ object LzuScheduleParser {
             if (!fillsSlot && name != null && weeks != null) flush()
 
             when {
-                isWeeks(line) -> weeks = parseWeeks(line)
+                isWeeks(line) -> {
+                    val parsed = parseWeeks(line)
+                    if (parsed.isEmpty) return emptyList()
+                    weeks = (weeks ?: WeekSet.EMPTY) + parsed
+                }
                 name == null -> name = line
                 location == null && isLocation(line) -> location = line
                 teacher == null && isTeacher(line) -> teacher = line
@@ -419,8 +423,8 @@ object LzuScheduleParser {
         val tokens = WEEK_TOKEN.findAll(text.replace(PAREN_GROUP, ""))
             .map { it.value }
             .toList()
-        var set = WeekSet.parse(tokens.joinToString(","))
-        if (set.isEmpty) set = WeekSet.range(1, DEFAULT_TOTAL_WEEKS)
+        var set = if (tokens.isEmpty() && (odd || even)) WeekSet.range(1, DEFAULT_TOTAL_WEEKS)
+            else WeekSet.parseInput(tokens.joinToString(","))
         if (odd && !even) set = WeekSet.of(set.toList().filter { it % 2 == 1 })
         if (even && !odd) set = WeekSet.of(set.toList().filter { it % 2 == 0 })
         return set

@@ -202,6 +202,8 @@ class MyUniversityProvider : SchoolProvider {
 
 ## 兰大适配：实测到的事实
 
+网页课表中同一排课的多行周次会合并。明确列出的周次超出 1 至 60 周时，应用会停止本次同步并保留本机课表。
+
 （2026-08-29 用 curl 实探，别照旧博客改）
 
 - 教务 `https://jwk.lzu.edu.cn/academic/` 是**青果教务系统**，页面 **GBK 编码**，会话 cookie 是 `JSESSIONID`。
