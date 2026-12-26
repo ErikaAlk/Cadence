@@ -101,6 +101,43 @@ class DiffEngineTest {
     }
 
     @Test
+    fun `两千条无编号排课倒序补发编号后仍保留每间教室的本地记录`() {
+        val records = List(2000) { index ->
+            localSession("s$index", "c1", location = " 教室$index ", teacher = null, remoteId = null)
+        }
+        val updated = records.indices.reversed().map { index ->
+            remoteSession(location = "教室$index", teacher = " ", remoteId = "r$index")
+        }
+        val diff = DiffEngine.diff(
+            listOf(local("c1", "实验", sessions = records)),
+            remote(NormalizedCourse("c1", "实验", updated)),
+        )
+        assertFalse(diff.hasChanges)
+        val pairs = diff.identityUpdates.single().unchangedSessions
+        assertEquals(records, pairs.map { it.first })
+        assertEquals(updated.reversed(), pairs.map { it.second })
+    }
+
+    @Test
+    fun `相同排课先匹配已有编号再按远端顺序补录编号`() {
+        val records = listOf(
+            localSession("a", "c1", remoteId = null),
+            localSession("b", "c1", remoteId = "known"),
+            localSession("c", "c1", remoteId = null),
+        )
+        val updated = listOf("known", "first", "last").map { remoteSession(remoteId = it) }
+        val diff = DiffEngine.diff(
+            listOf(local("c1", "实验", sessions = records)),
+            remote(NormalizedCourse("c1", "实验", updated)),
+        )
+        val matches = diff.identityUpdates.single().unchangedSessions
+        assertEquals(
+            mapOf("a" to "first", "b" to "known", "c" to "last"),
+            matches.associate { it.first.id to it.second.sourceSessionId },
+        )
+    }
+
+    @Test
     fun `新增课程`() {
         val d = DiffEngine.diff(
             emptyList(),

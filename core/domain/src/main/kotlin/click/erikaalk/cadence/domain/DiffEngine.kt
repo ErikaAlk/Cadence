@@ -6,6 +6,8 @@ import click.erikaalk.cadence.model.CourseWithSessions
 import click.erikaalk.cadence.model.NormalizedCourse
 import click.erikaalk.cadence.model.NormalizedSchedule
 import click.erikaalk.cadence.model.NormalizedSession
+import click.erikaalk.cadence.model.WeekSet
+import java.time.DayOfWeek
 
 data class FieldChange(val field: String, val from: String, val to: String)
 
@@ -192,6 +194,15 @@ object DiffEngine {
 
     private fun displayOrUnset(v: String?): String = v.orEmpty().trim().ifBlank { "未填" }
 
+    private data class SessionKey(
+        val day: DayOfWeek,
+        val start: Int,
+        val end: Int,
+        val weeks: WeekSet,
+        val teacher: String,
+        val location: String,
+    )
+
     /**
      * 先固定远端编号和完全一致的排课，再按相似度匹配。
      * 分数低于 [MIN_SCORE] 的安排分别计入删除和新增。
@@ -204,26 +215,37 @@ object DiffEngine {
         val takenLocal = BooleanArray(local.size)
         val takenRemote = BooleanArray(remote.size)
 
-        val remoteById = remote.indices.groupBy { remote[it].sourceSessionId }
-        for ((li, l) in local.withIndex()) {
-            val id = l.sourceSessionId?.takeIf { it.isNotBlank() } ?: continue
-            val ri = remoteById[id]?.firstOrNull { !takenRemote[it] } ?: continue
-            pairs += l to remote[ri]
-            takenLocal[li] = true
-            takenRemote[ri] = true
+        // 相同的编号或排课可以出现多次，按原顺序逐一取出，保留每条本地记录的归属。
+        fun <K : Any> matchBy(localKey: (CourseSession) -> K?, remoteKey: (NormalizedSession) -> K?) {
+            if (pairs.size == local.size || pairs.size == remote.size) return
+            val available = HashMap<K, ArrayDeque<Int>>()
+            for ((ri, r) in remote.withIndex()) {
+                if (takenRemote[ri]) continue
+                val key = remoteKey(r) ?: continue
+                available.getOrPut(key) { ArrayDeque(1) }.addLast(ri)
+            }
+            if (available.isEmpty()) return
+            for ((li, l) in local.withIndex()) {
+                if (takenLocal[li]) continue
+                val key = localKey(l) ?: continue
+                val ri = available[key]?.removeFirstOrNull() ?: continue
+                pairs += l to remote[ri]
+                takenLocal[li] = true
+                takenRemote[ri] = true
+            }
         }
 
-        // 先固定未调整的课，避免为了多配一对而挪走原本完全一致的安排。
-        for ((li, l) in local.withIndex()) {
-            if (takenLocal[li]) continue
-            val ri = remote.indices.firstOrNull {
-                !takenRemote[it] && l.dayOfWeek == remote[it].dayOfWeek &&
-                    l.startPeriod == remote[it].startPeriod && l.endPeriod == remote[it].endPeriod &&
-                    l.weeks == remote[it].weeks && compareSession(l, remote[it]).isEmpty()
-            } ?: continue
-            pairs += l to remote[ri]
-            takenLocal[li] = true
-            takenRemote[ri] = true
+        matchBy(
+            { it.sourceSessionId?.takeIf(String::isNotBlank) },
+            { it.sourceSessionId?.takeIf(String::isNotBlank) },
+        )
+        matchBy(
+            { SessionKey(it.dayOfWeek, it.startPeriod, it.endPeriod, it.weeks, it.teacher.orEmpty().trim(), it.location.orEmpty().trim()) },
+            { SessionKey(it.dayOfWeek, it.startPeriod, it.endPeriod, it.weeks, it.teacher.orEmpty().trim(), it.location.orEmpty().trim()) },
+        )
+        if (pairs.size == remote.size) return SessionMatches(pairs, emptyList())
+        if (pairs.size == local.size) {
+            return SessionMatches(pairs, remote.filterIndexed { index, _ -> !takenRemote[index] })
         }
 
         val left = local.indices.filterNot { takenLocal[it] }
