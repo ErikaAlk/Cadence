@@ -93,7 +93,8 @@ class ReminderScheduler(
         val channel = presenter(settings)
         access.value = permission
         val allowed = permission == ReminderAccess.ALLOWED
-        if (!settings.remindersEnabled || (!allowed && !hasWidgets())) {
+        val widgets by lazy(LazyThreadSafetyMode.NONE) { hasWidgets() }
+        if (!settings.remindersEnabled || (!allowed && !widgets)) {
             channel.clear()
             cancelAlarm()
             return false
@@ -115,7 +116,7 @@ class ReminderScheduler(
 
         // 连排课可能没有第二次提醒，小组件仍要在下一节开始时结束倒计时。
         val nextStart = window.nextStart
-        val currentEnd = window.currentEnd?.takeIf { !allowed || hasWidgets() }
+        val currentEnd = window.currentEnd
         val wake = nextWake(
             now,
             activeHideAt = active?.hideAt,
@@ -125,9 +126,11 @@ class ReminderScheduler(
             punctual = punctual,
             liveUpdate = channel is LiveUpdatePresenter,
             access = permission,
+            hasWidgets = { widgets },
         )
         if (wake != null) {
-            scheduleAlarm(wake.at, punctual = wake.punctual, exact = exact, refreshWidgets = wake.at == nextStart || wake.at == currentEnd)
+            val refreshWidgets = wake.at == nextStart || (wake.at == currentEnd && widgets)
+            scheduleAlarm(wake.at, punctual = wake.punctual, exact = exact, refreshWidgets = refreshWidgets)
         } else {
             cancelAlarm()
         }
@@ -224,7 +227,7 @@ internal const val REFRESH_PUNCTUAL_MINUTES = 1L
 internal const val REFRESH_IDLE_MINUTES = 10L
 
 /**
- * 下一次该醒来的时刻。纯函数，规则由 ReminderWakeTest 钉着：
+ * 下一次唤醒时刻。只有下课时间能提前唤醒时才需要查询桌面组件。
  * 流体云按刷新间隔唤醒，普通通知由系统倒计时，两者都在上课时重新计算。
  * 首次提醒和刷新共用根据开关与系统权限确定的精度。
  */
@@ -237,6 +240,7 @@ internal fun nextWake(
     access: ReminderAccess = ReminderAccess.ALLOWED,
     upcomingStartAt: ZonedDateTime? = null,
     currentEndAt: ZonedDateTime? = null,
+    hasWidgets: () -> Boolean = { true },
 ): Wake? {
     val notificationAt = when {
         access != ReminderAccess.ALLOWED -> activeHideAt
@@ -251,8 +255,15 @@ internal fun nextWake(
         }
         else -> upcomingShowAt
     }
-    val at = listOfNotNull(notificationAt, upcomingStartAt, currentEndAt).minOrNull() ?: return null
-    return Wake(at, punctual)
+    val next = when {
+        notificationAt == null -> upcomingStartAt
+        upcomingStartAt == null -> notificationAt
+        else -> minOf(notificationAt, upcomingStartAt)
+    }
+    if (currentEndAt != null && (next == null || currentEndAt < next) && hasWidgets()) {
+        return Wake(currentEndAt, punctual)
+    }
+    return next?.let { Wake(it, punctual) }
 }
 
 private const val EXTRA_REFRESH_WIDGETS = "classStarts"

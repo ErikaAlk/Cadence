@@ -38,6 +38,9 @@ class ReminderWakeTest {
         assertEquals(Wake(end, false), nextWake(now, null, null, false, access = ReminderAccess.APP_BLOCKED, currentEndAt = end))
         val earlier = now.plusMinutes(5)
         assertEquals(Wake(earlier, true), nextWake(now, null, earlier, true, currentEndAt = end))
+        assertNull(nextWake(now, null, null, true, currentEndAt = end, hasWidgets = { false }))
+        assertEquals(Wake(classStart, true),
+            nextWake(now, null, classStart, true, currentEndAt = end, hasWidgets = { false }))
     }
 
     @Test
