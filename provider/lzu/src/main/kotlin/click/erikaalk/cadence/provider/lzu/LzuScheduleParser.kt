@@ -740,8 +740,14 @@ object LzuScheduleParser {
 
     private fun followedBySchedule(lines: List<String>, index: Int): Boolean {
         val next = lines.getOrNull(index) ?: return false
+        val teacher = COURSE_FIELD.find(next)?.takeIf { it.groupValues[1].endsWith("教师") }
         val weekIndex = when {
             COURSE_TITLE.matches(next) -> return false
+            teacher != null -> {
+                val separate = next.drop(teacher.value.length).isBlank() &&
+                    lines.getOrNull(index + 1)?.let { isFieldValue("教师", it) } == true
+                index + if (separate) 2 else 1
+            }
             isWeeks(next) || isWeekRange(next) -> index
             isTeacher(next) -> index + 1
             else -> return false
@@ -752,7 +758,9 @@ object LzuScheduleParser {
             isWeeks(week) -> weekIndex + 1
             else -> return false
         }
-        return lines.getOrNull(afterExclusions(lines, roomIndex))?.let(::isLocation) == true
+        val room = lines.getOrNull(afterExclusions(lines, roomIndex)) ?: return false
+        val label = COURSE_FIELD.find(room)?.groupValues?.get(1) ?: return isLocation(room)
+        return label.endsWith("地点") || label.endsWith("教室")
     }
 
     private val WEEK_MODIFIERS = setOf("单周", "双周", "全周")
