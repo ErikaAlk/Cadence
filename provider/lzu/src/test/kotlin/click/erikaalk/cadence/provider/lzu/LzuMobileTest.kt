@@ -102,11 +102,12 @@ class LzuMobileTest {
             var peak = 0
             val requested = mutableListOf<Int>()
             val progress = mutableListOf<Pair<Int, Int>>()
-            suspend fun readWeeks(first: kotlinx.coroutines.CompletableDeferred<Unit>? = null) =
+            suspend fun readWeeks(first: kotlinx.coroutines.CompletableDeferred<Unit>? = null, releaseAt: Int? = null) =
                 LzuMobile.readSemester(20, { done, total -> progress += done to total }) { week ->
                 requested += week
-                if (week == 1) first?.await()
                 peak = maxOf(peak, ++active)
+                if (week == releaseAt) first?.complete(Unit)
+                if (week == 1) first?.await()
                 val response = mobile.execute(request)
                 active--
                 when (response) {
@@ -121,6 +122,15 @@ class LzuMobileTest {
             val course = assertIs<ProviderResult.Success<click.erikaalk.cadence.model.NormalizedSchedule>>(schedule)
                 .value.courses.single()
             assertEquals(WeekSet.range(1, 3), course.sessions.single().weeks)
+            requested.clear()
+            progress.clear()
+            // 第四周开始后才放行第一周，验证其余请求可以继续。
+            val slowWeek = kotlinx.coroutines.CompletableDeferred<Unit>()
+            val advanced = kotlinx.coroutines.withTimeoutOrNull(3_000) { readWeeks(slowWeek, releaseAt = 4) }
+            assertEquals(schedule, advanced)
+            assertEquals(3, peak)
+            assertEquals((1..20).toList(), requested.sorted())
+            assertEquals((0..20).map { it to 20 }, progress)
             requested.clear()
             progress.clear()
             Files.writeString(input, """{"code":1,"data":[{}]}""")

@@ -91,7 +91,7 @@ class LzuMobile : AccountAdapter {
         internal const val USER_AGENT = "Mozilla/5.0 (Linux; Android 12; wv) AppleWebKit/537.36 Chrome/101.0.4951.61 Mobile Safari/537.36 lzdx_ua JHZF_LZDXAPP"
         fun hasSession(session: ProviderSession) = session.extras.containsKey(GATEWAY)
 
-        private const val WEEKS_PER_BATCH = 3
+        private const val MAX_CONCURRENT_WEEKS = 3
 
         internal suspend fun readSemester(
             totalWeeks: Int,
@@ -101,31 +101,39 @@ class LzuMobile : AccountAdapter {
             require(totalWeeks in 1..WeekSet.MAX_WEEK)
             val semester = SemesterRows(totalWeeks)
             onProgress?.invoke(0, totalWeeks)
-            // 按返回顺序校验，避免较慢的请求阻塞同批错误。合并仍按周次排序。
-            for (batch in (1..totalWeeks).chunked(WEEKS_PER_BATCH)) {
-                val pending = batch.associateWith { week -> async { load(week) } }.toMutableMap()
-                val validated = sortedMapOf<Int, SemesterRows>()
-                while (pending.isNotEmpty()) {
-                    val (week, response) = select<Pair<Int, ProviderResult<JsonObject>>> {
-                        for ((number, task) in pending) task.onAwait { number to it }
-                    }
-                    pending.remove(week)
-                    val current = SemesterRows(totalWeeks)
-                    val parsed = when (response) {
-                        is ProviderResult.Failure -> response
-                        is ProviderResult.Success -> when (val rows = scheduleResponse(response.value)) {
-                            is ProviderResult.Failure -> rows
-                            is ProviderResult.Success -> current.append(rows.value)
-                        }
-                    }
-                    if (parsed is ProviderResult.Failure) {
-                        pending.values.forEach { it.cancel() }
-                        return@coroutineScope parsed
-                    }
-                    validated[week] = current
-                    onProgress?.invoke(batch.last() - pending.size, totalWeeks)
+            // 每完成一周就补充一次请求。按返回顺序校验，按教学周顺序合并。
+            val pending = linkedMapOf<Int, kotlinx.coroutines.Deferred<ProviderResult<JsonObject>>>()
+            val validated = mutableMapOf<Int, SemesterRows>()
+            var nextRequest = 1
+            var nextMerge = 1
+            for (completed in 1..totalWeeks) {
+                while (pending.size < MAX_CONCURRENT_WEEKS && nextRequest <= totalWeeks) {
+                    val number = nextRequest++
+                    pending[number] = async { load(number) }
                 }
-                validated.values.forEach(semester::merge)
+                val (week, response) = select<Pair<Int, ProviderResult<JsonObject>>> {
+                    for ((number, task) in pending) task.onAwait { number to it }
+                }
+                pending.remove(week)
+                val current = SemesterRows(totalWeeks)
+                val parsed = when (response) {
+                    is ProviderResult.Failure -> response
+                    is ProviderResult.Success -> when (val rows = scheduleResponse(response.value)) {
+                        is ProviderResult.Failure -> rows
+                        is ProviderResult.Success -> current.append(rows.value)
+                    }
+                }
+                if (parsed is ProviderResult.Failure) {
+                    pending.values.forEach { it.cancel() }
+                    return@coroutineScope parsed
+                }
+                validated[week] = current
+                while (true) {
+                    val ready = validated.remove(nextMerge) ?: break
+                    semester.merge(ready)
+                    nextMerge++
+                }
+                onProgress?.invoke(completed, totalWeeks)
             }
             semester.finish()
         }
