@@ -432,9 +432,6 @@ class ScheduleRepository(
         }
     }
 
-    suspend fun renameCourse(courseId: String, officialName: String) =
-        updateCourse(courseId) { it.copy(officialName = officialName) }
-
     suspend fun deleteManualCourse(expected: Course, sessions: List<CourseSession>): Boolean = db.withTransaction {
         // 修改时间只精确到毫秒，恢复备份也可能保留相同时间。
         if (!expected.isManual || db.courses().byId(expected.id) != expected.toEntity()) return@withTransaction false
