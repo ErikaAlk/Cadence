@@ -227,6 +227,8 @@ class TimetableUrlsTest {
         val path = LzuEndpoints.TIMETABLE_PATH
         val html = """
             <a href="$path?termid=1">上学期个人课表</a>
+            <a href="$path?termid=4">个人课表（上学期）</a>
+            <button onclick="open('$path?termid=5')">个人课程表 (下一学期)</button>
             <a href="/academic/history.do">历年课表</a>
             <a href="/academic/other.do">查看课表</a>
             <input type="button" value="下学期课表" onclick="window.open('$path?termid=3')">
