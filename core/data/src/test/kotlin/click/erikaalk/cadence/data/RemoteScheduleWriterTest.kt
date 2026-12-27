@@ -580,6 +580,27 @@ class RemoteScheduleWriterTest {
     }
 
     @Test
+    fun `恢复课表会取消正在读取的旧学期并允许新同步`() = runTest {
+        val accounts = SchoolAccounts(ProviderRegistry(emptyList()), AuthStore(ApplicationProvider.getApplicationContext()), repo)
+        val before = repo.restoreRevision
+        val started = CompletableDeferred<Unit>()
+        val pending = CompletableDeferred<Int>()
+        val reading = async {
+            accounts.readSchedule("school", 0, before) {
+                started.complete(Unit)
+                pending.await()
+            }
+        }
+        started.await()
+        repo.markRestored()
+        pending.complete(1)
+        assertNull(reading.await())
+        assertEquals(before + 1, repo.restoreRevision)
+        assertNull(accounts.readSchedule("school", 0, before) { 1 })
+        assertEquals(2, accounts.readSchedule("school", 0, repo.restoreRevision) { 2 })
+    }
+
+    @Test
     fun `导入前发出的同步不能覆盖刚恢复的课程与个人修改`() = runTest {
         val source = ScheduleSource("school", "school", "教务", SourceType.SCHOOL)
         repo.upsertSource(source)

@@ -164,7 +164,8 @@ class SyncCoordinator(
         val provider = registry[source.providerId] ?: return SyncOutcome.NotConnected
         fun report(stage: ScheduleProgress) = requests.progress(sourceId, revision, restoreRevision, stage)
         report(ScheduleProgress.Authenticating)
-        val authentication = accounts.scheduleAccess(sourceId, revision) ?: return SyncOutcome.SessionChanged
+        fun interrupted() = if (repo.restoreRevision != restoreRevision) SyncOutcome.ScheduleRestored else SyncOutcome.SessionChanged
+        val authentication = accounts.scheduleAccess(sourceId, revision, restoreRevision) ?: return interrupted()
         if (accounts.revision(sourceId) != revision) return SyncOutcome.SessionChanged
         if (authentication is ProviderResult.Failure) return when (authentication.error) {
             ProviderError.AuthExpired -> SyncOutcome.AuthExpired
@@ -174,12 +175,12 @@ class SyncCoordinator(
 
         // 服务端中途换会话时把新的存回去，否则下次同步还拿着作废的那个
         var refreshed: click.erikaalk.cadence.provider.ProviderSession? = null
-        val fetched = accounts.readSchedule(sourceId, revision) {
+        val fetched = accounts.readSchedule(sourceId, revision, restoreRevision) {
             report(ScheduleProgress.Reading)
             provider.fetchSchedule(access.session, onWeekProgress = { completed, total ->
                 report(ScheduleProgress.Weeks(completed, total))
             }) { refreshed = it }
-        } ?: return SyncOutcome.SessionChanged
+        } ?: return interrupted()
         if (fetched is ProviderResult.Success) report(ScheduleProgress.Updating)
         // 写库与刷新不可被页面关闭打断。课表提交后即可释放账号锁，供退出和校园卡查询使用。
         return withContext(NonCancellable) {
@@ -204,7 +205,7 @@ class SyncCoordinator(
                 report(ScheduleProgress.Refreshing)
                 postCommit.onScheduleChanged()
             }
-            if (accounts.revision(sourceId) == revision) outcome else SyncOutcome.SessionChanged
+            if (accounts.revision(sourceId) == revision && repo.restoreRevision == restoreRevision) outcome else interrupted()
         }
     }
 

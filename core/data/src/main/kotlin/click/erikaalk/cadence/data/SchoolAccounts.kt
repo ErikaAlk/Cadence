@@ -56,16 +56,26 @@ class SchoolAccounts(
 
     internal fun revision(sourceId: String): Long = revisions[sourceId] ?: 0
 
-    /** 只取消旧账号的网络读取，保留外层同步任务以便继续处理其他来源。 */
-    internal suspend fun <T : Any> readSchedule(sourceId: String, expected: Long, read: suspend () -> T): T? {
+    /** 切换账号或恢复课表时取消旧读取。独立诊断不写课程，只检查账号。 */
+    internal suspend fun <T : Any> readSchedule(
+        sourceId: String,
+        expected: Long,
+        restoreRevision: Long? = null,
+        read: suspend () -> T,
+    ): T? {
+        val restored = restoreRevision?.let { repository.restoreSignal(it) ?: return null }
         val changed = withSourceLock(sourceId) {
             if (revision(sourceId) != expected) null
             else accountChanges.computeIfAbsent(sourceId) { CompletableDeferred() }
         } ?: return null
-        if (changed.isCompleted) return null
+        if (changed.isCompleted || restored?.isCompleted == true) return null
         return coroutineScope {
             val request = async { read() }
             select {
+                if (restored != null) restored.onAwait {
+                    request.cancel()
+                    null
+                }
                 changed.onAwait {
                     request.cancel()
                     null
@@ -75,8 +85,8 @@ class SchoolAccounts(
         }
     }
 
-    internal suspend fun scheduleAccess(sourceId: String, expected: Long): ProviderResult<Access>? =
-        readSchedule(sourceId, expected) { access(sourceId, fresh = true, expectedRevision = expected) }
+    internal suspend fun scheduleAccess(sourceId: String, expected: Long, restoreRevision: Long? = null): ProviderResult<Access>? =
+        readSchedule(sourceId, expected, restoreRevision) { access(sourceId, fresh = true, expectedRevision = expected) }
 
     internal suspend fun access(
         sourceId: String,

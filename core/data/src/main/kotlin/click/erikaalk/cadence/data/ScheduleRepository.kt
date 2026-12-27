@@ -30,6 +30,8 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.map
 import java.time.Instant
@@ -48,11 +50,18 @@ class ScheduleRepository(
     private val adjustments: List<DayAdjustment> = emptyList(),
 ) {
 
-    @Volatile internal var restoreRevision = 0L
-        private set
+    private class RestoreState(val revision: Long) {
+        val changed = CompletableDeferred<Unit>()
+    }
+    @Volatile private var restoreState = RestoreState(0)
+    internal val restoreRevision get() = restoreState.revision
+    internal fun restoreSignal(expected: Long): Deferred<Unit>? =
+        restoreState.takeIf { it.revision == expected }?.changed
 
     internal fun markRestored() {
-        restoreRevision++
+        val previous = restoreState
+        restoreState = RestoreState(previous.revision + 1)
+        previous.changed.complete(Unit)
     }
 
     // 一次提交可能同时修改四张表。每次从同一个事务读取，避免拼出新旧混合的课表。
