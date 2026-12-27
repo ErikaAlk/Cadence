@@ -216,6 +216,11 @@ class ScheduleRepository(
         true
     }
 
+    /** 仅用于同一事务中新建的分段，沿用原先确认的教务值和待确认冲突。 */
+    internal suspend fun inheritOverride(override: SessionOverride) {
+        check(db.overrides().insertRestored(override.toEntity()) != -1L)
+    }
+
     private suspend fun writeOverride(override: SessionOverride) {
         if (override.isEmpty) db.overrides().delete(override.sessionId)
         else db.overrides().upsert(override.toEntity())

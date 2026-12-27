@@ -102,6 +102,45 @@ class RemoteScheduleWriterTest {
     private suspend fun override(id: String) = db.overrides().bySession(id)?.toModel()
 
     @Test
+    fun `整段排课拆为独立时段时各段保留个人教室教师和星期`() = runTest {
+        val whole = monday.copy(sourceSessionId = null, endPeriod = 6)
+        sync(whole)
+        val id = db.sessions().getAll().single().id
+        repo.setOverride(SessionOverride(id, dayOfWeek = DayOfWeek.TUESDAY, location = "C303", teacher = "陈老师"))
+        val original = override(id)!!
+        val incoming = remote(whole.copy(endPeriod = 4), whole.copy(startPeriod = 5),
+            whole.copy(startPeriod = 7, endPeriod = 8))
+        writer.commit(incoming)
+        val saved = db.sessions().getAll().sortedBy { it.startPeriod }
+        assertEquals(3, saved.size)
+        for (part in saved.take(2)) assertEquals(original.copy(sessionId = part.id), override(part.id))
+        assertNull(override(saved.last().id))
+        assertEquals(SyncOutcome.NoChanges, writer.commit(incoming))
+        repo.clearOverride(saved[1].id)
+        assertEquals(SyncOutcome.NoChanges, writer.commit(incoming))
+        assertNull(override(saved[1].id))
+    }
+
+    @Test
+    fun `拆段后各段保留待确认的教室冲突且起止节次只保留一份`() = runTest {
+        val whole = monday.copy(sourceSessionId = null, endPeriod = 6)
+        sync(whole)
+        val id = db.sessions().getAll().single().id
+        repo.setOverride(SessionOverride(id, location = "C303", startPeriod = 1, endPeriod = 2))
+        val moved = whole.copy(location = "B201")
+        sync(moved)
+        val incoming = remote(moved.copy(endPeriod = 4), moved.copy(startPeriod = 5))
+        val changes = writer.commit(incoming) as SyncOutcome.Applied
+        val added = db.sessions().getAll().single { it.id != id }
+        val inherited = override(added.id)!!
+        assertNull(inherited.startPeriod)
+        assertNull(inherited.endPeriod)
+        assertEquals(whole.location, inherited.seen.location)
+        assertEquals(setOf(id, added.id), changes.conflicts.filter { it.mine == "C303" }.map { it.sessionId }.toSet())
+        assertEquals(SyncOutcome.NoChanges, writer.commit(incoming))
+    }
+
+    @Test
     fun `其他教室的独立修改不会拆开已经合并的课程`() = runTest {
         val full = monday.copy(sourceSessionId = null, startPeriod = 1)
         val other = full.copy(startPeriod = 2, endPeriod = 2, location = "B201")

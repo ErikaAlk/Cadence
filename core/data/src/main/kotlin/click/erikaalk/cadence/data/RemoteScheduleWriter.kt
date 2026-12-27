@@ -112,6 +112,22 @@ class RemoteScheduleWriter(private val db: CadenceDatabase, private val repo: Sc
         )
     }
 
+    /** 同一排课原样拆段时，新增段沿用整段的个人修改。起止节次只属于原记录。 */
+    private fun splitChildren(old: CourseSession, retained: CourseSession, added: List<CourseSession>): List<CourseSession> {
+        fun matches(part: CourseSession) =
+            part.startPeriod >= old.startPeriod && part.endPeriod <= old.endPeriod &&
+                part.dayOfWeek == old.dayOfWeek && part.weeks == old.weeks &&
+                part.teacher == old.teacher && part.location == old.location && part.note == old.note
+        if (added.isEmpty() || !matches(retained)) return emptyList()
+        val children = added.filter(::matches)
+        if (children.isEmpty()) return emptyList()
+        val parts = (children + retained).sortedBy { it.startPeriod }
+        if (parts.first().startPeriod != old.startPeriod || parts.last().endPeriod != old.endPeriod ||
+            parts.zipWithNext().any { (a, b) -> a.endPeriod + 1 != b.startPeriod }
+        ) return emptyList()
+        return children
+    }
+
     /** 按表批量原地更新，保留个人修改，冲突按课表页的顺序展示。 */
     private suspend fun applyCourseChanges(
         changes: List<CourseDiff>,
@@ -123,25 +139,39 @@ class RemoteScheduleWriter(private val db: CadenceDatabase, private val repo: Sc
         val updated = mutableListOf<SessionEntity>()
         val removedIds = mutableListOf<String>()
         val edited = mutableListOf<EffectiveSession>()
+        val inherited = mutableListOf<EffectiveSession>()
         val now = Instant.now()
         for (change in changes) {
             val course = if (change.nameChange != null || change.courseIdChanged) {
                 RemoteMerge.mergeCourse(change.local, change.remote, now).also { courses += it.toEntity() }
             } else change.local
             change.removedSessions.mapTo(removedIds) { it.id }
-            change.addedSessions.mapTo(added) { newSession(course.id, it).toEntity() }
+            val newSessions = change.addedSessions.map { newSession(course.id, it) }
+            newSessions.mapTo(added) { it.toEntity() }
             change.sessionIdsChanged.mapTo(updated) { (local, remote) -> RemoteMerge.mergeSession(local, remote).toEntity() }
             for (sc in change.changedSessions) {
                 val merged = RemoteMerge.mergeSession(sc.local, sc.remote)
                 updated += merged.toEntity()
                 val override = overrides[merged.id]?.toModel() ?: continue
                 edited += EffectiveSession(merged, course, override)
+                for (part in splitChildren(sc.local, merged, newSessions)) {
+                    val copy = override.copy(
+                        sessionId = part.id, startPeriod = null, endPeriod = null,
+                        seen = override.seen.copy(startPeriod = null, endPeriod = null),
+                    )
+                    if (!copy.isEmpty) inherited += EffectiveSession(part, course, copy)
+                }
             }
         }
         for (batch in removedIds.chunked(ID_BATCH_SIZE)) db.sessions().deleteByIds(batch)
         if (courses.isNotEmpty()) db.courses().updateAll(courses)
         if (added.isNotEmpty()) db.sessions().insert(added)
         if (updated.isNotEmpty()) db.sessions().updateAll(updated)
+        for (candidates in inherited.groupBy { it.id }.values) {
+            val session = candidates.singleOrNull() ?: continue
+            repo.inheritOverride(checkNotNull(session.override))
+            edited += session
+        }
         return OverrideConflicts.pending(edited)
     }
 
