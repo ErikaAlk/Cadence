@@ -663,10 +663,14 @@ object LzuScheduleParser {
     }
 
     private val WEEK_MODIFIERS = setOf("单周", "双周", "全周")
+    private val SEPARATE_MODIFIER = Regex("""(?:[（(]\s*[单双全]周?\s*[）)]|[单双全]周\s*[:：])""")
+
+    private fun isWeekModifier(line: String) =
+        line in WEEK_MODIFIERS || SEPARATE_MODIFIER.matches(line.weekSpacing())
 
     private fun isWeekPair(line: String, next: String?): Boolean =
-        next != null && ((line in WEEK_MODIFIERS && isWeekRange(next)) ||
-            (next in WEEK_MODIFIERS && isWeekRange(line)))
+        next != null && ((isWeekModifier(line) && isWeekRange(next)) ||
+            (isWeekModifier(next) && isWeekRange(line)))
 
     private fun String.weekSpacing(): String = replace('\u3000', ' ')
 
