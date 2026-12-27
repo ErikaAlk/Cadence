@@ -15,6 +15,24 @@ import java.time.DayOfWeek
 
 class DiffEngineTest {
     @Test
+    fun `一对多和多对一排课优先保留重合周次最多的首条记录`() {
+        val old = listOf(2, 5, 5).mapIndexed { index, end ->
+            localSession("s$index", "c", weeks = WeekSet.range(1, end), location = "A$index", remoteId = null)
+        }
+        val incoming = listOf(2, 5, 5).mapIndexed { index, end ->
+            remoteSession(weeks = WeekSet.range(1, end), location = "B$index")
+        }
+        val one = localSession("s", "c", weeks = WeekSet.range(1, 6), remoteId = null)
+        val next = remoteSession(weeks = WeekSet.range(1, 6))
+        fun changes(before: List<CourseSession>, after: List<NormalizedSession>) =
+            DiffEngine.diff(listOf(local("c", "实验", sessions = before)), remote(NormalizedCourse("c", "实验", after)))
+                .changedCourses.single().changedSessions
+        assertEquals(old[1], changes(old, listOf(next)).single().local)
+        assertEquals(incoming[1], changes(listOf(one), incoming).single().remote)
+        assertTrue(changes(old, listOf(next.copy(dayOfWeek = DayOfWeek.FRIDAY, startPeriod = 8, endPeriod = 9))).isEmpty())
+    }
+
+    @Test
     fun `单节调课的起止节次只显示一次`() {
         val original = local("c", "实验", sessions = listOf(localSession("s", "c", start = 2, end = 2)))
         val next = NormalizedCourse("c", "实验", listOf(remoteSession(start = 3, end = 4, remoteId = "s")))

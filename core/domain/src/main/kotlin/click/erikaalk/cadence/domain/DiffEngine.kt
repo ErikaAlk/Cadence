@@ -498,6 +498,23 @@ object DiffEngine {
         val transpose = left.size > right.size
         val rows = if (transpose) right else left
         val columns = if (transpose) left else right
+        // 只剩一条排课时，直接选出最高分。同分沿用原顺序，零分不配对。
+        if (rows.size == 1) {
+            val row = rows.single()
+            var best = -1
+            var score = 0L
+            for (column in columns) {
+                val value = if (transpose) weight(column, row) else weight(row, column)
+                if (value > score) {
+                    score = value
+                    best = column
+                }
+            }
+            if (best >= 0) {
+                if (transpose) take(best, row) else take(row, best)
+            }
+            return
+        }
         val weights = Array(rows.size) { i ->
             LongArray(columns.size) { j ->
                 if (transpose) weight(columns[j], rows[i]) else weight(rows[i], columns[j])
