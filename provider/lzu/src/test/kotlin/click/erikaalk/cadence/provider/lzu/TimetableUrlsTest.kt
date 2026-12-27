@@ -286,6 +286,10 @@ class TimetableUrlsTest {
             <button data-target="$path?id=4">教室课表</button>
             <button onmouseup="window.open('$path?id=5')">班级课表</button>
             <form action="$path?id=6" aria-label="教师课表"></form>
+            <a href="$path?id=7">本学期课表（教师）</a>
+            <button data-target="$path?id=8">课程表 - 教室</button>
+            <a href="$path?id=9">课表（班级）</a>
+            <a href="$path?id=10">教师本学期个人课表</a>
             <iframe title="教师课表" src="$path?id=1"></iframe>
             <a href="$path?id=3">个人课表</a>
         """.trimIndent()
