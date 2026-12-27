@@ -1,5 +1,6 @@
 package click.erikaalk.cadence.data
 
+import android.util.LruCache
 import androidx.room.withTransaction
 import click.erikaalk.cadence.data.db.CadenceDatabase
 import click.erikaalk.cadence.data.db.toEntity
@@ -237,6 +238,10 @@ class ScheduleBackup(
     suspend fun restore(prepared: PreparedImport) {
         db.withTransaction {
             db.courses().deleteAll()
+            // 只在本次恢复中复用课程来源，按字符限制占用，避免大文件占满内存。
+            val sources = object : LruCache<String, String>(16 * 1024) {
+                override fun sizeOf(key: String, value: String) = key.length + value.length
+            }
             prepared.each("courses") { row ->
                 val id = row.id()
                 val now = Instant.now()
@@ -256,6 +261,7 @@ class ScheduleBackup(
                 if (db.courses().insertRestored(entity) == -1L) duplicate()
                 // 在提交前走实际的 CursorWindow 读取，超出该设备行容量时整份事务撤销。
                 check(db.courses().byId(id) == entity)
+                sources.put(id, course.sourceId)
             }
             var lastWeek = 0
             prepared.each("sessions") { row ->
@@ -272,7 +278,7 @@ class ScheduleBackup(
                     location = row.optionalText("location"),
                     note = row.optionalText("note"),
                 )
-                checkPeriods(session, null)
+                checkPeriods(session, null, sources)
                 lastWeek = maxOf(lastWeek, session.weeks.lastWeek() ?: 0)
                 val entity = session.toEntity()
                 if (db.sessions().insertRestored(entity) == -1L) duplicate()
@@ -283,7 +289,7 @@ class ScheduleBackup(
                 val session = db.sessions().byId(id)?.toModel() ?: throw NoSuchElementException("找不到覆盖对应的课程安排")
                 val local = row.overrideFor(session)
                 // 原排课已在同一事务内核对过作息，只有修改节次时才需要再次查课程来源。
-                if (local.startPeriod != null || local.endPeriod != null) checkPeriods(session, local)
+                if (local.startPeriod != null || local.endPeriod != null) checkPeriods(session, local, sources)
                 lastWeek = maxOf(lastWeek, local.weeks?.lastWeek() ?: 0)
                 val entity = local.toEntity()
                 if (db.overrides().insertRestored(entity) == -1L) duplicate()
@@ -387,8 +393,9 @@ class ScheduleBackup(
         )
     }
 
-    private suspend fun checkPeriods(session: CourseSession, local: SessionOverride?) {
-        val source = db.courses().sourceIdOf(session.courseId) ?: return // 外键约束检查缺失课程
+    private suspend fun checkPeriods(session: CourseSession, local: SessionOverride?, sources: LruCache<String, String>) {
+        val source = sources[session.courseId] ?: db.courses().sourceIdOf(session.courseId)
+            ?.also { sources.put(session.courseId, it) } ?: return // 外键约束检查缺失课程
         fun validate(start: Int, end: Int) {
             // 旧版编辑器允许手动课排到第 20 节。
             if (source == Course.SOURCE_MANUAL && start in 1..20 && end in start..20) return

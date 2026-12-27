@@ -362,6 +362,32 @@ class ScheduleBackupTest {
     }
 
     @Test
+    fun `同次恢复复用课程来源且下次恢复重新核对作息`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val lookups = java.util.concurrent.atomic.AtomicInteger()
+        val database = Room.inMemoryDatabaseBuilder(context, CadenceDatabase::class.java)
+            .setQueryCallback({ sql, _ ->
+                if (sql.startsWith("SELECT sourceId FROM course", ignoreCase = true)) lookups.incrementAndGet()
+            }, java.util.concurrent.Executor { it.run() })
+            .build()
+        try {
+            val periods = PeriodSchedule("p", "作息", listOf(PeriodDefinition(1, LocalTime.NOON, LocalTime.of(12, 45))))
+            val importer = ScheduleBackup(database, ScheduleRepository(database, periods, emptyMap()), context.cacheDir)
+            val root = JSONObject(file())
+            val rows = root.getJSONArray("sessions")
+            rows.put(JSONObject(rows.getJSONObject(0).toString()).put("id", "s3").put("dayOfWeek", 4))
+            importer.import(root.toString())
+            assertEquals(0, lookups.get())
+            root.getJSONArray("courses").getJSONObject(0).put("sourceId", "school")
+            assertFailsWith<org.json.JSONException> { importer.import(root.toString()) }
+            assertEquals("manual", database.courses().sourceIdOf("c2"))
+            assertEquals(1, lookups.get())
+        } finally {
+            database.close()
+        }
+    }
+
+    @Test
     fun `旧版手动课程保留超出当前作息的节次并能再次导入`() = runTest {
         val root = JSONObject(file())
         root.getJSONArray("sessions").getJSONObject(0).put("startPeriod", 13).put("endPeriod", 20)
