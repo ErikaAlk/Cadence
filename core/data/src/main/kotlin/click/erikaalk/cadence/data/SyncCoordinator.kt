@@ -92,10 +92,10 @@ internal class ScheduleRequests(private val scope: CoroutineScope) {
  * 3. 解析失败先保住本地课表，绝不清库。
  */
 class SyncCoordinator(
-    private val db: CadenceDatabase,
+    db: CadenceDatabase,
     private val repo: ScheduleRepository,
     private val registry: ProviderRegistry,
-    private val authStore: AuthStore,
+    authStore: AuthStore,
     private val postCommit: SchedulePostCommit,
     scope: CoroutineScope,
     private val accounts: SchoolAccounts = SchoolAccounts(registry, authStore, repo),
@@ -156,14 +156,10 @@ class SyncCoordinator(
         } ?: return SyncOutcome.SessionChanged
         return accounts.withSourceLock(sourceId) {
             if (!accounts.canApplySchedule(sourceId, access)) return@withSourceLock SyncOutcome.SessionChanged
-            refreshed?.let { authStore.save(sourceId, it) }
+            accounts.recordScheduleSession(sourceId, refreshed, fetched)
             if (fetched is ProviderResult.Failure) {
                 return@withSourceLock when (fetched.error) {
-                    is ProviderError.AuthExpired -> {
-                        // 标记失效并停掉自动同步，避免一天内反复失败、反复弹通知
-                        db.sources().updateAuthState(sourceId, AuthState.AUTH_EXPIRED.name)
-                        SyncOutcome.AuthExpired
-                    }
+                    ProviderError.AuthExpired -> SyncOutcome.AuthExpired
 
                     else -> {
                         ProviderLog.w(TAG, "同步失败：" + fetched.error)

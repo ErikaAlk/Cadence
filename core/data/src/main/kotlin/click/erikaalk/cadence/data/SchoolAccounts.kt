@@ -1,6 +1,7 @@
 package click.erikaalk.cadence.data
 
 import click.erikaalk.cadence.model.AuthState
+import click.erikaalk.cadence.model.NormalizedSchedule
 import click.erikaalk.cadence.provider.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CompletableDeferred
@@ -307,7 +308,7 @@ class SchoolAccounts(
         onDiagnosticPage: ((String) -> Unit)? = null,
         onWeekProgress: ((Int, Int) -> Unit)? = null,
         onDiagnosticStart: () -> Unit = {},
-    ): ProviderResult<click.erikaalk.cadence.model.NormalizedSchedule> {
+    ): ProviderResult<NormalizedSchedule> {
         val expected = revision(sourceId)
         return withSyncLock(sourceId) {
             diagnose(sourceId, expected, onDiagnosticPage, onWeekProgress, onDiagnosticStart)
@@ -320,7 +321,7 @@ class SchoolAccounts(
         onDiagnosticPage: ((String) -> Unit)?,
         onWeekProgress: ((Int, Int) -> Unit)?,
         onDiagnosticStart: () -> Unit,
-    ): ProviderResult<click.erikaalk.cadence.model.NormalizedSchedule> {
+    ): ProviderResult<NormalizedSchedule> {
         val changed = ProviderResult.Failure(ProviderError.Unknown("登录状态已变更，请重新诊断"))
         if (revision(sourceId) != expected) return changed
         onDiagnosticStart()
@@ -340,10 +341,23 @@ class SchoolAccounts(
         return withSourceLock(sourceId) {
             if (!canApplySchedule(sourceId, access)) changed
             else {
-                refreshed?.let { withContext(Dispatchers.IO) { authStore.save(sourceId, it) } }
+                recordScheduleSession(sourceId, refreshed, result)
                 page?.let { onDiagnosticPage?.invoke(it) }
                 result
             }
+        }
+    }
+
+    /** 持有来源锁并确认仍是当前会话后调用。 */
+    internal suspend fun recordScheduleSession(
+        sourceId: String,
+        refreshed: ProviderSession?,
+        result: ProviderResult<NormalizedSchedule>,
+    ) {
+        if (result is ProviderResult.Failure && result.error == ProviderError.AuthExpired) {
+            repository.setAuthState(sourceId, AuthState.AUTH_EXPIRED)
+        } else if (refreshed != null) {
+            withContext(Dispatchers.IO) { authStore.save(sourceId, refreshed) }
         }
     }
 }

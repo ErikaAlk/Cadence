@@ -378,6 +378,19 @@ class RemoteScheduleWriterTest {
     }
 
     @Test
+    fun `课表诊断只在学校明确拒绝认证时标记失效`() = runTest {
+        val accounts = SchoolAccounts(ProviderRegistry(emptyList()), AuthStore(ApplicationProvider.getApplicationContext()), repo)
+        val source = ScheduleSource("school", "school", "教务", SourceType.SCHOOL, authState = AuthState.CONNECTED)
+        repo.upsertSource(source)
+        accounts.withSourceLock(source.id) {
+            accounts.recordScheduleSession(source.id, null, ProviderResult.Failure(ProviderError.Network("连接中断")))
+            assertEquals(AuthState.CONNECTED, repo.source(source.id)?.authState)
+            accounts.recordScheduleSession(source.id, null, ProviderResult.Failure(ProviderError.AuthExpired))
+            assertEquals(AuthState.AUTH_EXPIRED, repo.source(source.id)?.authState)
+        }
+    }
+
+    @Test
     fun `认证失效后同一账号的进行中请求不能恢复已登录状态`() = runTest {
         val accounts = SchoolAccounts(ProviderRegistry(emptyList()), AuthStore(ApplicationProvider.getApplicationContext()), repo)
         val source = ScheduleSource("school", "school", "教务", SourceType.SCHOOL, authState = AuthState.CONNECTED)
