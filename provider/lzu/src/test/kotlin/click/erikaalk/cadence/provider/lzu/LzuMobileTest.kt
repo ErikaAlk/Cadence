@@ -303,6 +303,20 @@ class LzuMobileTest {
         }
     }
 
+    @Test fun `分别列出的课时不跨午休和晚饭合并且保留明确连排`() {
+        fun lesson(start: Int, end: Int, weeks: WeekSet = WeekSet.of(1, 2)) =
+            click.erikaalk.cadence.model.NormalizedSession(
+                null, java.time.DayOfWeek.MONDAY, start, end, weeks, "教师", "A101",
+            )
+        val separate = LzuScheduleParser.normalizeSessions((1..12).map { lesson(it, it) })
+        assertEquals(listOf(1..4, 5..8, 9..12), separate.map { it.startPeriod..it.endPeriod })
+        val crossing = LzuScheduleParser.normalizeSessions(listOf(
+            lesson(3, 4), lesson(4, 5, WeekSet.of(2)), lesson(5, 6),
+        ))
+        assertEquals(listOf(3..4, 5..6), crossing.filter { 1 in it.weeks }.map { it.startPeriod..it.endPeriod })
+        assertEquals(listOf(3..6), crossing.filter { 2 in it.weeks }.map { it.startPeriod..it.endPeriod })
+    }
+
     @Test fun `学期内多段交叠排课逐周保留每一节且没有重复`() {
         val ranges = listOf(
             1..2 to WeekSet.odd(1, 60), 2..4 to WeekSet.range(1, 59),
@@ -319,7 +333,8 @@ class LzuMobileTest {
             val expected = ranges.filter { week in it.second }.flatMap { it.first }.distinct().sorted()
             val actual = sessions.filter { week in it.weeks }.sortedBy { it.startPeriod }
             assertEquals(expected, actual.flatMap { it.startPeriod..it.endPeriod }, "第 $week 周")
-            assertTrue(actual.zipWithNext().all { (a, b) -> a.endPeriod + 1 < b.startPeriod })
+            val adjacent = actual.zipWithNext().filter { (a, b) -> a.endPeriod + 1 == b.startPeriod }
+            assertEquals(if (week == 5 || week == 21) listOf(4) else emptyList(), adjacent.map { it.first.endPeriod })
         }
     }
 

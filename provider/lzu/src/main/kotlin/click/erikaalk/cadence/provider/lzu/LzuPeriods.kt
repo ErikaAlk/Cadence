@@ -2,6 +2,7 @@ package click.erikaalk.cadence.provider.lzu
 
 import click.erikaalk.cadence.model.PeriodDefinition
 import click.erikaalk.cadence.model.PeriodSchedule
+import java.time.Duration
 import java.time.LocalTime
 
 /**
@@ -40,6 +41,11 @@ object LzuPeriods {
             period(12, 21, 45),
         ),
     )
+
+    /** 校内大课间最长 20 分钟，更长的间隔隔开上午、下午和晚间。 */
+    internal val longBreaksAfter = schedule.periods.zipWithNext().mapNotNull { (current, next) ->
+        current.periodNumber.takeIf { Duration.between(current.endTime, next.startTime).toMinutes() > 20 }
+    }.toSet()
 
     /** 每节 45 分钟。 */
     private const val CLASS_MINUTES = 45L

@@ -136,15 +136,21 @@ object LzuScheduleParser {
                 }
             }
             if (!overlaps) continue
+            // 只有原记录明确跨过午休或晚饭时，才在对应周次连接两侧课时。
+            val acrossBreak = LzuPeriods.longBreaksAfter.associateWith { period ->
+                group.fold(WeekSet.EMPTY) { total, session ->
+                    if (period in session.startPeriod until session.endPeriod) total + session.weeks else total
+                }
+            }
             // 同时段可能已经合并了多个周段，个人修改需要匹配最初的分段。
             val original = group.flatMap { it.beforeWeekMerge.ifEmpty { listOf(it) } }
             val merged = mutableListOf<NormalizedSession>()
             for ((start, weeks) in occupied) {
                 // 前一节没有课的周次从这里开始，逐节分出结束的周次。
-                var ongoing = weeks - (occupied[start - 1] ?: WeekSet.EMPTY)
+                var ongoing = weeks - (acrossBreak[start - 1] ?: occupied[start - 1] ?: WeekSet.EMPTY)
                 var end = start
                 while (ongoing.isNotEmpty) {
-                    val next = occupied[end + 1] ?: WeekSet.EMPTY
+                    val next = acrossBreak[end] ?: occupied[end + 1] ?: WeekSet.EMPTY
                     val ending = ongoing - next
                     if (ending.isNotEmpty) {
                         merged += group.first().copy(
@@ -222,7 +228,8 @@ object LzuScheduleParser {
                 last.weeks == s.weeks &&
                 last.teacher == s.teacher &&
                 last.location == s.location &&
-                (s.startPeriod == last.endPeriod + 1 || combineOverlaps && s.startPeriod <= last.endPeriod)
+                (s.startPeriod == last.endPeriod + 1 && last.endPeriod !in LzuPeriods.longBreaksAfter ||
+                    combineOverlaps && s.startPeriod <= last.endPeriod)
             if (continues) {
                 // 同一起点的整段排在前面。后面的分段恰好拼回整段时，保留原节次和周段。
                 if (last.startPeriod == s.startPeriod && last.endPeriod == s.endPeriod && s.originalPeriods.isNotEmpty()) {
