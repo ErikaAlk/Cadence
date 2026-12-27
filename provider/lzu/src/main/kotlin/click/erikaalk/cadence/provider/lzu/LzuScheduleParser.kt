@@ -502,6 +502,11 @@ object LzuScheduleParser {
         // 「中午1节」「中午2节」在兰大作息里没有对应编号，交给上层跳过
         if (t.contains("中午")) return null
 
+        if (DECIMAL_NUMBER.containsMatchIn(t)) return listOf(IntRange.EMPTY)
+        if ('节' !in t && LIST_SIGN_REGEX.containsMatchIn(t) &&
+            t.split(LIST_SIGN_REGEX).any { !PERIOD_RANGE.matches(it.trim().removePrefix("第").trimStart()) }
+        ) return listOf(IntRange.EMPTY)
+
         val remainder = PERIOD_RANGE.replace(t, "")
         if (RANGE_SIGN.containsMatchIn(remainder) || ('节' in t && !PERIOD_NUMBER.containsMatchIn(t))) {
             return listOf(IntRange.EMPTY)
@@ -829,7 +834,7 @@ object LzuScheduleParser {
                 WEEK_EXPRESSION.matches(content) && (explicitList || '周' in content || hasRange)
             ) content else ""
         }.replace(WEEK_RANGE_SEPARATOR, "-")
-        if (DECIMAL_WEEK.containsMatchIn(ranges)) return WeekSet.EMPTY
+        if (DECIMAL_NUMBER.containsMatchIn(ranges)) return WeekSet.EMPTY
         val odd = '单' in ranges
         val even = '双' in ranges
         val tokens = mutableListOf<String>()
@@ -871,10 +876,11 @@ object LzuScheduleParser {
     private val RANGE_SIGN = Regex(RANGE_SIGN_PATTERN)
     private val WEEK_RANGE_SEPARATOR = Regex("""(?<=$DIGIT)\s*周?\s*$RANGE_SIGN_PATTERN\s*第?\s*(?=$DIGIT)""")
     private const val LIST_SIGN = "[,，、;；]"
+    private val LIST_SIGN_REGEX = Regex(LIST_SIGN)
     private val WEEK_MARKER = Regex("""$DIGIT\s*(?:(?:$RANGE_SIGN_PATTERN|$LIST_SIGN)\s*)?周|[）)]\s*周|周次|周\s*[:：]?\s*第?\s*$DIGIT|全周""")
     private val WEEK_TOKEN = Regex("""$NUMBER(?:-$NUMBER)?""")
     private val EMPTY_WEEK_ITEM = Regex("""(?:^|[（(：:])\s*$LIST_SIGN|$LIST_SIGN\s*(?:$LIST_SIGN|周|[）)]|$)""")
-    private val DECIMAL_WEEK = Regex("""$DIGIT\s*[.．]\s*$DIGIT""")
+    private val DECIMAL_NUMBER = Regex("""$DIGIT\s*[.．]\s*$DIGIT""")
     private val WEEK_EXPRESSION = Regex("""[0-9０-９\s第周单双全至,，、;；.．–—－~～-]+""")
     private val CANCELLATION = Regex("停课|除外")
     private val EXCLUDED_WEEKS = Regex(

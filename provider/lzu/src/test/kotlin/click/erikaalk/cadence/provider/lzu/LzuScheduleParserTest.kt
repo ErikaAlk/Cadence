@@ -362,6 +362,7 @@ class LzuScheduleParserTest {
         for (label in listOf(
             "第3--4节", "第三至节", "第3-4-5节", "第X节", "第-4节", "3～", "第３－节", "第１３节",
             "第3节、第X节", "第X节、第4节", "第3、、4节", "第3节、第", "第3节、4", "3、X、4节",
+            "3.5", "３．５", "3、X、4", "3、、4", "3，", "、4", "第3、4、",
         )) {
             assertTrue(label, LzuScheduleParser.parse(gridHtml.replace("第3-4节", label)) is LzuScheduleParser.Outcome.NotASchedule)
         }
@@ -372,6 +373,10 @@ class LzuScheduleParserTest {
         )
         for (label in labels) {
             assertEquals(label, parsed(gridHtml), parsed(gridHtml.replace("第3-4节", label)))
+        }
+        val separate = parsed(gridHtml.replace("第3-4节", "第3、4节"))
+        for (label in listOf("3、4", "第３，４", "三、四 10:30-12:10")) {
+            assertEquals(label, separate, parsed(gridHtml.replace("第3-4节", label)))
         }
     }
 
