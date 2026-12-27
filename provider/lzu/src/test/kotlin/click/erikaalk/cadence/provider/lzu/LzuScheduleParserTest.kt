@@ -174,6 +174,7 @@ class LzuScheduleParserTest {
         val incomplete = listOf(
             "周次：", "周次：null", "上课周次: 待定", "教学周：暂无", "周次：<br>教室：A101",
             "单周：", "双周: 待定", "全周：暂无", "单周：<br>教室：A101", "双周：<br>待定",
+            "1-5周<br>单双周：待定", "1-5周<br>单双周：1",
         )
         for (weeks in incomplete) {
             val outcome = LzuScheduleParser.parse(gridHtml.replaceFirst("1-16周", weeks))
@@ -280,6 +281,11 @@ class LzuScheduleParserTest {
         for ((text, expected) in listOf(
             "1-5周<br>单周" to "1,3,5",
             "1-5周<br>（单周）" to "1,3,5",
+            "1-5周<br>单双周：单周" to "1,3,5",
+            "单双周: 双周<br>第6周至第10周" to "6,8,10",
+            "周次：2、3、4、5<br>单双周：双" to "2,4",
+            "1-5周<br>单双周：全周" to "1-5",
+            "1-5周<br>单双周：<br>单周" to "1,3,5",
             "1-5周<br>(单)" to "1,3,5",
             "（双）<br>第6周至第10周" to "6,8,10",
             "双周：<br>6-10周" to "6,8,10",
