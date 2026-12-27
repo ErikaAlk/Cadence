@@ -22,13 +22,15 @@ class LzuMobileTest {
         val date = "Wed, 21 Oct 2015 07:28:00 GMT"
         for ((value, expected) in listOf(
             "90" to 90, "Wed, 21 Oct 2015 07:30:00 GMT" to 120,
-            "0" to null, "-5" to null, "9999999999999999" to null, date to null,
+            "0" to null, "-5" to null, "+2147483647" to null, "9999999999999999" to null, date to null,
         )) {
             val headers = okhttp3.Headers.headersOf("Date", date, "Retry-After", value)
             assertEquals(expected, headers.serverError(429).retryAfterSeconds)
             assertEquals(expected, headers.serverError(503).retryAfterSeconds)
             assertNull(headers.serverError(404).retryAfterSeconds)
         }
+        val ambiguous = okhttp3.Headers.headersOf("Retry-After", "30", "Retry-After", "2147483647")
+        assertNull(ambiguous.serverError(429).retryAfterSeconds)
     }
 
     @Test fun `教务请求在连接和单次读取之外也限制总时长`() {

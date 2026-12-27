@@ -222,10 +222,14 @@ internal fun isAuthRedirect(url: HttpUrl): Boolean =
 
 internal fun okhttp3.Headers.serverError(code: Int): ProviderError.Server {
     if (code != 429 && code != 503) return ProviderError.Server(code)
-    val value = get("Retry-After") ?: return ProviderError.Server(code)
+    val value = values("Retry-After").singleOrNull() ?: return ProviderError.Server(code)
     // 优先使用同一响应的服务器时间，避免手机时钟偏差影响等待时长。
-    val seconds = value.toLongOrNull() ?: getInstant("Retry-After")?.let { retryAt ->
-        retryAt.epochSecond - (getInstant("Date") ?: java.time.Instant.now()).epochSecond
+    val seconds = if (value.all { it in '0'..'9' }) {
+        value.toLongOrNull()
+    } else {
+        getInstant("Retry-After")?.let { retryAt ->
+            retryAt.epochSecond - (getInstant("Date") ?: java.time.Instant.now()).epochSecond
+        }
     }
     return ProviderError.Server(code, retryAfterSeconds = seconds?.takeIf { it in 1..Int.MAX_VALUE.toLong() }?.toInt())
 }
