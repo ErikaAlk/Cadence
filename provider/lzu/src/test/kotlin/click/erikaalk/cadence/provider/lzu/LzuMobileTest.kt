@@ -491,6 +491,20 @@ class LzuMobileTest {
         assertIs<click.erikaalk.cadence.provider.ProviderError.ParseFailed>(result.error)
     }
 
+    @Test fun `移动课表允许节次和星期两端的空白但拒绝中间缺位`() {
+        fun row(mask: String, day: String) = Json.parseToJsonElement(
+            """{"kcmc":"通信原理","jc":"$mask","skxql":"$day","week":" 1、2 "}""",
+        ).jsonObject
+        val semester = LzuMobile.SemesterRows()
+        assertIs<ProviderResult.Success<Unit>>(semester.append(listOf(row("　11000000000000 ", " ２　"))))
+        val session = semester.finish().value.courses.single().sessions.single()
+        assertEquals(2, session.dayOfWeek.value)
+        assertEquals(1..2, session.startPeriod..session.endPeriod)
+        for (invalid in listOf(row("1100 000000000", "2"), row("11000000000000", "2 3"))) {
+            assertIs<ProviderResult.Failure>(LzuMobile.SemesterRows().append(listOf(invalid)))
+        }
+    }
+
     @Test fun `移动课表支持中文列表符号且拒绝缺少周次的记录`() {
         fun row(weeks: String) = Json.parseToJsonElement(
             """{"kcmc":"通信原理","jc":"11000000000000","skxql":"2","week":"$weeks"}""",

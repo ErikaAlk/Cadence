@@ -200,7 +200,7 @@ class LzuMobile : AccountAdapter {
                     ?: return invalid("课程名称为空或格式无效")
                 if (!row["jsxm"].isOptionalText()) return invalid("课程教师格式无效")
                 if (!row["skjsl"].isOptionalText()) return invalid("课程教室格式无效")
-                val mask = row.nonBlankText("jc") ?: return invalid("课程节次为空")
+                val mask = row.nonBlankText("jc")?.trim() ?: return invalid("课程节次为空")
                 val ranges = periodRanges.getOrPut(mask) {
                     if (mask.length != 14 || mask.any { it != '0' && it != '1' }) return invalid("课程节次格式无效")
                     if (mask[4] != '0' || mask[5] != '0') return invalid("中午课程尚未配置作息")
@@ -221,7 +221,7 @@ class LzuMobile : AccountAdapter {
                         add(start..end)
                     }
                 }
-                val weekText = row.nonBlankText("week") ?: return invalid("课程周次为空")
+                val weekText = row.nonBlankText("week")?.trim() ?: return invalid("课程周次为空")
                 val weekSet = weekSets.getOrPut(weekText) {
                     var weeks = WeekSet.EMPTY
                     for (part in weekText.split(',', '，', '、')) {
@@ -232,7 +232,8 @@ class LzuMobile : AccountAdapter {
                     }
                     weeks
                 }
-                val day = row.intOrNull("skxql") ?: return invalid("课程星期为空或格式无效")
+                val day = row.nonBlankText("skxql")?.trim()?.takeIf { it.all(Char::isDigit) }?.toIntOrNull()
+                    ?: return invalid("课程星期为空或格式无效")
                 if (day !in 1..7) return invalid("课程星期超出支持范围")
                 val sessions = byName.getOrPut(name) { linkedSetOf() }
                 val teacher = row.courseText("jsxm")
