@@ -219,6 +219,7 @@ fun CourseDetailSheet(
             title = target.title,
             initial = target.initial(course, session),
             label = if (course.isManual) target.manualLabel else target.label,
+            footer = target.originalValue(session),
             onDismiss = { editing = null },
             onSave = { value ->
                 when (target) {
@@ -270,5 +271,15 @@ private enum class EditTarget(val title: String, val label: String, val manualLa
         OverrideLocation -> session.override?.location.orEmpty()
         OverrideTeacher -> session.override?.teacher.orEmpty()
         Color -> ""
+    }
+
+    fun originalValue(session: EffectiveSession): String? {
+        val value = when (this) {
+            OverrideLocation -> session.session.location
+            OverrideTeacher -> session.session.teacher
+            else -> return null
+        }
+        val source = if (session.course.isManual) "原始记录" else "教务记录"
+        return "$source　${value?.takeIf { it.isNotBlank() } ?: "未填写"}"
     }
 }
