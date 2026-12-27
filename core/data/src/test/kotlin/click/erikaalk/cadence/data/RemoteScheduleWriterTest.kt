@@ -201,6 +201,21 @@ class RemoteScheduleWriterTest {
     }
 
     @Test
+    fun `学校直接统一两间教室并连排时后半学期的修改只跟随后半学期`() = runTest {
+        val first = monday.copy(sourceSessionId = null, startPeriod = 1, endPeriod = 2, weeks = WeekSet.range(1, 8))
+        val second = first.copy(weeks = WeekSet.range(9, 16), location = "B201")
+        sync(first, second)
+        val id = db.sessions().getAll().single { it.location == "B201" }.id
+        repo.setOverride(SessionOverride(id, location = "C303"))
+        val incoming = remote(monday.copy(sourceSessionId = null, startPeriod = 1, originalPeriods = listOf(1..2, 3..4)))
+        val result = writer.commit(incoming) as SyncOutcome.Applied
+        assertEquals(id, result.conflicts.single().sessionId)
+        assertEquals(second.weeks, db.sessions().byId(id)!!.toModel().weeks)
+        assertEquals("C303", override(id)?.location)
+        assertEquals(SyncOutcome.NoChanges, writer.commit(incoming))
+    }
+
+    @Test
     fun `前两节合并教室后个人修改只保留在后半学期且不转移到新增连排`() = runTest {
         val first = monday.copy(sourceSessionId = null, startPeriod = 1, endPeriod = 2, weeks = WeekSet.range(1, 8))
         val second = first.copy(weeks = WeekSet.range(9, 16))

@@ -359,10 +359,16 @@ object DiffEngine {
             val retained = periods.flatMap { range ->
                 val segment = remote.copy(startPeriod = range.first, endPeriod = range.last, originalPeriods = emptyList())
                 val edits = required[range]
+                // 学校直接给出整学期连排时，原来分教室上课的周段只能从本地课表识别。
+                fun hadSeparateWeeks() = local.sessions.any { old ->
+                    old.dayOfWeek == segment.dayOfWeek && old.startPeriod == range.first && old.endPeriod == range.last &&
+                        (old.weeks intersect segment.weeks).isNotEmpty &&
+                        edits.orEmpty().any { (it.weeks intersect old.weeks).isEmpty }
+                }
                 when {
                     edits == null -> listOfNotNull(segment.takeIf { it.key() in existing })
-                    // 已有整段排课的周次继续使用整段，分段修改只保留在原来的周次。
-                    alreadyCombined -> edits.map { segment.copy(weeks = it.weeks intersect remote.weeks) }.distinct()
+                    alreadyCombined || hadSeparateWeeks() ->
+                        edits.map { segment.copy(weeks = it.weeks intersect remote.weeks) }.distinct()
                     else -> listOf(segment)
                 }
             }
