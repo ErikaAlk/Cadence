@@ -698,7 +698,7 @@ object LzuScheduleParser {
         line in WEEK_MODIFIERS || SEPARATE_MODIFIER.matches(line.weekSpacing())
 
     private fun isWeekPair(line: String, next: String?, explicit: Boolean = false): Boolean =
-        next != null && ((isWeekModifier(line) && isWeekRange(next)) ||
+        next != null && ((isWeekModifier(line) && isWeekRange(next, line.endsWith(':') || line.endsWith('：'))) ||
             (isWeekModifier(next) && isWeekRange(line, explicit)))
 
     private fun String.weekSpacing(): String = replace('\u3000', ' ')
