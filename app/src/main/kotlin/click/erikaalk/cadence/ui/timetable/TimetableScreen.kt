@@ -93,6 +93,8 @@ import click.erikaalk.coloroskit.components.CoButton
 import click.erikaalk.coloroskit.components.CoButtonSize
 import click.erikaalk.coloroskit.components.CoButtonType
 import click.erikaalk.coloroskit.components.CoEmptyState
+import click.erikaalk.coloroskit.components.CoMenuItem
+import click.erikaalk.coloroskit.components.CoPopupMenu
 import click.erikaalk.coloroskit.tokens.CoTokens
 import java.time.DayOfWeek
 import java.time.LocalDate
@@ -727,7 +729,7 @@ private fun DayColumn(
                     lane = theirLanes[block.entry.session.id] ?: LanePosition(0, 1),
                     cell = cell,
                     squeezed = planLayout.squeezes(block.entry.startPeriod, block.entry.endPeriod),
-                    onClick = block.covered.firstOrNull()?.let { under -> { onSessionClick(under.session) } },
+                    onSessionClick = onSessionClick,
                 )
             }
         }
@@ -758,7 +760,7 @@ internal fun assignLanes(spans: List<Span>): Map<String, LanePosition> {
  * TA 的一节课，整格宽，**画在我的课上面**。
  *
  * 撞车时它把我的那节完全盖住，颜色换成「一起上课」那个。被盖住的课并没有丢：
- * 点这一块打开的就是底下我自己那节课的详情（[onClick]）。
+ * 点这一块可以查看被覆盖的每门课程。
  * TA 的课本身没有可改的东西，所以它自己不做成可点。
  */
 @Composable
@@ -768,10 +770,16 @@ private fun BoxScope.PartnerBlock(
     lane: LanePosition,
     cell: Dp,
     squeezed: Boolean,
-    onClick: (() -> Unit)?,
+    onSessionClick: (EffectiveSession) -> Unit,
 ) {
     val colors = cadenceColors
     val entry = cover.entry
+    var choosing by remember(cover) { mutableStateOf(false) }
+    val click = when (cover.covered.size) {
+        0 -> Modifier
+        1 -> Modifier.cadenceClickable({ onSessionClick(cover.covered.single().session) })
+        else -> Modifier.cadenceClickable({ choosing = true })
+    }
     val session = entry.session
     val onBackground = colors.onCourseColor(colorIndex)
 
@@ -779,11 +787,7 @@ private fun BoxScope.PartnerBlock(
         append("TA 的课，").append(session.name)
         append("，").append(session.startTime).append(" 到 ").append(session.endTime)
         session.location?.let { append("，").append(it) }
-        // 盖住了什么必须念出来：屏幕上那节课这时是看不见的
-        cover.covered.firstOrNull()?.let {
-            append("，盖住了我的").append(it.session.course.shownName)
-            append("，点一下看我的这节课")
-        }
+        append(coveredCourseDescription(cover.covered))
     }
 
     Box(
@@ -796,10 +800,17 @@ private fun BoxScope.PartnerBlock(
             .padding(CadenceGap.grid / 2)
             .clip(CadenceShape.block)
             .background(colors.courseColor(colorIndex))
-            .then(if (onClick != null) Modifier.cadenceClickable(onClick) else Modifier)
+            .then(click)
             .padding(horizontal = BLOCK_PADDING_H, vertical = BLOCK_PADDING_V)
             .clearAndSetSemantics { contentDescription = label },
     ) {
+        if (cover.covered.size > 1) {
+            CoPopupMenu(
+                expanded = choosing,
+                onDismissRequest = { choosing = false },
+                items = coveredCourseItems(cover.covered, onSessionClick),
+            )
+        }
         Column {
             // 课名占满格子里所有能用的行。**不设 maxLines**：格子有 2-4 节高时
             // 下面空着一大片、课名却截成「高等⋯」，那一格就白画了。
@@ -821,6 +832,24 @@ private fun BoxScope.PartnerBlock(
                 )
             }
         }
+    }
+}
+
+private fun WeekGridEntry.coveredLabel() = buildString {
+    append("第").append(session.startPeriod)
+    if (session.endPeriod != session.startPeriod) append("-").append(session.endPeriod)
+    append("节 ").append(session.course.shownName)
+    if (!activeThisWeek) append("（非本周）")
+}
+
+internal fun coveredCourseItems(covered: List<WeekGridEntry>, onSessionClick: (EffectiveSession) -> Unit) =
+    covered.map { entry -> CoMenuItem(entry.coveredLabel()) { onSessionClick(entry.session) } }
+
+internal fun coveredCourseDescription(covered: List<WeekGridEntry>) = buildString {
+    if (covered.isNotEmpty()) {
+        append("，盖住了我的")
+        covered.joinTo(this, "、") { it.coveredLabel() }
+        append(if (covered.size == 1) "，点按查看课程" else "，点按选择课程")
     }
 }
 
