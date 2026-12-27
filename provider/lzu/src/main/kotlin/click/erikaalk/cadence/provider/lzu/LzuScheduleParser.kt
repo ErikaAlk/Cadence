@@ -593,7 +593,7 @@ object LzuScheduleParser {
      * 判据：已经收到过周次之后，又冒出一行不像教师/教室/周次的文本，那就是下一门课的课名。
      */
     private fun splitEntries(raw: List<String>): List<Entry>? {
-        val lines = if (raw.any { it.startsWith("单双周") }) normalizeWeekLabels(raw) ?: return null else raw
+        val lines = if (raw.any { it.startsWith("单双周") || it.isWeekLabel() }) normalizeWeekLabels(raw) ?: return null else raw
         val entries = mutableListOf<Entry>()
         var name: String? = null
         var teacher: String? = null
@@ -621,8 +621,7 @@ object LzuScheduleParser {
             var line = lines[index++]
             val weekField = if (':' in line || '：' in line) WEEK_FIELD.find(line) else null
             if (weekField != null) {
-                val value = line.drop(weekField.value.length).trim()
-                line = if (value.isNotEmpty()) value else lines.getOrNull(index++) ?: return null
+                line = line.drop(weekField.value.length).trim()
                 if (!isWeeks(line) && !WEEK_EXPRESSION.matches(line.weekSpacing())) return null
             }
             if (':' in line || '：' in line) {
@@ -744,11 +743,18 @@ object LzuScheduleParser {
     private val WEEK_MODIFIERS = setOf("单周", "双周", "全周")
     private val PARITY_FIELD = Regex("""^单双周[\s　]*[:：]""")
 
+    private fun String.isWeekLabel() = (endsWith('：') || endsWith(':')) && WEEK_FIELD.matches(this)
+
     private fun normalizeWeekLabels(lines: List<String>): List<String>? {
         val result = ArrayList<String>(lines.size)
         var index = 0
         while (index < lines.size) {
             val line = lines[index++]
+            if (line.isWeekLabel()) {
+                val value = lines.getOrNull(index++) ?: return null
+                result += line + value
+                continue
+            }
             val label = PARITY_FIELD.find(line)
             if (label == null) {
                 result += line
