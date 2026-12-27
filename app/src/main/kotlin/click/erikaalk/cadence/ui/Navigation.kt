@@ -35,6 +35,13 @@ sealed interface SubPage {
         internal var loginRevision by mutableStateOf(0)
             private set
         internal var result by mutableStateOf<SyncOutcome?>(null)
+        private var lastSuccess: java.time.Instant? = null
+
+        internal fun observeSuccess(time: java.time.Instant?) {
+            if (time != lastSuccess && result is SyncOutcome.Failed) result = null
+            lastSuccess = time
+        }
+
         internal var diagnostic by mutableStateOf<Diagnostic?>(null)
             private set
 

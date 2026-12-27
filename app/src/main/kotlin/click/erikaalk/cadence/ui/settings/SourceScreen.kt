@@ -85,6 +85,7 @@ fun SourceScreen(page: SubPage.Source, onBack: () -> Unit) {
     val source = sources.firstOrNull { it.id == sourceId } ?: return
     val connected = source.authState == AuthState.CONNECTED
     val status = sourceSummary(source)
+    LaunchedEffect(page, source.lastSyncTime) { page.observeSuccess(source.lastSyncTime) }
     val failure = (page.result as? SyncOutcome.Failed)?.takeIf { connected && !syncing }
     val accountLogin by produceState(
         initialValue = graph.registry[source.providerId]?.account != null,
@@ -115,6 +116,7 @@ fun SourceScreen(page: SubPage.Source, onBack: () -> Unit) {
                     enabled = connected && !syncing,
                     onClick = {
                         navigation.viewModelScope.launch {
+                            page.observeSuccess(source.lastSyncTime)
                             navigation.sync(page, graph.sync::sync)
                         }
                     },

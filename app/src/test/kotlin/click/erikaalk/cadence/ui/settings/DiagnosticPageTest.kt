@@ -20,6 +20,21 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 
 class DiagnosticPageTest {
+    @Test fun `自动同步成功后清除上次手动同步失败提示`() {
+        val school = SubPage.Source("school")
+        val failure = SyncOutcome.Failed(ProviderError.Network(java.net.ConnectException()))
+        val previous = java.time.Instant.EPOCH
+        school.observeSuccess(previous)
+        school.result = failure
+        school.observeSuccess(previous)
+        assertEquals(failure, school.result)
+        school.observeSuccess(previous.plusSeconds(1))
+        assertEquals(null, school.result)
+        school.result = SyncOutcome.NoChanges
+        school.observeSuccess(previous.plusSeconds(2))
+        assertEquals(SyncOutcome.NoChanges, school.result)
+    }
+
     @Test fun `同步完成前重新打开同一学校仍能收到本次结果`() = runBlocking {
         val navigation = NavigationViewModel()
         val school = SubPage.Source("school")
