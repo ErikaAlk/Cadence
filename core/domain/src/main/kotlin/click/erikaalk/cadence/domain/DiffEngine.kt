@@ -346,6 +346,8 @@ object DiffEngine {
         val pairs = mutableListOf<Pair<CourseSession, NormalizedSession>>()
         val takenLocal = BooleanArray(local.size)
         val takenRemote = BooleanArray(remote.size)
+        val localKeys by lazy(LazyThreadSafetyMode.NONE) { local.map { it.key() } }
+        val remoteKeys by lazy(LazyThreadSafetyMode.NONE) { remote.map { it.key() } }
 
         fun take(li: Int, ri: Int) {
             pairs += local[li] to remote[ri]
@@ -361,9 +363,9 @@ object DiffEngine {
             }
             // 编号重复时也先固定完全相同的排课，避免换序挪走用户的本地覆盖。
             val available = HashMap<SessionKey, ArrayDeque<Int>>()
-            for (ri in remotes) available.getOrPut(remote[ri].key()) { ArrayDeque(1) }.addLast(ri)
+            for (ri in remotes) available.getOrPut(remoteKeys[ri]) { ArrayDeque(1) }.addLast(ri)
             for (li in locals) {
-                val ri = available[local[li].key()]?.removeFirstOrNull() ?: continue
+                val ri = available[localKeys[li]]?.removeFirstOrNull() ?: continue
                 take(li, ri)
             }
             val left = locals.filterNot { takenLocal[it] }
@@ -372,7 +374,7 @@ object DiffEngine {
             // 整组的重合周数只用于打破总分相同的平局。
             val scale = minOf(left.size, right.size).toLong() * WeekSet.MAX_WEEK + 1
             assignBest(left, right, { li, ri ->
-                val score = score(local[li], remote[ri])
+                val score = score(localKeys[li], remoteKeys[ri])
                 if (!sameId && score < MIN_SCORE) return@assignBest 0L
                 val base = if (sameId) score + 1 else score
                 base * scale + (local[li].weeks intersect remote[ri].weeks).count
@@ -468,14 +470,14 @@ object DiffEngine {
         val added: List<NormalizedSession>,
     )
 
-    private fun score(l: CourseSession, r: NormalizedSession): Int {
+    private fun score(l: SessionKey, r: SessionKey): Int {
         var s = 0
-        if (l.dayOfWeek == r.dayOfWeek) s += 4
-        if (l.startPeriod == r.startPeriod) s += 3
-        if (l.endPeriod == r.endPeriod) s += 1
+        if (l.day == r.day) s += 4
+        if (l.start == r.start) s += 3
+        if (l.end == r.end) s += 1
         if (l.weeks == r.weeks) s += 2
-        if (!l.location.isNullOrBlank() && l.location == r.location) s += 2
-        if (!l.teacher.isNullOrBlank() && l.teacher == r.teacher) s += 1
+        if (l.location.isNotEmpty() && l.location == r.location) s += 2
+        if (l.teacher.isNotEmpty() && l.teacher == r.teacher) s += 1
         return s
     }
 

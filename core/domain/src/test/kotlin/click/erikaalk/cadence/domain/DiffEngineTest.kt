@@ -14,6 +14,20 @@ import org.junit.Test
 import java.time.DayOfWeek
 
 class DiffEngineTest {
+    @Test
+    fun `上课日期和节次同时改变时忽略教师与教室首尾空白`() {
+        for ((room, teacher) in listOf(" 实验室 " to null, " 实验室 " to " 张三 ")) {
+            val prior = localSession("original", "c", location = room, teacher = teacher, remoteId = null)
+            val changed = remoteSession(day = DayOfWeek.FRIDAY, start = 5, end = 6, location = room.trim(), teacher = teacher?.trim())
+            val diff = DiffEngine.diff(listOf(local("c", "实验", sessions = listOf(prior))),
+                remote(NormalizedCourse("c", "实验", listOf(changed))))
+            val course = diff.changedCourses.single()
+            assertTrue(course.removedSessions.isEmpty())
+            assertTrue(course.addedSessions.isEmpty())
+            assertEquals(listOf("星期", "节次"), course.changedSessions.single().changes.map { it.field })
+        }
+    }
+
 
     @Test
     fun `单双周分别换教室和周次时按重合周数匹配`() {
