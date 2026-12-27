@@ -93,8 +93,14 @@ object LzuScheduleParser {
             return Outcome.NotASchedule("个人课表缺少节次列", tableFound = true)
         }
 
-        val cells = readGrid(table.rows, dayColumns)
-            ?: return Outcome.NotASchedule("课表缺少有效节次行或星期列不完整", tableFound = true)
+        val cells = when (val grid = readGrid(table.rows, dayColumns)) {
+            null -> return Outcome.NotASchedule("课表缺少有效节次行或星期列不完整", tableFound = true)
+            is Grid.NoonCourse -> {
+                val day = grid.day.getDisplayName(TextStyle.FULL, Locale.SIMPLIFIED_CHINESE)
+                return Outcome.NotASchedule("${day}中午课程尚未配置作息", tableFound = true)
+            }
+            is Grid.Valid -> grid.cells
+        }
         if (cells.isEmpty()) return Outcome.NoCourses
 
         val byName = LinkedHashMap<String, MutableList<NormalizedSession>>()
@@ -424,6 +430,11 @@ object LzuScheduleParser {
 
     // ── 还原网格 ────────────────────────────────────────────
 
+    private sealed interface Grid {
+        data class Valid(val cells: List<GridCell>) : Grid
+        data class NoonCourse(val day: DayOfWeek) : Grid
+    }
+
     private data class GridCell(
         val day: DayOfWeek,
         val periods: List<IntRange>,
@@ -445,7 +456,7 @@ object LzuScheduleParser {
      * 按 rowspan 还原成虚拟网格。occupied[列] = 还要被上面那个格子占几行，
      * 否则跨小节的课会把它右边的列整体错位一格。
      */
-    private fun readGrid(rows: List<Element>, dayColumns: Map<Int, DayOfWeek>): List<GridCell>? {
+    private fun readGrid(rows: List<Element>, dayColumns: Map<Int, DayOfWeek>): Grid? {
         val out = mutableListOf<GridCell>()
         val occupied = HashMap<Int, Int>()
         val spanning = HashMap<Int, Int>()
@@ -504,7 +515,13 @@ object LzuScheduleParser {
                     val span = if (cell.hasAttr("rowspan")) {
                         cell.attr("rowspan").trim().toIntOrNull()?.takeIf { it in 1..rows.size } ?: return null
                     } else 1
-                    val groups = if (noon || !cell.hasText()) emptyList() else cellGroups(cell)
+                    val content = if (cell.hasText()) cellGroups(cell) else emptyList()
+                    if (noon && content.any { lines ->
+                            lines.any { COURSE_TITLE.matches(it) || isWeeks(it) || isWeekRange(it) }
+                        }) {
+                        return if (width == 1) Grid.NoonCourse(day) else null
+                    }
+                    val groups = if (noon) emptyList() else content
                     // 合并的空白格可跨多个星期。有课的格子必须能确定唯一的上课日。
                     if (width > 1 && groups.isNotEmpty()) return null
                     for (index in column until column + width) {
@@ -531,7 +548,7 @@ object LzuScheduleParser {
             if (continued && periods.first().first != rowPeriod + 1) return null
             rowPeriod = periods.last().last
         }
-        return out.takeIf { rowPeriod > 0 && occupied.values.none { it > 0 } }
+        return if (rowPeriod > 0 && occupied.values.none { it > 0 }) Grid.Valid(out) else null
     }
 
     /**

@@ -55,6 +55,16 @@ class LzuScheduleParserTest {
     }
 
     @Test
+    fun `网页中午行出现课程时保留完整的原课表`() {
+        for (lesson in listOf("工程制图<br>1-8周", "《工程制图》；2<br>第1-8周")) {
+            val noon = "<tr><td>中午1节</td><td>$lesson</td><td colspan='6'></td></tr>"
+            val outcome = LzuScheduleParser.parse(gridHtml.replace("</table>", "$noon</table>"))
+            assertTrue(outcome is LzuScheduleParser.Outcome.NotASchedule &&
+                outcome.tableFound && "中午" in outcome.reason && "星期一" in outcome.reason)
+        }
+    }
+
+    @Test
     fun `中午行不占用下午的节次`() {
         val courses = parsed(page("""
             <table><tr><th>节次</th><th>周一</th><th>周二</th><th>周三</th><th>周四</th><th>周五</th></tr>
