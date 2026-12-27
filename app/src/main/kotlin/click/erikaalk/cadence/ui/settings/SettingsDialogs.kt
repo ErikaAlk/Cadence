@@ -396,7 +396,8 @@ internal fun describeSchedule(result: ProviderResult<NormalizedSchedule>, timing
             buildString {
                 appendLine("解析成功")
                 if (timing != null) appendLine(timing)
-                appendLine("课程数：" + schedule.courses.size)
+                val slots = schedule.courses.sumOf { it.sessions.size }
+                appendLine("共 ${schedule.courses.size} 门课程，$slots 个上课时段")
                 appendLine()
                 schedule.courses.forEach { c ->
                     appendLine(c.officialName)

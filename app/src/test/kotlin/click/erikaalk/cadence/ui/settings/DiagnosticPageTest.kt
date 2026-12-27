@@ -154,6 +154,13 @@ class DiagnosticPageTest {
         assertTrue("  周日 第 3 节 · 2-16 周 双周 · 教学楼" in report.lines())
     }
 
+    @Test fun `诊断区分课程门数和合并后的时段数`() {
+        val monday = NormalizedSession(null, DayOfWeek.MONDAY, 1, 2, WeekSet.range(1, 16))
+        val course = NormalizedCourse(null, "大学物理", listOf(monday, monday.copy(dayOfWeek = DayOfWeek.FRIDAY)))
+        val report = describeSchedule(ProviderResult.Success(NormalizedSchedule("school", null, listOf(course))))
+        assertTrue("共 1 门课程，2 个上课时段" in report.lines())
+    }
+
     @Test fun `诊断保留具体数据错误和登录状态提示`() {
         val detail = "读取第 8 周时，课程节次格式无效"
         val report = describeSchedule(ProviderResult.Failure(ProviderError.ParseFailed(detail)))
