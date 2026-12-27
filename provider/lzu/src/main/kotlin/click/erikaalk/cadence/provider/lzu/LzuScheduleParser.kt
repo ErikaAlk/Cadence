@@ -195,7 +195,8 @@ object LzuScheduleParser {
         // 周次要参与排序：同一格里单双周两门课时，(3节,第9周) 和 (4节,第9周)
         // 得挨在一起才合得上，否则会剩下四条各一节的碎片。
         val sorted = sessions.sortedWith(
-            compareBy({ it.dayOfWeek }, { it.weeks.bits }, { it.teacher }, { it.location }, { it.startPeriod }),
+            compareBy<NormalizedSession>({ it.dayOfWeek }, { it.weeks.bits }, { it.teacher }, { it.location }, { it.startPeriod })
+                .thenByDescending { it.endPeriod },
         )
         // 先还原各自的连排时段，重叠时保留这些边界，供同步匹配已有的个人修改。
         val contiguous = mergePeriods(sorted, combineOverlaps = false)
@@ -214,6 +215,14 @@ object LzuScheduleParser {
                 last.location == s.location &&
                 (s.startPeriod == last.endPeriod + 1 || combineOverlaps && s.startPeriod <= last.endPeriod)
             if (continues) {
+                // 同一起点的整段排在前面。后面的分段恰好拼回整段时，保留原节次和周段。
+                if (last.startPeriod == s.startPeriod && last.endPeriod == s.endPeriod && s.originalPeriods.isNotEmpty()) {
+                    out[out.lastIndex] = if (s.beforeWeekMerge.isEmpty() && last.beforeWeekMerge.isNotEmpty()) {
+                        s.copy(beforeWeekMerge = last.beforeWeekMerge.map { it.copy(originalPeriods = s.originalPeriods) })
+                    } else s
+                    extending = false
+                    continue
+                }
                 // 本轮第一次合并时保留输入段的完整边界，之后再逐段追加。
                 val previous = if (extending) last.originalPeriods else listOf(last.startPeriod..last.endPeriod)
                 val original = previous + listOf(s.startPeriod..s.endPeriod)

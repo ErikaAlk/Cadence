@@ -337,6 +337,27 @@ class LzuMobileTest {
         }
     }
 
+    @Test fun `整段和两个分段同时下发时换序不改变原分段`() {
+        val rows = listOf("11110000000000", "11000000000000", "00110000000000").map { mask ->
+            Json.parseToJsonElement("""{"kcmc":"通信原理","jc":"$mask","skxql":2,"week":"1,3"}""").jsonObject
+        }
+        for (batch in listOf(rows, rows.reversed())) {
+            val semester = LzuMobile.SemesterRows()
+            assertIs<ProviderResult.Success<Unit>>(semester.append(batch))
+            val session = semester.finish().value.courses.single().sessions.single()
+            assertEquals(1..4, session.startPeriod..session.endPeriod)
+            assertEquals(listOf(1..2, 3..4), session.originalPeriods)
+        }
+        val semester = LzuMobile.SemesterRows()
+        val splitWeeks = listOf(1, 3).map { week ->
+            Json.parseToJsonElement("""{"kcmc":"通信原理","jc":"11110000000000","skxql":2,"week":"$week"}""").jsonObject
+        }
+        assertIs<ProviderResult.Success<Unit>>(semester.append(splitWeeks + rows.drop(1)))
+        val parts = semester.finish().value.courses.single().sessions.single().beforeWeekMerge
+        assertEquals(listOf(WeekSet.of(1), WeekSet.of(3)), parts.map { it.weeks })
+        assertTrue(parts.all { it.originalPeriods == listOf(1..2, 3..4) })
+    }
+
     @Test fun `同一教学安排的多条记录重叠时合并为完整时段`() {
         val rows = listOf("11100000000000", "00110000000000", "01000000000000").map { mask ->
             Json.parseToJsonElement("""{"kcmc":"通信原理","jc":"$mask","skxql":2,"week":"1,3"}""").jsonObject
