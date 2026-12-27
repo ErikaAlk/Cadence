@@ -45,15 +45,20 @@ object LzuScheduleParser {
     internal fun parse(doc: Document): Outcome {
         if (looksLikeLoginPage(doc)) return Outcome.NotASchedule("落到了登录页，会话可能已失效")
 
-        val table = findScheduleTable(doc)
+        val personal = doc.select("table#timetable")
+        if (personal.size > 1) return Outcome.NotASchedule("页面包含多张个人课表", tableFound = true)
+        val table = personal.singleOrNull() ?: findScheduleTable(doc)
             ?: return Outcome.NotASchedule("页面里没有找到含星期和节次的课表表格")
 
         val dayColumns = readDayColumns(table)
-        val width = directCells(requireNotNull(headerRowOf(table))).size
+        val width = headerRowOf(table)?.let { directCells(it).size } ?: 0
         if (dayColumns.size < MIN_DAY_COLUMNS || dayColumns.values.toSet().size != dayColumns.size ||
             dayColumns.keys.first() > 1 || dayColumns.keys.first() + dayColumns.size != width
         ) {
             return Outcome.NotASchedule("课表星期列缺失或重复", tableFound = true)
+        }
+        if (personal.isNotEmpty() && !hasPeriodColumn(table)) {
+            return Outcome.NotASchedule("个人课表缺少节次列", tableFound = true)
         }
 
         val cells = readGrid(table, dayColumns)

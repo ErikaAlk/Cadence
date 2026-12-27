@@ -93,6 +93,21 @@ class LzuScheduleParserTest {
         assertEquals(parsed(gridHtml), parsed(gridHtml.replaceFirst("<body>", "<body>$calendar")))
     }
 
+    @Test fun `同页的空白表不能替代标明的个人课表`() {
+        val blank = """<table><tr><th>节次</th><th>周一</th><th>周二</th><th>周三</th><th>周四</th><th>周五</th><th>周六</th><th>周日</th></tr>
+            <tr><td>第1节</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr></table>"""
+        val personal = gridHtml.replaceFirst("<table border", "<table id='timetable' border")
+        val both = personal.replaceFirst("<body>", "<body>$blank")
+        assertEquals(parsed(gridHtml), parsed(both))
+        val damaged = both.replace("星期三", "未知").replace("星期四", "未知").replace("星期五", "未知")
+        val failure = LzuScheduleParser.parse(damaged)
+        assertTrue(failure is LzuScheduleParser.Outcome.NotASchedule && failure.tableFound)
+        for (html in listOf("<table id='timetable'></table>", both + personal)) {
+            val result = LzuScheduleParser.parse(html)
+            assertTrue(result is LzuScheduleParser.Outcome.NotASchedule && result.tableFound)
+        }
+    }
+
     @Test fun `课表内的周次错误保留具体星期和节次`() {
         val result = LzuScheduleParser.parse(gridHtml.replaceFirst("1-16周", "第61周"))
         assertTrue(result is LzuScheduleParser.Outcome.NotASchedule)
