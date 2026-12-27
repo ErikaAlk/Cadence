@@ -387,6 +387,28 @@ class RemoteScheduleWriterTest {
     }
 
     @Test
+    fun `新增连排覆盖原单周时个人教室不扩展到其他周次`() = runTest {
+        val first = monday.copy(sourceSessionId = null, startPeriod = 1, endPeriod = 2, weeks = WeekSet.of(1))
+        val middle = first.copy(endPeriod = 4, weeks = WeekSet.of(2, 3))
+        val last = first.copy(startPeriod = 3, endPeriod = 4, weeks = WeekSet.of(4))
+        sync(first, middle, last)
+        val id = db.sessions().getAll().single { it.endPeriod == 2 }.id
+        repo.setOverride(SessionOverride(id, location = "A101"))
+        val original = listOf(first.copy(weeks = WeekSet.range(1, 3)), last.copy(weeks = WeekSet.range(1, 4)))
+        val updated = remote(
+            middle.copy(weeks = WeekSet.range(1, 3), beforeWeekMerge = original),
+            last.copy(beforeWeekMerge = original),
+        )
+        writer.commit(updated)
+        assertEquals(first.weeks, db.sessions().byId(id)!!.toModel().weeks)
+        assertEquals(overriddenAt503(id), override(id))
+        val sessions = db.sessions().getAll().map { it.toModel() }
+        assertEquals(middle.weeks, sessions.single { it.startPeriod == 1 && it.endPeriod == 4 }.weeks)
+        assertEquals(WeekSet.of(1, 4), sessions.single { it.startPeriod == 3 }.weeks)
+        assertEquals(SyncOutcome.NoChanges, writer.commit(updated))
+    }
+
+    @Test
     fun `共同上课的周次合并时个人教室仍只作用于原有后两节`() = runTest {
         val first = monday.copy(sourceSessionId = null, startPeriod = 1, endPeriod = 2, weeks = WeekSet.range(1, 3))
         val second = monday.copy(sourceSessionId = null, weeks = WeekSet.range(2, 4))

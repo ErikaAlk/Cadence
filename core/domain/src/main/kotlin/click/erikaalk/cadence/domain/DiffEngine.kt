@@ -300,9 +300,14 @@ object DiffEngine {
         groups@ for ((group, merged) in mergedGroups) {
             if (merged.size < 2) continue
             val protected = group.filter { it in matching }
-            if (protected.all { it.originalPeriods.isEmpty() && matching[it] == listOf(it.weeks) }) {
-                // 原时段完整存在时，延长课时只增加尚未安排的部分。
-                extended[group] = retainSegments(merged, protected)
+            val retained = protected.mapNotNull { part ->
+                val weeks = matching.getValue(part).singleOrNull() ?: return@mapNotNull null
+                if (part.originalPeriods.isNotEmpty() || (weeks - part.weeks).isNotEmpty) return@mapNotNull null
+                part.copy(weeks = weeks)
+            }
+            if (retained.size == protected.size) {
+                // 原时段完整存在时，只保留实际修改过的周次，其余课时沿用教务连排。
+                extended[group] = retainSegments(merged, retained)
                 continue
             }
             val targets = mutableMapOf<NormalizedSession, MutableList<WeekSet>>()
