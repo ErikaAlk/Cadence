@@ -387,6 +387,26 @@ class RemoteScheduleWriterTest {
     }
 
     @Test
+    fun `学校同时合并周次和节次时个人教室只保留在原周段的前两节`() = runTest {
+        val full = monday.copy(sourceSessionId = null, startPeriod = 1)
+        val first = full.copy(endPeriod = 2, weeks = WeekSet.range(1, 8))
+        val second = first.copy(weeks = WeekSet.range(9, 16), location = "B201")
+        sync(first, second, full.copy(startPeriod = 3))
+        val id = db.sessions().getAll().single { it.location == "B201" }.id
+        repo.setOverride(SessionOverride(id, location = "C303"))
+        val conflicts = sync(full)
+        val saved = db.sessions().byId(id)!!.toModel()
+        assertEquals(second.weeks, saved.weeks)
+        assertEquals(1..2, saved.startPeriod..saved.endPeriod)
+        assertEquals("C303", override(id)?.location)
+        assertEquals(id, conflicts.single().sessionId)
+        assertEquals(SyncOutcome.NoChanges, writer.commit(remote(full)))
+        repo.clearOverride(id)
+        sync(full)
+        assertEquals(1, db.sessions().getAll().size)
+    }
+
+    @Test
     fun `学校只返回整学期一条排课时保留后半学期单独修改的教室`() = runTest {
         val full = monday.copy(sourceSessionId = null)
         val first = full.copy(weeks = WeekSet.range(1, 8))

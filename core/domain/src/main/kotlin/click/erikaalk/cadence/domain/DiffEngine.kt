@@ -161,8 +161,15 @@ object DiffEngine {
     fun hasAdjacentPeriods(course: CourseWithSessions): Boolean {
         val rows = course.sessions
         if (rows.size < 2) return false
-        val starts = rows.mapTo(hashSetOf()) { Triple(it.dayOfWeek, it.weeks, it.startPeriod) }
-        return rows.any { Triple(it.dayOfWeek, it.weeks, it.endPeriod + 1) in starts }
+        val starts = mutableMapOf<Pair<DayOfWeek, Int>, WeekSet>()
+        for (row in rows) {
+            val key = row.dayOfWeek to row.startPeriod
+            starts[key] = (starts[key] ?: WeekSet.EMPTY) + row.weeks
+        }
+        return rows.any { row ->
+            val next = starts[row.dayOfWeek to row.endPeriod + 1] ?: return@any false
+            (next intersect row.weeks).isNotEmpty
+        }
     }
 
     fun diff(
@@ -318,14 +325,28 @@ object DiffEngine {
                 .filter { overlaps(it.dayOfWeek, it.startPeriod, it.endPeriod, it.weeks) }
                 .sortedBy { it.startPeriod }
             if (parts.size < 2 || parts.none { it.hasPersonalChanges(overriddenIds) } ||
-                parts.first().startPeriod != remote.startPeriod || parts.last().endPeriod != remote.endPeriod ||
-                parts.any { it.weeks != remote.weeks ||
+                parts.all { it.startPeriod == remote.startPeriod && it.endPeriod == remote.endPeriod } ||
+                parts.any { (it.weeks - remote.weeks).isNotEmpty ||
                     (!it.sourceSessionId.isNullOrBlank() && it.sourceSessionId != remote.sourceSessionId) } ||
-                parts.zipWithNext().any { (a, b) -> a.endPeriod + 1 != b.startPeriod } ||
+                !remote.coveredExactlyBy(parts) ||
                 sessions.count { overlaps(it.dayOfWeek, it.startPeriod, it.endPeriod, it.weeks) } != 1
             ) listOf(remote)
-            else parts.map { remote.copy(startPeriod = it.startPeriod, endPeriod = it.endPeriod) }
+            else parts.map { remote.copy(startPeriod = it.startPeriod, endPeriod = it.endPeriod, weeks = it.weeks) }
         })
+    }
+
+    // 原排课已按起始节次排序。每周都必须恰好拼成学校给出的整段，空档和重叠都会中断匹配。
+    private fun NormalizedSession.coveredExactlyBy(parts: List<CourseSession>): Boolean {
+        for (week in weeks.toList()) {
+            var next = startPeriod
+            for (part in parts) {
+                if (week !in part.weeks) continue
+                if (part.startPeriod != next) return false
+                next = part.endPeriod + 1
+            }
+            if (next != endPeriod + 1) return false
+        }
+        return true
     }
 
     /** 学校直接给出整段周次时，只在原有排课恰好覆盖新记录且没有平行班次时拆回原周段。 */
