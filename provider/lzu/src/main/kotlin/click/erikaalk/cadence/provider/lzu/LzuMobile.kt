@@ -214,7 +214,7 @@ class LzuMobile : AccountAdapter {
                 val weekText = row.nonBlankText("week") ?: return invalid("课程周次为空")
                 val weekSet = weekSets.getOrPut(weekText) {
                     var weeks = WeekSet.EMPTY
-                    for (part in weekText.split(',')) {
+                    for (part in weekText.split(',', '，', '、')) {
                         val week = part.trim().toIntOrNull() ?: return invalid("课程周次格式无效")
                         if (week !in 1..WeekSet.MAX_WEEK) return invalid("课程周次超出支持范围")
                         if (week > totalWeeks) return invalid("第 ${week} 周超出学校校历的 ${totalWeeks} 周")

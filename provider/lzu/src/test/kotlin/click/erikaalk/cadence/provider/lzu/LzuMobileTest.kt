@@ -351,10 +351,17 @@ class LzuMobileTest {
         assertIs<click.erikaalk.cadence.provider.ProviderError.ParseFailed>(result.error)
     }
 
-    @Test fun `学校周次格式不完整时返回解析失败`() {
-        val row = Json.parseToJsonElement("""{"kcmc":"通信原理","jc":"11000000000000","skxql":"2","week":"1,2,"}""").jsonObject
-        val result = assertIs<ProviderResult.Failure>(LzuMobile.SemesterRows().append(listOf(row)))
-        assertIs<click.erikaalk.cadence.provider.ProviderError.ParseFailed>(result.error)
+    @Test fun `移动课表支持中文列表符号且拒绝缺少周次的记录`() {
+        fun row(weeks: String) = Json.parseToJsonElement(
+            """{"kcmc":"通信原理","jc":"11000000000000","skxql":"2","week":"$weeks"}""",
+        ).jsonObject
+        val semester = LzuMobile.SemesterRows()
+        assertIs<ProviderResult.Success<Unit>>(semester.append(listOf(row("１， ３、5,７"))))
+        assertEquals(WeekSet.odd(1, 7), semester.finish().value.courses.single().sessions.single().weeks)
+        for (weeks in listOf("1,2,", "１，２，", "1、 ，3", "，2", "１、６１")) {
+            val result = assertIs<ProviderResult.Failure>(LzuMobile.SemesterRows().append(listOf(row(weeks))))
+            assertIs<ProviderError.ParseFailed>(result.error)
+        }
     }
 
     @Test fun `诊断定位无效课程序号且不复制课程内容`() {
