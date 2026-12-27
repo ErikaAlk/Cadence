@@ -7,12 +7,26 @@ import click.erikaalk.cadence.graph
 import click.erikaalk.cadence.model.AuthState
 import click.erikaalk.cadence.provider.ProviderLog
 import kotlinx.coroutines.launch
-import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.util.concurrent.atomic.AtomicReference
 
-/** 打开应用时按来源检查同步条件，用户也可以在设置中手动同步。 */
+/** 保留正在执行的一轮和最新请求，避免遗漏登录返回时的同步。 */
+internal class ForegroundRequests {
+    private val pending = AtomicReference<(suspend () -> Unit)?>(null)
+    private val mutex = Mutex()
+
+    fun submit(scope: CoroutineScope, sync: suspend () -> Unit) {
+        pending.set(sync)
+        scope.launch {
+            mutex.withLock { pending.getAndSet(null)?.invoke() }
+        }
+    }
+}
+
 object ForegroundSync {
-
-    private val running = AtomicBoolean(false)
+    private val requests = ForegroundRequests()
 
     /**
      * 静默同步。**不弹任何通知**——用户就在屏幕前，课表会自己刷新；
@@ -21,36 +35,29 @@ object ForegroundSync {
      */
     fun trigger(context: Context) {
         val app = context.applicationContext
-        if (!running.compareAndSet(false, true)) return
         val graph = app.graph
-        graph.scope.launch {
-            try {
-                val sources = graph.repository.currentSources()
-                // 保活注册和同步分开：同步有 6 小时的节流，而会话每次打开都得重报一遍
-                // ——服务端不落盘，重启即空；同步链路上换发过会话时它也变了。
-                if (graph.settings.current().keepAliveEnabled) {
-                    for (source in sources) {
-                        if (source.authState == AuthState.CONNECTED) {
-                            graph.authStore.load(source.id)?.let { KeepAlive.register(it) }
-                        }
-                    }
-                }
+        requests.submit(graph.scope) {
+            val sources = graph.repository.currentSources()
+            // 保活注册每次打开都要更新，课表同步单独检查六小时间隔。
+            if (graph.settings.current().keepAliveEnabled) {
                 for (source in sources) {
-                    when (val outcome = graph.sync.syncOnOpen(source)) {
-                        is SyncOutcome.Applied -> ProviderLog.d(
-                            TAG,
-                            "打开同步：" + outcome.diff.changeCount + " 处变化，" + outcome.conflicts.size + " 处和本地覆盖冲突",
-                        )
-
-                        SyncOutcome.AuthExpired -> ProviderLog.d(TAG, "打开同步：会话已失效")
-                        is SyncOutcome.Failed -> ProviderLog.d(TAG, "打开同步失败：" + outcome.error)
-                        SyncOutcome.NoChanges, SyncOutcome.NotConnected -> Unit
+                    if (source.authState == AuthState.CONNECTED) {
+                        graph.authStore.load(source.id)?.let { KeepAlive.register(it) }
                     }
                 }
-                syncCouple(app)
-            } finally {
-                running.set(false)
             }
+            for (source in sources) {
+                when (val outcome = graph.sync.syncOnOpen(source)) {
+                    is SyncOutcome.Applied -> ProviderLog.d(
+                        TAG,
+                        "打开同步：" + outcome.diff.changeCount + " 处变化，" + outcome.conflicts.size + " 处和本地覆盖冲突",
+                    )
+                    SyncOutcome.AuthExpired -> ProviderLog.d(TAG, "打开同步：会话已失效")
+                    is SyncOutcome.Failed -> ProviderLog.d(TAG, "打开同步失败：" + outcome.error)
+                    SyncOutcome.NoChanges, SyncOutcome.NotConnected -> Unit
+                }
+            }
+            syncCouple(app)
         }
     }
 
