@@ -78,6 +78,8 @@ class ProviderLogTest {
             "Set-Cookie: short=$secret; Path=/",
             "gateway_token=$secret",
             "login_token: $secret",
+            "extras={mobile_login_token=$secret}",
+            """{"mobile_gateway_token":"$secret"}""",
             """{"pwd":"$secret"}""",
             "password=$secret",
             "会话;jsessionid=$secret",
