@@ -195,9 +195,11 @@ class LzuProvider(
             timetable = (personal + timetableUrlsIn(page.html, doc.baseUri())).sameSite(),
             menu = anchors
                 .filter { link ->
-                    "课表" in link.text() || "课表" in link.attr("title") ||
-                        "课表" in link.attr("aria-label") || "课表" in link.attr("alt") ||
-                        link.selectFirst("img[alt*=课表]") != null
+                    timetableLabel.containsMatchIn(link.text()) ||
+                        timetableLabel.containsMatchIn(link.attr("title")) ||
+                        timetableLabel.containsMatchIn(link.attr("aria-label")) ||
+                        timetableLabel.containsMatchIn(link.attr("alt")) ||
+                        link.getElementsByTag("img").any { timetableLabel.containsMatchIn(it.attr("alt")) }
                 }
                 .map { it.absUrl("href") }
                 .sameSite(),
@@ -226,6 +228,7 @@ class LzuProvider(
 
         private const val MAX_PAGES = 24
         private const val LOG_LINKS = 6
+        private val timetableLabel = Regex("""课[\s\p{Z}]*表""")
 
     }
 }

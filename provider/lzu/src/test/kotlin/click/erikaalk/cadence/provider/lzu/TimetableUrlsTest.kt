@@ -80,6 +80,17 @@ class TimetableUrlsTest {
     }
 
     @Test
+    fun `菜单排版空格和换行不影响课表识别`() {
+        for (content in listOf("课&nbsp;表", "课<br>表", """<img alt="个人课　表">""")) {
+            val links = LzuProvider().ScheduleLinks()
+            val home = checkNotNull(links.next())
+            val html = """<a href="/other">课程表格</a><a href="/term">$content</a>"""
+            links.follow(LzuHttp.Page(home, html), org.jsoup.Jsoup.parse(html, home))
+            assertEquals(LzuEndpoints.BASE + "/term", links.next())
+        }
+    }
+
+    @Test
     fun `课表菜单可由图片说明或无障碍名称标明`() {
         for (element in listOf(
             """<a href="/academic/term.do"><img alt="本学期课表"></a>""",
