@@ -854,10 +854,19 @@ object LzuScheduleParser {
     fun parseWeeks(text: String): WeekSet {
         if ('定' in text && UNDECIDED_WEEKS.containsMatchIn(text)) return WeekSet.EMPTY
         // 备注里的日期、星期和标点不参与周次分组，停课说明交给后续校验。
-        val normalized = text.weekSpacing().replace(PAREN_GROUP) { match ->
+        val spaced = text.weekSpacing()
+        var invalidList = false
+        val normalized = spaced.replace(PAREN_GROUP) { match ->
             val content = match.value.drop(1).dropLast(1)
-            if (WEEK_EXPRESSION.matches(content) || CANCELLATION.containsMatchIn(content)) match.value else " "
+            if (WEEK_EXPRESSION.matches(content) || CANCELLATION.containsMatchIn(content)) match.value else {
+                // “单周（1、待定、5）”里的列表是排课范围，不能当作备注删去。
+                if (WEEK_LIST_ITEM.containsMatchIn(content) &&
+                    WEEK_LIST_LABEL.containsMatchIn(spaced.take(match.range.first))
+                ) invalidList = true
+                " "
+            }
         }
+        if (invalidList) return WeekSet.EMPTY
         if (EMPTY_WEEK_ITEM.containsMatchIn(normalized)) return WeekSet.EMPTY
         val schedule = if ("学时" in normalized) normalized.replace(TEACHING_HOURS, "") else normalized
         if (INCOMPLETE_MODIFIER.containsMatchIn(schedule)) return WeekSet.EMPTY
@@ -950,6 +959,8 @@ object LzuScheduleParser {
     private val RANGE_SIGN = Regex(RANGE_SIGN_PATTERN)
     private val WEEK_RANGE_SEPARATOR = Regex("""(?<=$DIGIT)\s*周?\s*$RANGE_SIGN_PATTERN\s*第?\s*(?=$DIGIT)""")
     private const val LIST_SIGN = "[,，、;；]"
+    private val WEEK_LIST_LABEL = Regex("""[单双全]周\s*[:：]?\s*$""")
+    private val WEEK_LIST_ITEM = Regex("""(?:^|$LIST_SIGN)\s*第?\s*$NUMBER\s*周?\s*(?:$LIST_SIGN|$)""")
     private val LIST_SIGN_REGEX = Regex(LIST_SIGN)
     private val WEEK_MARKER = Regex("""$DIGIT\s*(?:(?:$RANGE_SIGN_PATTERN|$LIST_SIGN)\s*)?周|[）)]\s*周|周次|周\s*[:：]?\s*第?\s*$DIGIT|全周""")
     private val WEEK_TOKEN = Regex("""$NUMBER(?:-$NUMBER)?""")

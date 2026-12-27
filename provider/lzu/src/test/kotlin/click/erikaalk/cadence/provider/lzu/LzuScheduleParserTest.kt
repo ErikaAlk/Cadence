@@ -204,6 +204,7 @@ class LzuScheduleParserTest {
             "1,3,周", "，１、３周", "第1周、", "双周（2、4、）", "单周（、3、5）",
             "1,,3周", "第1周、 ，第3周", "1.5周", "单周（１．５）", "双周（2、、6）",
             "1,X,3周", "第1周、第X周、第3周", "1、待定、5周", "第1周、未定",
+            "单周（1、X、5）", "双周（2，待定，６）", "全周（1、未定）", "单周（待定、5）",
         )
         for (weeks in invalid) {
             val outcome = LzuScheduleParser.parse(gridHtml.replaceFirst("1-16周", weeks))
