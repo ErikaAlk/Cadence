@@ -28,6 +28,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -314,8 +315,8 @@ private fun TimetableContent(
     // 只记住点的是哪节课，内容每次从最新的课表里取：面板开着时改的显示名、颜色、隐藏都要立刻反映在面板上，
     // 记住点下去那一刻的对象的话，刚隐藏的课开关还显示关着，再拨一次也恢复不回来。
     // 隐藏的课照样在 schedule.sessions 里（只是 resolver 不让它出现在网格上），所以面板不会因为隐藏而关掉
-    var detailSessionId by remember { mutableStateOf<String?>(null) }
-    var detailDate by remember { mutableStateOf<LocalDate?>(null) }
+    var detailSessionId by rememberSaveable { mutableStateOf<String?>(null) }
+    var detailDate by rememberSaveable { mutableStateOf<LocalDate?>(null) }
     val detailSession = detailSessionId?.let { id -> schedule.sessions.firstOrNull { it.id == id } }
     val planSheets = viewModel<PlanSheetState>(key = "timetable")
 

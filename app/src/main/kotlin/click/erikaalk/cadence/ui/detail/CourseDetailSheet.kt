@@ -12,6 +12,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -68,7 +69,7 @@ fun CourseDetailSheet(
     val graph = LocalContext.current.graph
     val colors = cadenceColors
 
-    var editing by remember { mutableStateOf<EditTarget?>(null) }
+    var editing by rememberSaveable(session.id) { mutableStateOf<EditTarget?>(null) }
     var confirmDelete by remember { mutableStateOf(false) }
 
     val course = session.course
