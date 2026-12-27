@@ -20,9 +20,12 @@ class ProviderLogTest {
             repeat(60) { weekly("第 ${it + 1} 周") }
         }
         assertEquals(60, report.lines.size)
+        assertEquals(1, report.omitted)
         assertEquals("教务  第 1 周 20 毫秒", report.lines.first())
         assertEquals("教务  读取校历 Cookie=<redacted>", report.slowest)
-        assertEquals(null, ProviderLog.captureReport { ProviderLog.d("教务", "开始") }.slowest)
+        val next = ProviderLog.captureReport { ProviderLog.d("教务", "开始") }
+        assertEquals(null, next.slowest)
+        assertEquals(0, next.omitted)
     }
 
     @Test

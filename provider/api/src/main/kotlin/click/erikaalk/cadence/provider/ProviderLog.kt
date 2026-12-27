@@ -43,7 +43,7 @@ object ProviderLog {
 
     private val active = ThreadLocal<Trace?>()
 
-    data class Report<T>(val result: T, val lines: List<String>, val slowest: String?)
+    data class Report<T>(val result: T, val lines: List<String>, val slowest: String?, val omitted: Int)
 
     suspend fun <T> capture(block: suspend () -> T): Pair<T, List<String>> =
         captureReport(block).let { it.result to it.lines }
@@ -56,6 +56,7 @@ object ProviderLog {
 
     private class Trace {
         private val recent = ArrayDeque<String>()
+        private var omitted = 0
         private var longest = -1L
         private var slowest: String? = null
 
@@ -66,11 +67,14 @@ object ProviderLog {
                 slowest = message
             }
             recent.addLast(message)
-            while (recent.size > MAX_RECENT) recent.removeFirst()
+            if (recent.size > MAX_RECENT) {
+                recent.removeFirst()
+                omitted++
+            }
         }
 
         @Synchronized
-        fun <T> report(result: T) = Report(result, recent.toList(), slowest)
+        fun <T> report(result: T) = Report(result, recent.toList(), slowest, omitted)
     }
 
     private const val MAX_RECENT = 60

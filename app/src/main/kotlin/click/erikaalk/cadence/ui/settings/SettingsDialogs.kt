@@ -313,7 +313,7 @@ internal suspend fun buildReport(
     val requested = TimeSource.Monotonic.markNow()
     var waiting: Duration? = null
     var readStarted: Duration? = null
-    val (result, lines, slowest) = ProviderLog.captureReport {
+    val (result, lines, slowest, omitted) = ProviderLog.captureReport {
         graph.accounts.fetchSchedule(sourceId,
             onDiagnosticStart = {
                 waiting = requested.elapsedNow()
@@ -339,7 +339,7 @@ internal suspend fun buildReport(
         if (reading != null) append("\n读取与解析 ${(elapsed - reading).inWholeMilliseconds} 毫秒")
         if (slowest != null) append("\n最慢请求：$slowest")
     }
-    return describeSchedule(result, timing) + trace(lines) + pageInfo
+    return describeSchedule(result, timing) + trace(lines, omitted) + pageInfo
 }
 
 internal fun dumpPage(filesDir: File, html: String? = null): String {
@@ -353,9 +353,10 @@ internal fun dumpPage(filesDir: File, html: String? = null): String {
 }
 
 /** 请求实际走到哪一步。只有 host + path，没有 query、没有 cookie。 */
-private fun trace(lines: List<String>): String {
+private fun trace(lines: List<String>, omitted: Int): String {
     if (lines.isEmpty()) return ""
-    return "\n\n请求轨迹：\n" + lines.joinToString("\n") { "  " + it }
+    val note = if (omitted > 0) "（已省略前 $omitted 条记录）" else ""
+    return "\n\n请求轨迹$note\n" + lines.joinToString("\n") { "  " + it }
 }
 
 internal fun describeSchedule(result: ProviderResult<NormalizedSchedule>, timing: String? = null): String {
