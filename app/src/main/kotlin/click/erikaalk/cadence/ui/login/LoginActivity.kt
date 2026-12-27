@@ -32,8 +32,6 @@ class LoginActivity : ComponentActivity() {
             return
         }
 
-        if (intent.getBooleanExtra(EXTRA_FRESH, false)) clearCookies()
-
         if (provider.account != null) {
             setContent {
                 CadenceTheme {
@@ -46,6 +44,7 @@ class LoginActivity : ComponentActivity() {
             return
         }
 
+        if (intent.getBooleanExtra(EXTRA_FRESH, false)) clearCookies()
         webView = WebView(this).apply {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
