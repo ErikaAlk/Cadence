@@ -80,6 +80,9 @@ class AuthStore(context: Context) {
         override fun toString() = "RechargeAttempt(redacted)"
     }
 
+    fun hasRechargeAttempt(sourceId: String, accountKey: String) =
+        prefs.contains(rechargeKey(sourceId, accountKey))
+
     fun rechargeAttempt(sourceId: String, accountKey: String): RechargeAttempt? {
         val value = prefs.getString(rechargeKey(sourceId, accountKey), null) ?: return null
         val json = JSONObject(decrypt(value))

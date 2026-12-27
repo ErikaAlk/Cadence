@@ -347,7 +347,7 @@ class SchoolAccounts(
         if (!isActive(sourceId, expected)) return ProviderResult.Failure(ProviderError.AuthExpired)
         return withSourceLock(sourceId) {
             if (!isActive(sourceId, expected)) return@withSourceLock ProviderResult.Failure(ProviderError.AuthExpired)
-            if (authStore.rechargeAttempt(sourceId, accountKey) != null)
+            if (withContext(Dispatchers.IO) { authStore.hasRechargeAttempt(sourceId, accountKey) })
                 return@withSourceLock ProviderResult.Failure(ProviderError.ParseFailed("请先核对上一次充值请求"))
             when (val result = session(sourceId, fresh = false)) {
                 is ProviderResult.Failure -> result
