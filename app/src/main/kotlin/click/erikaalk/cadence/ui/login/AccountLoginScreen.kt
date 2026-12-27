@@ -13,6 +13,7 @@ import click.erikaalk.cadence.designsystem.component.CadencePage
 import click.erikaalk.cadence.designsystem.component.CardGroup
 import click.erikaalk.cadence.graph
 import click.erikaalk.cadence.provider.ProviderResult
+import click.erikaalk.cadence.provider.ProviderError
 import click.erikaalk.coloroskit.components.*
 import click.erikaalk.coloroskit.tokens.CoTokens
 import kotlinx.coroutines.launch
@@ -30,8 +31,8 @@ fun AccountLoginScreen(sourceId: String, onBack: () -> Unit, onConnected: () -> 
         Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(padding)) {
             CoCard {
                 Column(Modifier.padding(CoTokens.List.paddingH)) {
-                    CoTextField(username, { username = it }, label = "学校账号", enabled = !busy)
-                    CoTextField(password, { password = it }, label = "学校密码", enabled = !busy,
+                    CoTextField(username, { username = it; error = null }, label = "学校账号", enabled = !busy)
+                    CoTextField(password, { password = it; error = null }, label = "学校密码", enabled = !busy,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                         visualTransformation = PasswordVisualTransformation(), error = error)
                 }
@@ -42,9 +43,15 @@ fun AccountLoginScreen(sourceId: String, onBack: () -> Unit, onConnected: () -> 
                         busy = true
                         error = null
                         scope.launch {
-                            when (graph.accounts.login(sourceId, username.trim(), password)) {
+                            when (val result = graph.accounts.login(sourceId, username.trim(), password)) {
                                 is ProviderResult.Success -> { password = ""; onConnected() }
-                                is ProviderResult.Failure -> error = "登录失败，请核对账号密码或学校服务状态"
+                                is ProviderResult.Failure -> error = when (val reason = result.error) {
+                                    ProviderError.AuthExpired -> "学校未通过登录验证，请核对账号和密码"
+                                    is ProviderError.Network -> "无法连接学校，请检查网络后重试"
+                                    is ProviderError.Server -> "学校服务暂时无法使用（${reason.code}），请稍后重试"
+                                    is ProviderError.ParseFailed -> reason.detail
+                                    is ProviderError.Unknown -> "未能完成登录，请稍后重试"
+                                }
                             }
                             busy = false
                         }

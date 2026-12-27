@@ -28,6 +28,7 @@ import click.erikaalk.cadence.designsystem.component.dangerItem
 import click.erikaalk.cadence.domain.OverrideConflicts
 import click.erikaalk.cadence.graph
 import click.erikaalk.cadence.model.AuthState
+import click.erikaalk.cadence.provider.ProviderError
 import click.erikaalk.cadence.sync.ForegroundSync
 import click.erikaalk.cadence.ui.Format
 import click.erikaalk.cadence.ui.LocalSnackBar
@@ -207,7 +208,10 @@ private fun describe(outcome: SyncOutcome): String = when (outcome) {
     SyncOutcome.AuthExpired -> "登录已失效，请重新登录"
     SyncOutcome.NotConnected -> "未登录"
     is SyncOutcome.Failed -> when (val error = outcome.error) {
-        is click.erikaalk.cadence.provider.ProviderError.ParseFailed -> "同步失败：${error.detail}。本地课表没有改动"
-        else -> "同步失败，本地课表没有改动"
+        is ProviderError.ParseFailed -> "${error.detail}。本地课表没有改动"
+        is ProviderError.Network -> "无法连接学校，请检查网络。本地课表没有改动"
+        is ProviderError.Server -> "学校服务异常（${error.code}），请稍后重试。本地课表没有改动"
+        ProviderError.AuthExpired -> "登录已失效，请重新登录"
+        is ProviderError.Unknown -> "同步失败，本地课表没有改动"
     }
 }
