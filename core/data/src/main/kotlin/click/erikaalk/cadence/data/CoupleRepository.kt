@@ -213,6 +213,7 @@ class CoupleRepository(
             if (!settings.current().couple.connected) return@withContext NOT_CONNECTED
         }
         val schedule = readSchedule() ?: return@withContext SCHEDULE_RESTORED
+        currentCoroutineContext().ensureActive()
         val (config, auth) = cacheMutex.withLock {
             if (restored.isCompleted) return@withContext SCHEDULE_RESTORED
             if (expected != connectionRevision) return@withContext CONNECTION_CHANGED
@@ -220,12 +221,8 @@ class CoupleRepository(
             current to (auth(current) ?: return@withContext NOT_CONNECTED)
         }
         val body = encodeMine(schedule, config)
-        val failure = runCatching {
-            ensureFolder(auth, expected, restored)
-        }.getOrElse { return@withContext networkMessage(it) }
-        if (failure != null) return@withContext failure
-        if (cacheMutex.withLock { expected != connectionRevision }) return@withContext CONNECTION_CHANGED
-        if (restored.isCompleted) return@withContext SCHEDULE_RESTORED
+        ensureFolder(auth, expected, restored)?.let { return@withContext it }
+        uploadInterruption(expected, restored)?.let { return@withContext it }
         runCatching {
             http.newCall(
                 Request.Builder()
@@ -239,6 +236,12 @@ class CoupleRepository(
         }.getOrElse { return@withContext networkMessage(it) }
         ProviderLog.d(TAG, "已上传我的课表到槽位 " + config.slot)
         null
+    }
+
+    internal suspend fun uploadInterruption(expected: Long, restored: Deferred<Unit>): String? {
+        currentCoroutineContext().ensureActive()
+        if (cacheMutex.withLock { expected != connectionRevision }) return CONNECTION_CHANGED
+        return if (restored.isCompleted) SCHEDULE_RESTORED else null
     }
 
     /** 拉对方的槽位。成功时刷新 [partner]。 */
@@ -287,19 +290,16 @@ class CoupleRepository(
     private suspend fun ensureFolder(auth: String, expected: Long, restored: Deferred<Unit>): String? {
         var path = ""
         for (segment in REMOTE_FOLDER.trim('/').split('/')) {
-            currentCoroutineContext().ensureActive()
-            if (cacheMutex.withLock { expected != connectionRevision }) return CONNECTION_CHANGED
-            if (restored.isCompleted) return SCHEDULE_RESTORED
+            uploadInterruption(expected, restored)?.let { return it }
             path += "/$segment"
-            http.newCall(
-                Request.Builder()
-                    .url(BASE_URL.trimEnd('/') + path + "/")
-                    .header("Authorization", auth)
-                    .method("MKCOL", null)
-                    .build(),
-            ).execute().use { response ->
-                folderFailure(response.code)?.let { return it }
-            }
+            val request = Request.Builder()
+                .url(BASE_URL.trimEnd('/') + path + "/")
+                .header("Authorization", auth)
+                .method("MKCOL", null)
+                .build()
+            val code = runCatching { http.newCall(request).execute().use { it.code } }
+                .getOrElse { return networkMessage(it) }
+            folderFailure(code)?.let { return it }
         }
         return null
     }

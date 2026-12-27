@@ -35,6 +35,9 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.json.JSONArray
 import org.json.JSONException
@@ -417,6 +420,17 @@ class ScheduleBackupTest {
         val content = "课".repeat(4 * 1024 * 1024)
         assertEquals(content, content.reader().use { it.readPartnerText() })
         assertFailsWith<java.io.IOException> { (content + "表").reader().use { it.readPartnerText() } }
+    }
+
+    @Test
+    fun `目录响应返回时任务已经取消则禁止发送课表`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val couple = CoupleRepository(context, SettingsStore(context), AuthStore(context))
+        val restored = CompletableDeferred<Unit>()
+        launch {
+            cancel()
+            assertFailsWith<CancellationException> { couple.uploadInterruption(0L, restored) }
+        }.join()
     }
 
     @Test
