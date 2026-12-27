@@ -18,6 +18,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
+import org.jsoup.nodes.Element
 import org.jsoup.parser.Parser
 
 /**
@@ -193,29 +194,32 @@ class LzuProvider(
         val currentTerm = mutableListOf<String>()
         val menu = mutableListOf<String>()
         val frames = mutableListOf<String>()
-        for (link in doc.select("a[href], area[href], frame[src], iframe[src], [onclick]")) {
+        val embedded = linkedSetOf<String>()
+        for (link in doc.select(ENTRY_SELECTOR)) {
+            val targets = link.timetableTargets()
+            val frame = link.normalName() == "frame" || link.normalName() == "iframe"
+            val anchor = link.normalName() == "a" || link.normalName() == "area"
+            if (!frame && !anchor && targets.isEmpty()) continue
             val labels = sequenceOf(link.text(), link.attr("title"), link.attr("aria-label"), link.attr("alt"), link.attr("value")) +
                 link.getElementsByTag("img").asSequence().map { it.attr("alt") }
             val names = labels.filter { it.isNotBlank() }.map { it.filterNot(Char::isWhitespace) }.toList()
-            val frame = link.normalName() == "frame" || link.normalName() == "iframe"
             val attribute = if (frame) "src" else "href"
             if (names.any { otherSchedule.containsMatchIn(it) || otherTerm.containsMatchIn(it) }) {
                 // 页面源码也会列出这些地址，先排除明确属于其他类型的入口。
                 link.absUrl(attribute).academicRequestUrl()?.let(seen::add)
-                for (key in listOf(attribute, "onclick")) {
-                    for (url in timetableTargets(link.attr(key), doc.baseUri())) url.academicRequestUrl()?.let(seen::add)
-                }
+                for (url in targets) url.academicRequestUrl()?.let(seen::add)
                 continue
             }
+            embedded += targets
             if (frame) frames += link.absUrl("src")
-            else if (link.hasAttr("href")) {
+            else if (anchor && link.hasAttr("href")) {
                 if (TIMETABLE_TARGET.containsMatchIn(link.attr("href"))) personal += link.absUrl("href")
                 else if (names.any { currentSchedule.containsMatchIn(it) }) currentTerm += link.absUrl("href")
                 else if (names.any { scheduleLabel.containsMatchIn(it) }) menu += link.absUrl("href")
             }
         }
         val found = Followables(
-            timetable = (personal + timetableUrlsIn(doc)).sameSite(seen),
+            timetable = (personal + embedded).sameSite(seen),
             menu = (currentTerm + menu).sameSite(seen),
             structure = frames.sameSite(seen),
         )
@@ -248,20 +252,16 @@ class LzuProvider(
 }
 
 /** 只查找页面脚本和链接属性，忽略网页注释及正文中的示例地址。 */
-internal fun timetableUrlsIn(doc: Document): List<String> {
-    val urls = linkedSetOf<String>()
-    for (element in doc.select("script, [href], [src], [^on], [action], [^data-], [value]")) {
-        if (element.normalName() == "script") {
-            urls += timetableTargets(element.data(), doc.baseUri(), unescape = true)
-        }
-        for (attribute in element.attributes()) {
-            val key = attribute.key
-            if (key in TARGET_ATTRIBUTES || key.startsWith("on") || key.startsWith("data-")) {
-                urls += timetableTargets(attribute.value, doc.baseUri())
-            }
+internal const val ENTRY_SELECTOR = "script, [href], [src], [^on], [action], [^data-], [value]"
+
+internal fun Element.timetableTargets(): List<String> = buildList {
+    if (normalName() == "script") addAll(timetableTargets(data(), baseUri(), unescape = true))
+    for (attribute in attributes()) {
+        val key = attribute.key
+        if (key in TARGET_ATTRIBUTES || key.startsWith("on") || key.startsWith("data-")) {
+            addAll(timetableTargets(attribute.value, baseUri()))
         }
     }
-    return urls.toList()
 }
 
 private val TARGET_ATTRIBUTES = setOf("href", "src", "action", "value")

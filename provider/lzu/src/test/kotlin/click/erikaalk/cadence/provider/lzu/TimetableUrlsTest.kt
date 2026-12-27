@@ -8,6 +8,9 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 class TimetableUrlsTest {
+    private fun timetableUrlsIn(doc: org.jsoup.nodes.Document) =
+        doc.select(ENTRY_SELECTOR).flatMap { it.timetableTargets() }.distinct()
+
     @Test
     fun `保留隐藏字段和页面加载脚本中的课表地址`() {
         val path = LzuEndpoints.TIMETABLE_PATH
@@ -245,6 +248,9 @@ class TimetableUrlsTest {
             <a href="$path?id=1">教师个人课表</a>
             <a href="/academic/room.do"><img alt="教 室 课 表"></a>
             <input type="button" value="班级课表" onclick="window.open('$path?id=2')">
+            <button data-target="$path?id=4">教室课表</button>
+            <button onmouseup="window.open('$path?id=5')">班级课表</button>
+            <form action="$path?id=6" aria-label="教师课表"></form>
             <iframe title="教师课表" src="$path?id=1"></iframe>
             <a href="$path?id=3">个人课表</a>
         """.trimIndent()
