@@ -3,12 +3,16 @@ package click.erikaalk.cadence.ui.settings
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -30,6 +34,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import click.erikaalk.cadence.CadenceGraph
+import click.erikaalk.cadence.data.SyncOutcome
 import click.erikaalk.cadence.designsystem.CadenceGap
 import click.erikaalk.cadence.designsystem.CadencePadding
 import click.erikaalk.cadence.designsystem.CadenceType
@@ -225,6 +230,34 @@ fun CurrentWeekDialog(onDismiss: () -> Unit, onPickDate: () -> Unit) {
                 format = { "第 $it 周" },
                 modifier = Modifier.width(WEEK_PICKER_WIDTH),
             )
+        }
+    }
+}
+
+@Composable
+internal fun SyncChangesSheet(result: SyncOutcome.Applied, onDismiss: () -> Unit) {
+    val updates = remember(result) { result.diff.updates() }
+    CoBottomSheet(onDismissRequest = onDismiss, grouped = true) {
+        val close = LocalCoBottomSheetClose.current
+        CoPanelTitleBar("课表已更新", dismiss = CoBarAction("关闭", onClick = close, text = "关闭"))
+        LazyColumn(contentPadding = PaddingValues(bottom = CadencePadding.listBottom)) {
+            item {
+                val pending = result.conflicts.size
+                val count = "${result.diff.changeCount} 项变化，${result.diff.unchangedCourseCount} 门课未变"
+                CadenceFooter(if (pending == 0) count else "$count，$pending 处改动待确认")
+            }
+            items(updates) { update ->
+                Spacer(Modifier.height(CoTokens.List.groupTop))
+                CoCard(contentPadding = PaddingValues(horizontal = CadencePadding.card, vertical = CadenceGap.group)) {
+                    CadenceText(update.title, style = CadenceType.body, color = cadenceColors.textPrimary, maxLines = Int.MAX_VALUE)
+                    for (line in update.lines) {
+                        CadenceText(
+                            line, style = CadenceType.secondary, color = cadenceColors.textSecondary,
+                            modifier = Modifier.padding(top = CadenceGap.inline), maxLines = Int.MAX_VALUE,
+                        )
+                    }
+                }
+            }
         }
     }
 }

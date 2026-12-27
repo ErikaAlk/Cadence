@@ -11,6 +11,10 @@ import java.time.DayOfWeek
 
 data class FieldChange(val field: String, val from: String, val to: String)
 
+private val DAY_NAMES = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
+
+data class CourseUpdate(val title: String, val lines: List<String>)
+
 data class SessionChange(
     val local: CourseSession,
     val remote: NormalizedSession,
@@ -77,6 +81,35 @@ data class ScheduleDiff(
         }
         if (lines.size <= limit) return lines
         return lines.take(limit) + ("等 " + changeCount + " 项变化")
+    }
+
+    /** 手动同步按课程列出全部变化。新增或移除整门课程只计一次。 */
+    fun updates(): List<CourseUpdate> = buildList {
+        fun slot(day: DayOfWeek, start: Int, end: Int, weeks: WeekSet): String {
+            val periods = if (start == end) "$start" else "$start-$end"
+            return "${DAY_NAMES[day.value - 1]} 第 $periods 节 · ${WeekSetText.describe(weeks)}"
+        }
+        fun NormalizedSession.description() = listOfNotNull(
+            slot(dayOfWeek, startPeriod, endPeriod, weeks), location, teacher,
+        ).joinToString(" · ")
+        for (course in addedCourses) {
+            add(CourseUpdate("新增 ${course.officialName}", course.sessions.map { it.description() }))
+        }
+        for (course in removedCourses) add(CourseUpdate("移除 ${course.shownName}", emptyList()))
+        for (course in changedCourses) {
+            val lines = buildList {
+                course.nameChange?.let { add("课程名 ${it.from} → ${it.to}") }
+                for (session in course.addedSessions) add("新增 ${session.description()}")
+                for (session in course.removedSessions) with(session) {
+                    add("移除 " + listOfNotNull(slot(dayOfWeek, startPeriod, endPeriod, weeks), location, teacher).joinToString(" · "))
+                }
+                for (change in course.changedSessions) with(change.local) {
+                    val fields = change.changes.joinToString("，") { "${it.field} ${it.from} → ${it.to}" }
+                    add(slot(dayOfWeek, startPeriod, endPeriod, weeks) + "\n" + fields)
+                }
+            }
+            add(CourseUpdate(course.local.shownName, lines))
+        }
     }
 
     companion object {
@@ -437,5 +470,4 @@ object DiffEngine {
     /** 例如星期相同，或起止节次均相同。 */
     private const val MIN_SCORE = 4
 
-    private val DAY_NAMES = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
 }

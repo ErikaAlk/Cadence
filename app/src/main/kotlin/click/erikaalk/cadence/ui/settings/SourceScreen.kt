@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -33,6 +34,7 @@ import click.erikaalk.cadence.provider.ProviderError
 import click.erikaalk.cadence.sync.ForegroundSync
 import click.erikaalk.cadence.ui.Format
 import click.erikaalk.cadence.ui.LocalSnackBar
+import click.erikaalk.cadence.ui.SubPage
 import click.erikaalk.cadence.ui.detail.OverrideConflictSheet
 import click.erikaalk.cadence.ui.login.LoginActivity
 import click.erikaalk.coloroskit.components.CoAlertDialog
@@ -55,7 +57,8 @@ import kotlinx.coroutines.withContext
  * （全局 DESIGN.md 第 10 章：数据要离开设备必须写解释）。
  */
 @Composable
-fun SourceScreen(sourceId: String, onBack: () -> Unit) {
+fun SourceScreen(page: SubPage.Source, onBack: () -> Unit) {
+    val sourceId = page.sourceId
     val context = LocalContext.current
     val graph = context.graph
     val scope = rememberCoroutineScope()
@@ -114,9 +117,8 @@ fun SourceScreen(sourceId: String, onBack: () -> Unit) {
                         else CoTrailing.None,
                     enabled = connected && !syncing,
                     onClick = {
-                        scope.launch {
-                            val outcome = graph.sync.sync(source.id)
-                            snackBar.show(describe(outcome))
+                        graph.scope.launch(Dispatchers.Main.immediate) {
+                            page.result = graph.sync.sync(sourceId)
                         }
                     },
                 )
@@ -174,6 +176,15 @@ fun SourceScreen(sourceId: String, onBack: () -> Unit) {
         }
     }
 
+    val result = page.result
+    if (result is SyncOutcome.Applied && connected) {
+        SyncChangesSheet(result) { page.result = null }
+    } else if (result != null) {
+        LaunchedEffect(result) {
+            page.result = null
+            if (result !is SyncOutcome.Applied) snackBar.show(describe(result))
+        }
+    }
     if (confirmLogout) {
         CoAlertDialog(
             onDismissRequest = { confirmLogout = false },
@@ -210,11 +221,7 @@ internal fun showKeepAlive(accountLogin: Boolean, enabled: Boolean) = enabled ||
 
 private fun describe(outcome: SyncOutcome): String = when (outcome) {
     SyncOutcome.NoChanges -> "课表没有变化"
-    is SyncOutcome.Applied -> {
-        val lines = outcome.diff.summaryLines(limit = 2) +
-            listOfNotNull(outcome.conflicts.size.takeIf { it > 0 }?.let { "$it 处改动待确认" })
-        lines.joinToString("；").ifBlank { "已更新" }
-    }
+    is SyncOutcome.Applied -> "已更新 ${outcome.diff.changeCount} 项"
     SyncOutcome.AuthExpired -> "登录已失效，请重新登录"
     SyncOutcome.NotConnected -> "未登录"
     SyncOutcome.SessionChanged -> "登录状态已变更，本次同步已停止"

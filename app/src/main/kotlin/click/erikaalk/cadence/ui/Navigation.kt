@@ -17,6 +17,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import click.erikaalk.cadence.designsystem.CadenceMotion
+import click.erikaalk.cadence.data.SyncOutcome
 import click.erikaalk.cadence.designsystem.LocalReducedMotion
 import click.erikaalk.cadence.ui.manual.ManualCourseDraft
 import click.erikaalk.coloroskit.components.CoSnackBarState
@@ -30,7 +31,9 @@ sealed interface SubPage {
     data object Plan : SubPage
 
     /** 一个教务来源的登录与同步。 */
-    data class Source(val sourceId: String) : SubPage
+    class Source(val sourceId: String) : SubPage {
+        internal var result by mutableStateOf<SyncOutcome?>(null)
+    }
     data class CardTransactions(val sourceId: String) : SubPage
     data object Reminders : SubPage
     data object Couple : SubPage

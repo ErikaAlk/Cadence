@@ -339,6 +339,24 @@ class DiffEngineTest {
     }
 
     @Test
+    fun `手动同步完整列出每门课和发生改变的时段`() {
+        val previous = listOf(
+            local("c1", "制图", sessions = listOf(localSession("s1", "c1"))),
+            local("c2", "写作"),
+        )
+        val next = remote(
+            NormalizedCourse("c1", "制图", listOf(remoteSession(remoteId = "s1", location = "B201"))),
+            NormalizedCourse("c3", "英语", listOf(remoteSession(day = DayOfWeek.FRIDAY))),
+            NormalizedCourse("c4", "代数", emptyList()),
+        )
+        val updates = DiffEngine.diff(previous, next).updates()
+        assertEquals(listOf("新增 英语", "新增 代数", "移除 写作", "制图"), updates.map { it.title })
+        assertTrue(updates.first().lines.single().contains("周五 第 1-2 节"))
+        assertTrue(updates.last().lines.single().contains("周一 第 1-2 节"))
+        assertTrue(updates.last().lines.single().contains("教室 天山堂 C102 → B201"))
+    }
+
+    @Test
     fun `摘要超过上限时收拢成一句`() {
         val courses = (1..10).map { NormalizedCourse("c$it", "课程$it", emptyList()) }
         val d = DiffEngine.diff(emptyList(), remote(*courses.toTypedArray()))

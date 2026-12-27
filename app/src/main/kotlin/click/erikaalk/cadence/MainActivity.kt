@@ -164,7 +164,7 @@ private fun CadenceRoot() {
                 val back = { page = null }
                 when (shown) {
                     SubPage.Plan -> PlanScreen(onBack = back)
-                    is SubPage.Source -> SourceScreen(sourceId = shown.sourceId, onBack = back)
+                    is SubPage.Source -> SourceScreen(page = shown, onBack = back)
                     is SubPage.CardTransactions -> click.erikaalk.cadence.ui.settings.CampusTransactionsScreen(shown.sourceId, back)
                     SubPage.Reminders -> RemindersScreen(onBack = back)
                     SubPage.Couple -> CoupleScreen(onBack = back)
