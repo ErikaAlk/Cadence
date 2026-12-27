@@ -329,7 +329,16 @@ object DiffEngine {
             val protected = group.filter { it in matching }
             val retained = protected.mapNotNull { part ->
                 val weeks = matching.getValue(part).singleOrNull() ?: return@mapNotNull null
-                if (part.originalPeriods.isNotEmpty() || (weeks - part.weeks).isNotEmpty) return@mapNotNull null
+                if (part.originalPeriods.isNotEmpty()) return@mapNotNull null
+                if ((weeks - part.weeks).isNotEmpty) {
+                    // 一次个人修改可以跨过同一时段的多个教务周段。
+                    val available = group.fold(WeekSet.EMPTY) { total, slot ->
+                        if (slot.startPeriod == part.startPeriod && slot.endPeriod == part.endPeriod &&
+                            slot.originalPeriods.isEmpty()
+                        ) total + slot.weeks else total
+                    }
+                    if ((weeks - available).isNotEmpty) return@mapNotNull null
+                }
                 part.copy(weeks = weeks)
             }
             if (retained.size == protected.size) {
