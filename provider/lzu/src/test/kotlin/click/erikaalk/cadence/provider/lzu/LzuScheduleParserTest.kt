@@ -163,6 +163,17 @@ class LzuScheduleParserTest {
         }
     }
 
+    @Test fun `周次字段为空或待定时不能按整学期导入`() {
+        for (weeks in listOf("周次：", "周次：null", "上课周次: 待定", "教学周：暂无", "周次：<br>教室：A101")) {
+            val outcome = LzuScheduleParser.parse(gridHtml.replaceFirst("1-16周", weeks))
+            assertTrue(weeks, outcome is LzuScheduleParser.Outcome.NotASchedule && outcome.tableFound)
+        }
+        for (weeks in listOf("周次：<br>1-5周<br>单周", "上课周次：<br>1、3、5", "教学周：1-5周(单)")) {
+            val courses = parsed(gridHtml.replaceFirst("1-16周", weeks))
+            assertEquals(WeekSet.of(1, 3, 5), courses.single { it.officialName.startsWith("高等数学") }.sessions.single().weeks)
+        }
+    }
+
     @Test fun `显式周次超界时拒绝整份课表`() {
         for (weeks in listOf("第0周", "第61周", "1,61周", "1-61周", "第9周<br>第61周")) {
             assertTrue(weeks, LzuScheduleParser.parse(gridHtml.replaceFirst("1-16周", weeks)) is LzuScheduleParser.Outcome.NotASchedule)

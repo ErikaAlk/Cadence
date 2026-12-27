@@ -584,7 +584,13 @@ object LzuScheduleParser {
 
         var index = 0
         while (index < lines.size) {
-            val line = lines[index++]
+            var line = lines[index++]
+            val weekField = if (':' in line || '：' in line) WEEK_FIELD.find(line) else null
+            if (weekField != null) {
+                val value = line.drop(weekField.value.length).trim()
+                line = if (value.isNotEmpty()) value else lines.getOrNull(index++) ?: return null
+                if (!isWeeks(line) && !WEEK_EXPRESSION.matches(line.weekSpacing())) return null
+            }
             if (':' in line || '：' in line) {
                 val label = COURSE_FIELD.find(line)
                 if (label != null) {
@@ -622,7 +628,7 @@ object LzuScheduleParser {
                 }
             }
             val paired = isWeekPair(line, next)
-            val weekLine = paired || isWeeks(line) || CANCELLATION.containsMatchIn(line)
+            val weekLine = weekField != null || paired || isWeeks(line) || CANCELLATION.containsMatchIn(line)
             // 前一门缺少教师时，短课名也像人名。后一组同时给出周次和教室才划分新课。
             if (!weekLine && name != null && weeks != null && location != null && teacher == null &&
                 isTeacher(line) && followedBySchedule(lines, index)
@@ -636,10 +642,10 @@ object LzuScheduleParser {
 
             when {
                 weekLine -> {
-                    val start = index - 1
+                    val start = index
                     if (paired) index++
                     index = afterExclusions(lines, index)
-                    val parsed = parseWeeks(if (index == start + 1) line else lines.subList(start, index).joinToString(""))
+                    val parsed = parseWeeks(if (index == start) line else lines.subList(start, index).joinToString("", prefix = line))
                     if (parsed.isEmpty) return null
                     weeks = (weeks ?: WeekSet.EMPTY) + parsed
                 }
