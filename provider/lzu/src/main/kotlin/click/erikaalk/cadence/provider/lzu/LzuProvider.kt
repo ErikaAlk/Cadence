@@ -115,13 +115,13 @@ class LzuProvider(
      */
     private suspend fun locateSchedulePage(jar: SessionJar, onPageProgress: ((Int) -> Unit)?): ProviderResult<SchedulePage> {
         val links = ScheduleLinks(jar, onPageProgress)
-        var lastFailure: ProviderResult.Failure? = null
+        var failure: ProviderError? = null
 
         while (true) {
-            val url = links.next(lastFailure?.error) ?: break
+            val url = links.next(failure) ?: break
 
             when (val page = web.get(url, jar) ?: continue) {
-                is ProviderResult.Failure -> lastFailure = page
+                is ProviderResult.Failure -> failure = scheduleFailure(failure, page.error)
 
                 is ProviderResult.Success -> {
                     val doc = Jsoup.parse(page.value.html, page.value.url)
@@ -137,8 +137,7 @@ class LzuProvider(
             }
         }
 
-        return lastFailure
-            ?: ProviderResult.Failure(ProviderError.ParseFailed("没有找到课表页面入口"))
+        return ProviderResult.Failure(failure ?: ProviderError.ParseFailed("没有找到课表页面入口"))
     }
 
     internal inner class ScheduleLinks(
@@ -341,6 +340,13 @@ private fun timetableTargets(text: String, baseUrl: String, unescape: Boolean = 
         .mapNotNull { base.resolve(it)?.toString() }
         .distinct()
         .toList()
+}
+
+internal fun scheduleFailure(previous: ProviderError?, current: ProviderError): ProviderError {
+    if (previous != null && current is ProviderError.Server && (current.code == 404 || current.code == 410)) {
+        return previous
+    }
+    return current
 }
 
 internal fun List<String>.sameSite(seen: MutableSet<String> = hashSetOf()): List<String> =

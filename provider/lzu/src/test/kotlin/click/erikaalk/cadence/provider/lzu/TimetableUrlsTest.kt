@@ -83,6 +83,20 @@ class TimetableUrlsTest {
     }
 
     @Test
+    fun `备用入口失效时保留之前的具体错误并优先报告停止读取的原因`() {
+        val parse = ProviderError.ParseFailed("教务页面循环跳转")
+        val busy = ProviderError.Server(503, retryAfterSeconds = 60)
+        for (missing in listOf(ProviderError.Server(404), ProviderError.Server(410))) {
+            assertEquals(missing, scheduleFailure(null, missing))
+            assertEquals(parse, scheduleFailure(parse, missing))
+            assertEquals(parse, scheduleFailure(missing, parse))
+            assertEquals(ProviderError.Server(500), scheduleFailure(ProviderError.Server(500), missing))
+        }
+        assertEquals(busy, scheduleFailure(parse, busy))
+        assertEquals(ProviderError.AuthExpired, scheduleFailure(parse, ProviderError.AuthExpired))
+    }
+
+    @Test
     fun `网络中断或学校限制访问后停止查找其他课表入口`() {
         for (error in listOf(ProviderError.Network("SocketTimeoutException"), ProviderError.AuthExpired,
             ProviderError.Server(408), ProviderError.Server(429), ProviderError.Server(502),
