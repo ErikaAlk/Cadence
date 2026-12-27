@@ -870,8 +870,8 @@ object LzuScheduleParser {
             if (WEEK_EXPRESSION.matches(content) || CANCELLATION.containsMatchIn(content)) match.value else {
                 // “单周（1、待定、5）”里的列表是排课范围，不能当作备注删去。
                 val labeledWeek = content.startsWith('第') && content.endsWith('周')
-                if ((labeledWeek || WEEK_LIST_ITEM.containsMatchIn(content)) &&
-                    WEEK_LIST_LABEL.containsMatchIn(spaced.take(match.range.first))
+                if (labeledWeek || (WEEK_LIST_ITEM.containsMatchIn(content) &&
+                    WEEK_LIST_LABEL.containsMatchIn(spaced.take(match.range.first)))
                 ) invalidList = true
                 " "
             }
