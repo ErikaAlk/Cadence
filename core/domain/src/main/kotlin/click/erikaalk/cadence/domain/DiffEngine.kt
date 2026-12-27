@@ -322,14 +322,22 @@ object DiffEngine {
         val first = group.first()
         if (group.any { it.startPeriod != first.startPeriod || it.endPeriod != first.endPeriod }) return group
         val ranges = group.flatMap { matching[it].orEmpty() }.distinct()
+        val overlappingEdits = ranges.sumOf { it.count } > ranges.fold(WeekSet.EMPTY) { all, weeks -> all + weeks }.count
         val parts = group.toMutableList()
         for (weeks in ranges) {
             val covered = parts.filter { (it.weeks intersect weeks).isNotEmpty }
-            if (covered.size < 2) continue
-            val retained = covered.fold(WeekSet.EMPTY) { total, part -> total + part.weeks }
-            if ((retained - weeks).isNotEmpty) continue
+            if (covered.isEmpty()) continue
+            val available = covered.fold(WeekSet.EMPTY) { total, part -> total + part.weeks }
+            val retained = available intersect weeks
+            if (covered.size == 1 && retained == available) continue
+            // 不同修改覆盖同一周时，保留学校给出的分界，避免把同一周分给多条修改。
+            if (overlappingEdits && retained != available) continue
             parts.removeAll(covered.toSet())
-            parts += first.copy(weeks = retained)
+            parts += covered.first().copy(weeks = retained)
+            for (part in covered) {
+                val added = part.weeks - weeks
+                if (added.isNotEmpty) parts += part.copy(weeks = added)
+            }
         }
         return parts
     }
