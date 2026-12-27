@@ -234,9 +234,9 @@ class LzuProvider(
             structure = frames.sameSite(seen),
         )
         val total = found.current.size + found.timetable.size + found.menu.size + found.structure.size
-        if (total > 0) {
+        if (total > 0 && ProviderLog.isEnabled) {
             ProviderLog.d(TAG, "从 " + pathOf(page.url) + " 跟进 " + total + " 个地址")
-            (found.current + found.timetable + found.menu + found.structure)
+            sequenceOf(found.current, found.timetable, found.menu, found.structure).flatten()
                 .take(LOG_LINKS)
                 .forEach { ProviderLog.d(TAG, "  → " + pathOf(it)) }
         }
