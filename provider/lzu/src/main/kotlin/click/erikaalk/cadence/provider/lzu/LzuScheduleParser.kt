@@ -673,10 +673,12 @@ object LzuScheduleParser {
             (isWeekModifier(next) && isWeekRange(line)))
 
     private fun String.weekSpacing(): String = replace('\u3000', ' ')
+    private val WEEK_FIELD = Regex("""^(?:(?:上课|教学)周次?|周次)\s*[:：]\s*""")
 
     private fun isWeekRange(raw: String): Boolean {
-        val line = raw.weekSpacing()
-        return ('周' in line || WEEK_RANGE_SEPARATOR.containsMatchIn(line)) &&
+        val text = raw.weekSpacing()
+        val line = text.replaceFirst(WEEK_FIELD, "")
+        return (line != text || '周' in line || WEEK_RANGE_SEPARATOR.containsMatchIn(line)) &&
             WEEK_EXPRESSION.matches(line) && NUMBER.containsMatchIn(line) &&
             '单' !in line && '双' !in line && '全' !in line
     }
