@@ -118,8 +118,12 @@ object LzuScheduleParser {
      *
      * 地点或教师不一样就**不合**——那是真的两次不同安排。
      */
-    internal fun normalizeSessions(sessions: List<NormalizedSession>): List<NormalizedSession> =
-        mergeAdjacent(mergeSameSlot(sessions)).let(::mergeAcrossWeeks)
+    internal fun normalizeSessions(sessions: List<NormalizedSession>): List<NormalizedSession> {
+        if (sessions.size < 2) return sessions
+        val slots = mergeSameSlot(sessions)
+        if (slots.size == 1) return slots
+        return mergeAcrossWeeks(mergeAdjacent(slots))
+    }
 
     private fun mergeAcrossWeeks(sessions: List<NormalizedSession>): List<NormalizedSession> {
         if (sessions.size < 2) return sessions
