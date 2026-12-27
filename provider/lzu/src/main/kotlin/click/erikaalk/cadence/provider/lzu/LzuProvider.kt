@@ -172,7 +172,7 @@ class LzuProvider(
         fun follow(page: LzuHttp.Page, doc: Document) {
             // 跳转后的真实页面已经读过，页面中的自身链接无需再次请求。
             page.url.academicRequestUrl()?.let { visited.add(it) }
-            val found = followables(page, doc)
+            val found = followables(page, doc, visited)
             timetable += found.timetable
             menu += found.menu
             structure += found.structure
@@ -186,12 +186,14 @@ class LzuProvider(
     )
 
     /** 这一页上值得继续跟的地址，按「像不像课表」分三档。 */
-    private fun followables(page: LzuHttp.Page, doc: Document): Followables {
+    private fun followables(page: LzuHttp.Page, doc: Document, visited: Set<String>): Followables {
+        // 同一地址可能同时出现在个人课表按钮、菜单和框架中，保留优先级最高的入口。
+        val seen = visited.toMutableSet()
         val anchors = doc.select("a[href], area[href]")
         val personal = anchors.filter { TIMETABLE_TARGET.containsMatchIn(it.attr("href")) }
             .map { it.absUrl("href") }
         val found = Followables(
-            timetable = (personal + timetableUrlsIn(page.html, doc.baseUri())).sameSite(),
+            timetable = (personal + timetableUrlsIn(page.html, doc.baseUri())).sameSite(seen),
             menu = anchors
                 .filter { link ->
                     timetableLabel.containsMatchIn(link.text()) ||
@@ -201,10 +203,10 @@ class LzuProvider(
                         link.getElementsByTag("img").any { timetableLabel.containsMatchIn(it.attr("alt")) }
                 }
                 .map { it.absUrl("href") }
-                .sameSite(),
+                .sameSite(seen),
             structure = doc.select("frame[src], iframe[src]")
                 .map { it.absUrl("src") }
-                .sameSite(),
+                .sameSite(seen),
         )
         val total = found.timetable.size + found.menu.size + found.structure.size
         if (total > 0) {
@@ -245,7 +247,8 @@ internal fun timetableUrlsIn(html: String, baseUrl: String): List<String> {
         .toList()
 }
 
-internal fun List<String>.sameSite(): List<String> = mapNotNull { it.academicRequestUrl() }.distinct()
+internal fun List<String>.sameSite(seen: MutableSet<String> = hashSetOf()): List<String> =
+    mapNotNull { it.academicRequestUrl()?.takeIf(seen::add) }
 
 private fun String.academicRequestUrl(): String? {
     val url = toHttpUrlOrNull()?.takeIf { it.isAcademicOrigin() && it.allowsStudentSchedule() } ?: return null

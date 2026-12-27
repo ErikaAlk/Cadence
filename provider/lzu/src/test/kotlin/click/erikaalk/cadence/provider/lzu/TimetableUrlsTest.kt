@@ -8,6 +8,23 @@ import kotlin.test.assertTrue
 
 class TimetableUrlsTest {
     @Test
+    fun `菜单诊断只统计本页尚未访问的不同地址并优先安排个人课表`() = kotlinx.coroutines.runBlocking {
+        val links = LzuProvider().ScheduleLinks()
+        val home = checkNotNull(links.next())
+        val personal = LzuEndpoints.BASE + "/academic/showTimetable.do?term=1"
+        val menu = LzuEndpoints.BASE + "/academic/menu.do"
+        val html = """<a href="#self">课表</a><a href="$menu">课表</a><a href="$personal">课表</a>
+            <iframe src="$personal"></iframe><iframe src="$menu"></iframe>"""
+        val (_, trace) = click.erikaalk.cadence.provider.ProviderLog.capture {
+            links.follow(LzuHttp.Page(home, html), org.jsoup.Jsoup.parse(html, home))
+        }
+        assertEquals(personal, links.next())
+        assertEquals(menu, links.next())
+        assertTrue(trace.first().endsWith("跟进 2 个地址"))
+        assertEquals(3, trace.size)
+    }
+
+    @Test
     fun `菜单诊断去除每段路径参数且保留原始请求地址`() = kotlinx.coroutines.runBlocking {
         val links = LzuProvider().ScheduleLinks()
         val home = checkNotNull(links.next())
