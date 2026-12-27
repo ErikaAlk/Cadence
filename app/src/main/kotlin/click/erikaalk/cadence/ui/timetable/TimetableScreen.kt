@@ -82,7 +82,6 @@ import click.erikaalk.cadence.graph
 import click.erikaalk.cadence.model.EffectiveSession
 import click.erikaalk.cadence.model.PartnerSchedule
 import click.erikaalk.cadence.model.PlanItem
-import click.erikaalk.cadence.model.Schedule
 import click.erikaalk.cadence.ui.Format
 import click.erikaalk.cadence.ui.LocalToday
 import click.erikaalk.cadence.ui.detail.CourseDetailSheet
@@ -167,9 +166,7 @@ fun TimetableScreen(
     val plans by graph.uiPlans.collectAsStateWithLifecycle()
 
     // 翻到第几周由分页器说了算，但顶栏要显示它，所以状态提到这一层。
-    // 提上来的只有三个数，不提 lambda——把回调塞进 state 才是真的绕。
     var week by remember { mutableStateOf<Int?>(null) }
-    var todayWeek by remember { mutableStateOf<Int?>(null) }
     var jumpTo by remember { mutableStateOf<Int?>(null) }
     var showConflicts by remember { mutableStateOf(false) }
 
@@ -184,7 +181,9 @@ fun TimetableScreen(
         (current.sessions.isNotEmpty() || currentPlans.isNotEmpty() ||
             (shownPartner?.firstMonday != null && shownPartner.sessions.isNotEmpty()))
     val shown = week.takeIf { hasContent }
-    val today = todayWeek
+    val resolver = remember(current) { current?.let(::ActiveSessionResolver) }
+    val today = LocalToday.current
+    val target = resolver?.displayWeekFor(today)
 
     val actions = buildList {
         // 没连情侣课表就不长这个心，多一个永远关着的开关只会让人以为坏了。
@@ -204,8 +203,9 @@ fun TimetableScreen(
             )
         }
         // 文字不用图标：「回到本周」没有约定俗成的字形，画个日历带勾谁也认不出来
-        if (shown != null && today != null && shown != today) {
-            add(CoBarAction(contentDescription = "回到本周", text = "回到本周", onClick = { jumpTo = today }))
+        if (shown != null && target != null && shown != target) {
+            val label = if (resolver.isWithinSemester(today)) "回到本周" else "回到第 $target 周"
+            add(CoBarAction(contentDescription = label, text = label, onClick = { jumpTo = target }))
         }
         add(CoBarAction(contentDescription = "计划", text = "计划", onClick = onOpenPlan))
     }
@@ -232,7 +232,7 @@ fun TimetableScreen(
             val bottomInset = padding.calculateBottomPadding()
             when {
                 // Loading：先把结构撑起来，数据到了不跳位、不闪。计划也要等到：只有计划没有课的人，不该先闪一下“暂无课程”
-                current == null || currentPlans == null -> TimetableSkeleton(bottomInset)
+                resolver == null || currentPlans == null -> TimetableSkeleton(bottomInset)
 
                 !hasContent -> CoEmptyState(
                     title = "暂无课程",
@@ -243,7 +243,7 @@ fun TimetableScreen(
                 )
 
                 else -> TimetableContent(
-                    schedule = current,
+                    resolver = resolver,
                     plans = currentPlans,
                     offWeekMode = settings.offWeekMode,
                     partner = shownPartner,
@@ -252,7 +252,7 @@ fun TimetableScreen(
                     bottomInset = bottomInset,
                     jumpTo = jumpTo,
                     onJumped = { jumpTo = null },
-                    onWeekChange = { s, t -> week = s; todayWeek = t },
+                    onWeekChange = { week = it },
                 )
             }
         }
@@ -284,7 +284,7 @@ private fun ContextTip(text: String, action: String, onAction: () -> Unit) {
 
 @Composable
 private fun TimetableContent(
-    schedule: Schedule,
+    resolver: ActiveSessionResolver,
     plans: List<PlanItem>,
     offWeekMode: OffWeekMode,
     partner: PartnerSchedule?,
@@ -293,9 +293,9 @@ private fun TimetableContent(
     bottomInset: Dp,
     jumpTo: Int?,
     onJumped: () -> Unit,
-    onWeekChange: (shown: Int, today: Int) -> Unit,
+    onWeekChange: (shown: Int) -> Unit,
 ) {
-    val resolver = remember(schedule) { ActiveSessionResolver(schedule) }
+    val schedule = resolver.schedule
     val today = LocalToday.current
     val totalWeeks = resolver.totalWeeks.coerceAtLeast(1)
     val todayWeek = resolver.displayWeekFor(today)
@@ -327,7 +327,7 @@ private fun TimetableContent(
         snapshotFlow {
             pager.currentPage.takeIf { !pager.isScrollInProgress && pager.currentPageOffsetFraction == 0f }
         }.filterNotNull().collect {
-            onWeekChange(it + 1, todayWeek)
+            onWeekChange(it + 1)
             if (restingPage == null) delay(CadenceMotion.SHORT.toLong())
             restingPage = it
         }
