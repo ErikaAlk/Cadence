@@ -395,7 +395,7 @@ class LzuCampusCard(private val mobile: LzuMobile) : CampusCardAdapter {
             var error: String? = null
             for (month in doc.select("EasyTong > Row")) {
                 val value = month.selectFirst("Month")?.text().orEmpty()
-                if (!MONTH_PATTERN.matches(value)) {
+                if (!TransactionRules.month.matches(value)) {
                     error = "校园卡交易月份无效"
                     continue
                 }
@@ -420,9 +420,18 @@ class LzuCampusCard(private val mobile: LzuMobile) : CampusCardAdapter {
             return ProviderResult.Success(CampusTransactionPage(accountKey, records, size, count.toInt().takeIf { it < size }))
         }
 
-        private val MONTH_PATTERN = Regex("[0-9]{4}(0[1-9]|1[0-2])")
-        private val TIME_PATTERN = Regex("([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]")
-        private val TRANSACTION_ZONE = ZoneId.of("Asia/Shanghai")
+        private object TransactionRules {
+            val month = Regex("[0-9]{4}(0[1-9]|1[0-2])")
+            val time = Regex("([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]")
+            val zone = ZoneId.of("Asia/Shanghai")
+            val bath = listOf("浴室", "澡堂", "洗浴", "洗衣")
+            val water = listOf("直饮水", "饮用水", "饮水机", "开水房")
+            val dining = listOf(
+                Regex("(芝兰苑|玉树苑|紫芝苑|嘉禾苑|桃李食园)([一二三四五六123456]楼)?(餐厅)?"),
+                Regex("综合体[一二三四1234]楼"),
+                Regex(".*(食堂|餐厅|餐饮)([一二三四五六123456]楼)?"),
+            )
+        }
 
         private fun parseTransaction(row: Element, month: YearMonth): ProviderResult<CampusTransaction> {
             val id = row.selectFirst("PayRecNum")?.text()?.takeIf { it.isNotBlank() }
@@ -436,8 +445,8 @@ class LzuCampusCard(private val mobile: LzuMobile) : CampusCardAdapter {
             if (amount.stripTrailingZeros().scale() > 2 || amount.abs() > Long.MAX_VALUE.toBigDecimal().movePointLeft(2))
                 return mobileParseFailure("校园卡交易金额超出支持范围")
             val timeText = row.selectFirst("Time")?.text().orEmpty()
-            if (!TIME_PATTERN.matches(timeText)) return mobileParseFailure("校园卡交易时间无效")
-            val at = month.atDay(day).atTime(LocalTime.parse(timeText)).atZone(TRANSACTION_ZONE).toInstant()
+            if (!TransactionRules.time.matches(timeText)) return mobileParseFailure("校园卡交易时间无效")
+            val at = month.atDay(day).atTime(LocalTime.parse(timeText)).atZone(TransactionRules.zone).toInstant()
             val kind = when (row.selectFirst("FeeCategory")?.text()) {
                 null, "" -> return mobileParseFailure("校园卡交易缺少类别")
                 "1" -> "CONSUMPTION"
@@ -455,11 +464,9 @@ class LzuCampusCard(private val mobile: LzuMobile) : CampusCardAdapter {
         }
 
         internal fun merchantKind(name: String): String = when {
-            listOf("浴室", "澡堂", "洗浴", "洗衣").any(name::contains) -> "BATH"
-            listOf("直饮水", "饮用水", "饮水机", "开水房").any(name::contains) -> "WATER"
-            Regex("(芝兰苑|玉树苑|紫芝苑|嘉禾苑|桃李食园)([一二三四五六123456]楼)?(餐厅)?").matches(name) ||
-                Regex("综合体[一二三四1234]楼").matches(name) ||
-                Regex(".*(食堂|餐厅|餐饮)([一二三四五六123456]楼)?").matches(name) -> "DINING"
+            TransactionRules.bath.any(name::contains) -> "BATH"
+            TransactionRules.water.any(name::contains) -> "WATER"
+            TransactionRules.dining.any { it.matches(name) } -> "DINING"
             else -> "UNKNOWN"
         }
     }
