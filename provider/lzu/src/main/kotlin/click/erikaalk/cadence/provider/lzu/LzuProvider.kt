@@ -166,7 +166,7 @@ class LzuProvider(
                 // 菜单也可能列出刚刚经跳转访问的中间页或失败页。
                 if (jar?.requestedByRedirect(url) != true && visited.add(url)) {
                     requested++
-                    readingCurrent = priority != null
+                    readingCurrent = priority != null || url in LzuEndpoints.SCHEDULE_CANDIDATES
                     return url
                 }
             }
@@ -177,9 +177,15 @@ class LzuProvider(
             // 跳转后的真实页面已经读过，页面中的自身链接无需再次请求。
             page.url.academicRequestUrl()?.let { visited.add(it) }
             val found = followables(page, doc, visited)
+            if (readingCurrent) {
+                // 本学期入口可能先打开子菜单或框架，继续沿用该学期的优先级。
+                current.addAll(0, found.current + found.timetable)
+                current += found.menu
+                current += found.structure
+                return
+            }
             current += found.current
-            if (readingCurrent || requested == MAX_PAGES - 1) timetable.addAll(0, found.timetable)
-            else timetable += found.timetable
+            timetable += found.timetable
             menu += found.menu
             structure += found.structure
         }
