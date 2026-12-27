@@ -64,13 +64,16 @@ internal class ScheduleRetryWindow {
     private val limits = java.util.concurrent.ConcurrentHashMap<String, Limit>()
 
     fun record(source: String, revision: Long, result: SyncOutcome?, now: Long) {
-        val error = (result as? SyncOutcome.Failed)?.error as? ProviderError.Server
-        val seconds = error?.retryAfterSeconds
-        if (seconds != null && seconds > 0) {
-            limits[source] = Limit(revision, now + seconds * 1_000L)
-        } else if (result is SyncOutcome.Applied || result == SyncOutcome.NoChanges) {
-            limits.remove(source)
+        when (result) {
+            is SyncOutcome.Failed -> recordFailure(source, revision, result.error, now)
+            is SyncOutcome.Applied, SyncOutcome.NoChanges -> limits.remove(source)
+            else -> Unit
         }
+    }
+
+    fun recordFailure(source: String, revision: Long, error: ProviderError, now: Long) {
+        val seconds = (error as? ProviderError.Server)?.retryAfterSeconds ?: return
+        if (seconds > 0) limits[source] = Limit(revision, now + seconds * 1_000L)
     }
 
     fun waiting(source: String, revision: Long, now: Long): Boolean {
@@ -162,7 +165,7 @@ class SyncCoordinator(
     private val writer = RemoteScheduleWriter(db, repo)
 
     private val requests = ScheduleRequests(scope)
-    private val retryWindow = ScheduleRetryWindow()
+    private val retryWindow = accounts.retryWindow
     val running = requests.running
 
     private fun request(sourceId: String, revision: Long, restoreRevision: Long, automatic: Boolean) =

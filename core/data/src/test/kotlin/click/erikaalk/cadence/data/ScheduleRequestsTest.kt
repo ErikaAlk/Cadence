@@ -12,6 +12,15 @@ import kotlin.test.assertSame
 import kotlin.test.assertEquals
 
 class ScheduleRequestsTest {
+    @Test fun `诊断期间学校指定的间隔对同一账号的自动同步生效`() {
+        val window = ScheduleRetryWindow()
+        window.recordFailure("school", 2, ProviderError.Server(503, retryAfterSeconds = 30), 500)
+        window.recordFailure("school", 2, ProviderError.Network("timeout"), 600)
+        assertEquals(true, window.waiting("school", 2, 30_499))
+        assertEquals(false, window.waiting("school", 2, 30_500))
+        assertEquals(false, window.waiting("school", 3, 800))
+    }
+
     @Test fun `学校指定的等待时间按账号隔离并在成功后结束`() {
         val window = ScheduleRetryWindow()
         val limited = SyncOutcome.Failed(ProviderError.Server(429, scheduleWeek = 4, retryAfterSeconds = 90))

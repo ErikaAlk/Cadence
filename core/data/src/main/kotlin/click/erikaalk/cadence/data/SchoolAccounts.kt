@@ -44,6 +44,7 @@ class SchoolAccounts(
     private val revisions = ConcurrentHashMap<String, Long>()
     private val accountChanges = ConcurrentHashMap<String, CompletableDeferred<Unit>>()
     private val recentLogins = RecentSchoolLogins()
+    internal val retryWindow = ScheduleRetryWindow()
     private val walletCache = ConcurrentHashMap<String, CampusWalletSnapshot>()
 
     suspend fun <T> withSourceLock(sourceId: String, block: suspend () -> T): T =
@@ -354,7 +355,12 @@ class SchoolAccounts(
     ): ProviderResult<NormalizedSchedule> {
         val expected = revision(sourceId)
         return withSyncLock(sourceId) {
-            diagnose(sourceId, expected, onDiagnosticPage, onWeekProgress, onDiagnosticStart, onScheduleRead)
+            diagnose(sourceId, expected, onDiagnosticPage, onWeekProgress, onDiagnosticStart, onScheduleRead).also {
+                // 等待中的自动同步取得锁前，应当已经能看到本次诊断收到的重试间隔。
+                if (it is ProviderResult.Failure) {
+                    retryWindow.recordFailure(sourceId, expected, it.error, SystemClock.elapsedRealtime())
+                }
+            }
         }
     }
 
