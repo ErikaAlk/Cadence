@@ -115,6 +115,23 @@ class PlanLayoutTest {
     }
 
     @Test
+    fun `连着重叠的课程给计划让出相同宽度`() {
+        val busy = listOf(span("乙", 2, 3), span("甲", 1, 2), span("丙", 3, 4), span("丁", 5, 6))
+        val layout = PlanColumnLayout(busy, plans = listOf(span("计划", 4, 4)))
+        assertTrue(layout.squeezes(1, 2))
+        assertTrue(layout.squeezes(2, 3))
+        assertTrue(layout.squeezes(3, 4))
+        assertFalse(layout.squeezes(5, 6))
+    }
+
+    @Test
+    fun `计划只遇到非本周课时仍占整格`() {
+        val layout = PlanColumnLayout(listOf(span("甲", 1, 2)), listOf(span("计划", 3, 3)), listOf(span("乙", 2, 3)))
+        assertFalse(layout.squeezes(1, 2))
+        assertEquals(PlanLane(0f, 1f), layout.lanes["计划"])
+    }
+
+    @Test
     fun `没有计划的列什么都不动`() {
         val layout = PlanColumnLayout(busy = listOf(span("课", 1, 2)), plans = emptyList())
 

@@ -672,6 +672,7 @@ private fun DayColumn(
             busy = mine.filter { it.activeThisWeek }.map { Span(it.session.id, it.session.startPeriod, it.session.endPeriod) } +
                 cover.map { Span(it.entry.session.id, it.entry.startPeriod, it.entry.endPeriod) },
             plans = plans.map { Span(it.plan.id, it.startPeriod, it.endPeriod) },
+            dimmed = mine.filterNot { it.activeThisWeek }.map { Span(it.session.id, it.session.startPeriod, it.session.endPeriod) },
         )
     }
     val cell = CELL_HEIGHT * scale
@@ -695,8 +696,7 @@ private fun DayColumn(
                 colorIndex = coupleColors?.mine ?: entry.session.course.colorIndex,
                 lane = myLanes[entry.session.id] ?: LanePosition(0, 1),
                 cell = cell,
-                // 非本周的空心块不用让位：那节课这周不上，计划直接盖上去
-                squeezed = entry.activeThisWeek && planLayout.squeezes(entry.session.startPeriod, entry.session.endPeriod),
+                squeezed = planLayout.squeezes(entry.session.startPeriod, entry.session.endPeriod),
                 onClick = { onSessionClick(entry.session) },
             )
         }
@@ -735,16 +735,8 @@ private fun DayColumn(
 internal data class LanePosition(val index: Int, val total: Int)
 
 internal fun assignLanes(spans: List<Span>): Map<String, LanePosition> {
-    val sorted = spans.sortedWith(compareBy({ it.startPeriod }, { it.key }))
     val result = mutableMapOf<String, LanePosition>()
-    val groups = mutableListOf<MutableList<Span>>()
-    for (b in sorted) {
-        val group = groups.firstOrNull { g ->
-            g.any { it.startPeriod <= b.endPeriod && b.startPeriod <= it.endPeriod }
-        }
-        if (group == null) groups += mutableListOf(b) else group += b
-    }
-    for (group in groups) {
+    for (group in overlapGroups(spans)) {
         group.forEachIndexed { i, b -> result[b.key] = LanePosition(i, group.size) }
     }
     return result
