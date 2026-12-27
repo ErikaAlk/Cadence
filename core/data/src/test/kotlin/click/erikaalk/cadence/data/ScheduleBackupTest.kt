@@ -487,6 +487,20 @@ class ScheduleBackupTest {
     }
 
     @Test
+    fun `前台教务完成前断开网盘时旧任务取消传输`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val settings = SettingsStore(context)
+        val couple = CoupleRepository(context, settings, AuthStore(context))
+        settings.setCoupleAccount("本机验收", 1, "课表")
+        val openedAt = repo.restoreRevision
+        val connection = couple.connectionRevision
+        couple.disconnect()
+        val upload = couple.push(repo.restoreSignal(openedAt), connection) { repo.currentSchedule() }
+        assertEquals("网盘连接已更改，本次上传已取消", upload)
+        assertEquals(null, couple.pull(automatic = true, connection = connection))
+    }
+
+    @Test
     fun `等待教务同步期间断开网盘后取消原上传`() = runTest {
         seedLocal()
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()

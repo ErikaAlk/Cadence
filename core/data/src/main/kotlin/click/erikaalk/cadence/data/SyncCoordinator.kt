@@ -203,8 +203,12 @@ class SyncCoordinator(
     suspend fun scheduleForSharing(openedAt: Long): Schedule? =
         requests.forForegroundSharing(repo, openedAt, accounts::revision)
 
-    suspend fun uploadTo(couple: CoupleRepository, openedAt: Long = repo.restoreRevision): String? =
-        couple.push(repo.restoreSignal(openedAt)) {
+    suspend fun uploadTo(
+        couple: CoupleRepository,
+        openedAt: Long = repo.restoreRevision,
+        connection: Long = couple.connectionRevision,
+    ): String? =
+        couple.push(repo.restoreSignal(openedAt), connection) {
             scheduleForSharing(openedAt)
         }
 

@@ -53,7 +53,9 @@ class CoupleRepository(
     private val uploadMutex = Mutex()
     private var revision = 0L
     // 拉取对方课表也会更新缓存版本，只有网盘连接变更才会使待上传的课表失效。
-    private var connectionRevision = 0L
+    @Volatile
+    var connectionRevision = 0L
+        private set
 
     private val http by lazy {
         OkHttpClient.Builder()
@@ -195,9 +197,13 @@ class CoupleRepository(
     // ── 同步 ────────────────────────────────────────────────
 
     /** 把我的课表写进我的槽位，让对方的轻屿课表能拉到。 */
-    internal suspend fun push(restored: Deferred<Unit>?, readSchedule: suspend () -> Schedule?): String? {
+    internal suspend fun push(
+        restored: Deferred<Unit>?,
+        expected: Long = connectionRevision,
+        readSchedule: suspend () -> Schedule?,
+    ): String? {
         if (restored == null || restored.isCompleted) return SCHEDULE_RESTORED
-        val expected = cacheMutex.withLock { connectionRevision }
+        if (expected != connectionRevision) return CONNECTION_CHANGED
         // 轮到本次上传才读取课表，避免慢请求最后写回旧内容。网络传输不占用缓存锁。
         return uploadMutex.withLock { pushLocked(expected, restored, readSchedule) }
     }
@@ -245,8 +251,9 @@ class CoupleRepository(
     }
 
     /** 拉对方的槽位。成功时刷新 [partner]。 */
-    suspend fun pull(automatic: Boolean = false): String? = withContext(Dispatchers.IO) {
+    suspend fun pull(automatic: Boolean = false, connection: Long = connectionRevision): String? = withContext(Dispatchers.IO) {
         val (config, auth, expected) = cacheMutex.withLock {
+            if (automatic && connection != connectionRevision) return@withContext null
             val current = settings.current().couple
             if (automatic && !current.autoPull) return@withContext null
             Triple(current, auth(current) ?: return@withContext NOT_CONNECTED, revision)
