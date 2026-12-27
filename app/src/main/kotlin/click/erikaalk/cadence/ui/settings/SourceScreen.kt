@@ -32,7 +32,7 @@ import click.erikaalk.cadence.graph
 import click.erikaalk.cadence.model.AuthState
 import click.erikaalk.cadence.provider.ProviderError
 import click.erikaalk.cadence.sync.ForegroundSync
-import click.erikaalk.cadence.ui.Format
+import click.erikaalk.cadence.ui.rememberTimeAgo
 import click.erikaalk.cadence.ui.LocalSnackBar
 import click.erikaalk.cadence.ui.SubPage
 import click.erikaalk.cadence.ui.detail.OverrideConflictSheet
@@ -85,6 +85,7 @@ fun SourceScreen(page: SubPage.Source, onBack: () -> Unit) {
 
     val source = sources.firstOrNull { it.id == sourceId } ?: return
     val connected = source.authState == AuthState.CONNECTED
+    val lastSync = source.lastSyncTime?.let { rememberTimeAgo(it) + "同步" }
     val accountLogin by produceState(
         initialValue = graph.registry[source.providerId]?.account != null,
         source.id, source.authState, loginRevision,
@@ -111,7 +112,7 @@ fun SourceScreen(page: SubPage.Source, onBack: () -> Unit) {
                     // 平时是上次同步的时间；登录失效是异常状态，只在出现时写
                     summary = when {
                         source.authState == AuthState.AUTH_EXPIRED -> "登录已失效"
-                        else -> source.lastSyncTime?.let { Format.ago(it) + "同步" }
+                        else -> lastSync
                     },
                     trailing = if (connected && syncing) CoTrailing.Status(syncStatus(running[sourceId]), arrow = false)
                         else CoTrailing.None,

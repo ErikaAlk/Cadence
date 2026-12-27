@@ -35,7 +35,7 @@ import click.erikaalk.cadence.designsystem.component.CourseColorDot
 import click.erikaalk.cadence.designsystem.component.actionItem
 import click.erikaalk.cadence.designsystem.component.dangerItem
 import click.erikaalk.cadence.graph
-import click.erikaalk.cadence.ui.Format
+import click.erikaalk.cadence.ui.rememberTimeAgo
 import click.erikaalk.cadence.ui.LocalSnackBar
 import click.erikaalk.coloroskit.components.CoAlertDialog
 import click.erikaalk.coloroskit.components.CoCardGroup
@@ -137,7 +137,7 @@ fun CoupleScreen(onBack: () -> Unit) {
                             "上次更新",
                             p,
                             trailing = CoTrailing.Status(
-                                couple.updatedAt.takeIf { it > 0 }?.let { Format.ago(Instant.ofEpochMilli(it)) } ?: "未知",
+                                couple.updatedAt.takeIf { it > 0 }?.let { rememberTimeAgo(Instant.ofEpochMilli(it)) } ?: "未知",
                                 arrow = false,
                             ),
                         )

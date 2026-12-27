@@ -32,7 +32,7 @@ import click.erikaalk.cadence.data.SchoolAccounts.RechargeCheck
 import click.erikaalk.cadence.data.SchoolAccounts.RechargeReview
 import click.erikaalk.cadence.data.RechargeHistory
 import click.erikaalk.cadence.provider.*
-import click.erikaalk.cadence.ui.Format
+import click.erikaalk.cadence.ui.rememberTimeAgo
 import click.erikaalk.coloroskit.components.*
 import click.erikaalk.coloroskit.tokens.CoTokens
 import com.google.zxing.BarcodeFormat
@@ -107,7 +107,7 @@ fun CampusCardScreen(
             } else {
                 CardGroup(footer = checkNotNull(graph.registry[sourceId]?.campusCard).transportNotice) {
                     row { p -> CoListItem("刷新余额", p, enabled = !walletBusy, onClick = { refresh++ },
-                        summary = snapshot?.let { "${Format.ago(Instant.ofEpochMilli(it.updatedAt))}更新" },
+                        summary = snapshot?.let { "${rememberTimeAgo(Instant.ofEpochMilli(it.updatedAt))}更新" },
                         trailing = if (walletBusy) CoTrailing.Status("正在读取…", arrow = false) else CoTrailing.None) }
                     snapshot?.wallets?.forEach { wallet ->
                         row { p -> CoListItem(wallet.name, p,

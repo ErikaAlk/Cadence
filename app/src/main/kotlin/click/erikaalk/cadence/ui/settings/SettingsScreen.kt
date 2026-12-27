@@ -37,6 +37,7 @@ import click.erikaalk.cadence.model.ScheduleSource
 import click.erikaalk.cadence.model.SourceType
 import click.erikaalk.cadence.ui.Format
 import click.erikaalk.cadence.ui.LocalToday
+import click.erikaalk.cadence.ui.rememberTimeAgo
 import click.erikaalk.cadence.ui.LocalSnackBar
 import click.erikaalk.cadence.ui.SnackBar
 import click.erikaalk.cadence.ui.SubPage
@@ -351,6 +352,7 @@ fun SettingsScreen(
     }
 }
 
+@Composable
 private fun sourceSummary(source: ScheduleSource): String {
     val state = when (source.authState) {
         AuthState.CONNECTED -> "已登录"
@@ -358,7 +360,7 @@ private fun sourceSummary(source: ScheduleSource): String {
         AuthState.NOT_CONNECTED -> "未登录"
         AuthState.NOT_REQUIRED -> "无需登录"
     }
-    val last = source.lastSyncTime?.let { Format.ago(it) + "同步" } ?: return state
+    val last = source.lastSyncTime?.let { rememberTimeAgo(it) + "同步" } ?: return state
     return "$state ｜ $last"
 }
 
