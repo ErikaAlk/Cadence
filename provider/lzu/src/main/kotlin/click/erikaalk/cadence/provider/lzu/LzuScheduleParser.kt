@@ -904,6 +904,10 @@ object LzuScheduleParser {
             ) content else ""
         }.replace(WEEK_RANGE_SEPARATOR, "-")
         if (DECIMAL_NUMBER.containsMatchIn(ranges)) return WeekSet.EMPTY
+        // 去掉括号备注和学时后，列表里剩下的每项都应有周数或明确的单双周标记。
+        if (LIST_SIGN_REGEX.containsMatchIn(ranges) && ranges.split(LIST_SIGN_REGEX).any {
+                it.isNotBlank() && !NUMBER.containsMatchIn(it) && !isWeekModifier(it.trim())
+            }) return WeekSet.EMPTY
         val odd = '单' in ranges
         val even = '双' in ranges
         val tokens = mutableListOf<String>()
