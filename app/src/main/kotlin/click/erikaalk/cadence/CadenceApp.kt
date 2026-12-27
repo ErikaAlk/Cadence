@@ -44,10 +44,7 @@ import java.time.LocalTime
 internal class UiTimetable(schedule: Schedule) {
     val resolver = ActiveSessionResolver(schedule)
     val conflicts = OverrideConflicts.pending(schedule.sessions)
-    val conflictsBySource = if (conflicts.isEmpty()) emptyMap() else {
-        val sources = schedule.sessions.associate { it.id to it.course.sourceId }
-        conflicts.groupBy { sources.getValue(it.sessionId) }
-    }
+    val conflictsBySource = if (conflicts.isEmpty()) emptyMap() else conflicts.groupBy { it.sourceId }
 }
 
 /**

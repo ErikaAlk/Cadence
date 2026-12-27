@@ -29,6 +29,7 @@ data class OverrideConflict(
     val mine: String,
     /** 教务现在的值。 */
     val remote: String,
+    val sourceId: String,
 )
 
 /**
@@ -111,6 +112,7 @@ object OverrideConflicts {
             slot = slot(s.dayOfWeek, s.startPeriod, s.endPeriod, s.weeks),
             mine = sides.mineText(),
             remote = sides.remoteText(),
+            sourceId = s.course.sourceId,
         )
     }
 

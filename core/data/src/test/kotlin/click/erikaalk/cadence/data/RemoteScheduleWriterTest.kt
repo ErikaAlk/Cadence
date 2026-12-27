@@ -1586,12 +1586,24 @@ class RemoteScheduleWriterTest {
     }
 
     @Test
+    fun `同一排课编号换到其他来源时旧的教室确认失效`() = runTest {
+        val id = importWithOverride()
+        val previous = sync(monday.copy(location = "天山堂B201")).single()
+        val course = db.courses().getAll().single()
+        db.courses().update(course.copy(sourceId = "other"))
+        assertEquals(false, repo.useRemote(previous))
+        assertEquals(false, repo.keepOverride(previous))
+        assertEquals(overriddenAt503(id), override(id))
+        assertEquals(true, repo.useRemote(pending().single()))
+    }
+
+    @Test
     fun `教务改了教室，本地覆盖留着，远端教室原地更新，冲突报出来并一直挂着`() = runTest {
         val id = importWithOverride()
 
         val conflicts = sync(monday.copy(location = "天山堂B201"))
 
-        val expected = OverrideConflict(id, OverrideField.LOCATION, "数据结构", "周一 第 3-4 节 · 1-16 周", mine = "A101", remote = "天山堂B201")
+        val expected = OverrideConflict(id, OverrideField.LOCATION, "数据结构", "周一 第 3-4 节 · 1-16 周", mine = "A101", remote = "天山堂B201", sourceId = "school")
         assertEquals(overriddenAt503(id), override(id))
         assertEquals("天山堂B201", db.sessions().byId(id)?.location)
         assertEquals("A101", shownLocation())

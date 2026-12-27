@@ -40,7 +40,7 @@ class OverrideConflictsTest {
     fun `教务改了覆盖过的教室，报一条冲突，两边的值都写出来`() {
         val conflicts = OverrideConflicts.pending(listOf(locationOverridden("天山堂 A101", "天山堂 A110", "天山堂 B202")))
         assertEquals(
-            listOf(OverrideConflict("s1", OverrideField.LOCATION, "高等数学", "周一 第 3-4 节 · 1-16 周", mine = "天山堂 A101", remote = "天山堂 B202")),
+            listOf(OverrideConflict("s1", OverrideField.LOCATION, "高等数学", "周一 第 3-4 节 · 1-16 周", mine = "天山堂 A101", remote = "天山堂 B202", sourceId = math.sourceId)),
             conflicts,
         )
     }
