@@ -977,10 +977,11 @@ object LzuScheduleParser {
     private val EMPTY_WEEK_ITEM = Regex("""(?:^|[（(：:])\s*$LIST_SIGN|$LIST_SIGN\s*(?:$LIST_SIGN|周|[）)]|$)""")
     private val DECIMAL_NUMBER = Regex("""$DIGIT\s*[.．]\s*$DIGIT""")
     private val WEEK_EXPRESSION = Regex("""[0-9０-９\s第周单双全至,，、;；.．–—－~～-]+""")
-    private val CANCELLATION = Regex("停课|除外")
+    private const val CANCELLATION_SUFFIX = "(?:停课|除外|不上课|不排课)"
+    private val CANCELLATION = Regex(CANCELLATION_SUFFIX)
     private val EXCLUDED_RANGE = """第?\s*$NUMBER(?:\s*周?\s*[,，、;；至–—－~～-]\s*第?\s*$NUMBER)*\s*周"""
     private val EXCLUDED_WEEKS = Regex(
-        """[（(]\s*(?:($EXCLUDED_RANGE)\s*(?:停课|除外)|停课\s*[:：]\s*($EXCLUDED_RANGE))\s*[）)]""",
+        """[（(]\s*(?:($EXCLUDED_RANGE)\s*$CANCELLATION_SUFFIX|停课\s*[:：]\s*($EXCLUDED_RANGE))\s*[）)]""",
     )
     private val TEACHING_HOURS = Regex("""(?:共\s*)?$NUMBER(?:[.．]$NUMBER)?\s*学时|学时\s*[:：]\s*$NUMBER(?:[.．]$NUMBER)?""")
     private val HOURS_NOTE = Regex("""(?:总|讲课|实验|理论|实践|周)?\s*(?:$TEACHING_HOURS)""")
