@@ -370,6 +370,24 @@ class RemoteScheduleWriterTest {
     }
 
     @Test
+    fun `学校只返回整学期一条排课时保留后半学期单独修改的教室`() = runTest {
+        val full = monday.copy(sourceSessionId = null)
+        val first = full.copy(weeks = WeekSet.range(1, 8))
+        val second = full.copy(weeks = WeekSet.range(9, 16), location = "B201")
+        sync(first, second)
+        val id = db.sessions().getAll().single { it.location == "B201" }.id
+        repo.setOverride(SessionOverride(id, location = "C303"))
+        val conflicts = sync(full)
+        assertEquals(second.weeks, db.sessions().byId(id)?.toModel()?.weeks)
+        assertEquals("C303", override(id)?.location)
+        assertEquals(id, conflicts.single().sessionId)
+        assertEquals(SyncOutcome.NoChanges, writer.commit(remote(full)))
+        repo.clearOverride(id)
+        sync(full)
+        assertEquals(full.weeks, db.sessions().getAll().single().toModel().weeks)
+    }
+
+    @Test
     fun `教务统一前后半学期教室时后段个人修改只影响后半学期`() = runTest {
         val full = monday.copy(sourceSessionId = null)
         val first = full.copy(weeks = WeekSet.range(1, 8))

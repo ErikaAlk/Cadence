@@ -168,7 +168,9 @@ object DiffEngine {
                 added += rc
                 continue
             }
-            val d = diffCourse(match, rc.preserveOverriddenPeriods(match, overriddenSessionIds))
+            val adjusted = rc.preserveLocalWeeks(match, overriddenSessionIds)
+                .preserveOverriddenPeriods(match, overriddenSessionIds)
+            val d = diffCourse(match, adjusted)
             if (d.hasChanges) changed += d else {
                 unchanged++
                 if (d.courseIdChanged || d.sessionIdsChanged.isNotEmpty()) identityUpdates += d
@@ -257,6 +259,26 @@ object DiffEngine {
         }
         matchBy({ it.course.officialName.trim() }, { it.officialName.trim() })
         return matches
+    }
+
+    /** 学校直接给出整段周次时，只在原有排课恰好覆盖新记录且没有平行班次时拆回原周段。 */
+    private fun NormalizedCourse.preserveLocalWeeks(
+        local: CourseWithSessions,
+        overriddenIds: Set<String>,
+    ): NormalizedCourse {
+        if (local.sessions.size < 2 || overriddenIds.isEmpty() || local.sessions.none { it.id in overriddenIds }) return this
+        val slots = local.sessions.groupBy { Triple(it.dayOfWeek, it.startPeriod, it.endPeriod) }
+        val counts = sessions.groupingBy { Triple(it.dayOfWeek, it.startPeriod, it.endPeriod) }.eachCount()
+        return copy(sessions = sessions.flatMap { remote ->
+            val slot = Triple(remote.dayOfWeek, remote.startPeriod, remote.endPeriod)
+            val parts = slots[slot].orEmpty()
+            if (remote.hasMergedPeriods || counts[slot] != 1 || parts.size < 2 || parts.none { it.id in overriddenIds } ||
+                parts.any { !it.sourceSessionId.isNullOrBlank() && it.sourceSessionId != remote.sourceSessionId } ||
+                parts.sumOf { it.weeks.count } != remote.weeks.count ||
+                parts.fold(WeekSet.EMPTY) { weeks, part -> weeks + part.weeks } != remote.weeks
+            ) listOf(remote)
+            else parts.map { remote.copy(weeks = it.weeks) }
+        })
     }
 
     private fun NormalizedCourse.preserveOverriddenPeriods(

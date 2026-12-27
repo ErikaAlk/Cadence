@@ -62,8 +62,9 @@ class RemoteScheduleWriter(private val db: CadenceDatabase, private val repo: Sc
     suspend fun commit(remote: NormalizedSchedule): SyncOutcome = db.withTransaction {
         require(remote.sourceId != Course.SOURCE_MANUAL) { "手动课程不能通过教务同步修改" }
         val local = repo.coursesWithSessions(remote.sourceId)
-        val needsOverrides = local.any { it.sessions.isNotEmpty() } &&
-            remote.courses.any { course -> course.sessions.any { it.hasMergedPeriods } }
+        val needsOverrides = remote.courses.isNotEmpty() && local.any { it.sessions.isNotEmpty() } &&
+            (remote.courses.any { course -> course.sessions.any { it.hasMergedPeriods } } ||
+                local.any { course -> course.sessions.any { it.weeks != course.sessions.first().weeks } })
         suspend fun sourceOverrides() = db.overrides().bySource(remote.sourceId).associateBy { it.sessionId }
         val edits = if (needsOverrides) sourceOverrides() else null
         val diff = DiffEngine.diff(local, remote, edits?.keys.orEmpty())
