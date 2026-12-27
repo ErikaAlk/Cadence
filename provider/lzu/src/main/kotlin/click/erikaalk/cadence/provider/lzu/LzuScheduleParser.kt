@@ -500,10 +500,10 @@ object LzuScheduleParser {
             // 「讲课学时」这类是学时类型，既不是课名也不是教师。不滤掉的话：
             // 它会被当成同格下一门课的课名，真正的第二门课就跟着错位了。
             if (isNoise(line)) continue
-            // 这一行能不能填进当前这门课还空着的位置
+            val next = lines.getOrNull(index)
             // 占位文字也占用一个字段，避免把同格下一门课的短标题当成教师。
             if (name != null && line.equals("null", ignoreCase = true)) {
-                if (teacher == null && weeks == null) {
+                if (teacher == null && weeks == null && (location != null || next == null || !isTeacher(next))) {
                     teacher = line
                     continue
                 }
@@ -512,7 +512,6 @@ object LzuScheduleParser {
                     continue
                 }
             }
-            val next = lines.getOrNull(index)
             val paired = next != null && (
                 line in WEEK_MODIFIERS && isWeekRange(next) ||
                     next in WEEK_MODIFIERS && isWeekRange(line)
