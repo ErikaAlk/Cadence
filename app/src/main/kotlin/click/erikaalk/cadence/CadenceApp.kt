@@ -194,8 +194,8 @@ class CadenceApp : Application() {
         click.erikaalk.backup.CloudBackup.current().start()
 
         // 日志出口带脱敏，Provider 层不许直接用 Log
-        ProviderLog.install { tag, message, error ->
-            if (error != null) Log.w(tag, message, error) else Log.d(tag, message)
+        ProviderLog.install { tag, message, warning ->
+            if (warning) Log.w(tag, message) else Log.d(tag, message)
         }
 
         createNotificationChannels()

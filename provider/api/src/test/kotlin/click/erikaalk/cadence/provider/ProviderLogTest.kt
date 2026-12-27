@@ -13,6 +13,14 @@ import kotlin.test.assertTrue
 
 class ProviderLogTest {
     @Test
+    fun `诊断标出警告并脱敏`() = runBlocking {
+        val (_, lines) = ProviderLog.capture {
+            ProviderLog.w("教务", "认证失效 Cookie=private")
+        }
+        assertEquals(listOf("教务  警告 · 认证失效 Cookie=<redacted>"), lines)
+    }
+
+    @Test
     fun `并发诊断各自保留请求且不混入其他任务`() = runBlocking {
         val started = CompletableDeferred<Unit>()
         val finish = CompletableDeferred<Unit>()

@@ -11,7 +11,7 @@ import kotlinx.coroutines.withContext
 object ProviderLog {
 
     fun interface Sink {
-        fun log(tag: String, message: String, error: Throwable?)
+        fun log(tag: String, message: String, warning: Boolean)
     }
 
     @Volatile
@@ -21,20 +21,20 @@ object ProviderLog {
         this.sink = sink
     }
 
-    fun d(tag: String, message: String) = write(tag, message, null, active.get())
+    fun d(tag: String, message: String) = write(tag, message, warning = false, active.get())
 
-    fun w(tag: String, message: String, error: Throwable? = null) = write(tag, message, error, active.get())
+    fun w(tag: String, message: String) = write(tag, message, warning = true, active.get())
 
     /** Retrofit 回调不在请求协程中，发起请求时绑定本次诊断。 */
     fun requestLogger(tag: String): (String) -> Unit {
         val trace = active.get()
-        return { message -> write(tag, message, null, trace) }
+        return { message -> write(tag, message, warning = false, trace) }
     }
 
-    private fun write(tag: String, message: String, error: Throwable?, trace: Trace?) {
+    private fun write(tag: String, message: String, warning: Boolean, trace: Trace?) {
         val clean = sanitize(message)
-        trace?.record("$tag  $clean")
-        sink?.log(tag, clean, error)
+        trace?.record(if (warning) "$tag  警告 · $clean" else "$tag  $clean")
+        sink?.log(tag, clean, warning)
     }
 
     private val active = ThreadLocal<Trace?>()
