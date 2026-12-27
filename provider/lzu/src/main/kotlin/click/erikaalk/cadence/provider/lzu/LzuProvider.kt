@@ -142,27 +142,33 @@ class LzuProvider(
 
     internal inner class ScheduleLinks {
         private val visited = mutableSetOf<String>()
+        private var requested = 0
         private val timetable = ArrayDeque<String>()
         private val menu = ArrayDeque<String>()
         private val structure = ArrayDeque<String>(listOf(LzuEndpoints.HOME))
         private val terms = ArrayDeque(LzuEndpoints.SCHEDULE_CANDIDATES)
 
         fun next(): String? {
-            while (visited.size < MAX_PAGES) {
+            while (requested < MAX_PAGES) {
                 // 菜单层级过多时，给本学期入口和它指向的个人课表留出请求次数。
-                val reserve = MAX_PAGES - visited.size <= terms.size + 1
+                val reserve = MAX_PAGES - requested <= terms.size + 1
                 val url = timetable.removeFirstOrNull()
                     ?: (if (reserve) terms.removeFirstOrNull() else null)
                     ?: menu.removeFirstOrNull()
                     ?: structure.removeFirstOrNull()
                     ?: terms.removeFirstOrNull()
                     ?: return null
-                if (visited.add(url)) return url
+                if (visited.add(url)) {
+                    requested++
+                    return url
+                }
             }
             return null
         }
 
         fun follow(page: LzuHttp.Page, doc: Document) {
+            // 跳转后的真实页面已经读过，页面中的自身链接无需再次请求。
+            page.url.academicRequestUrl()?.let { visited.add(it) }
             val found = followables(page, doc)
             timetable += found.timetable
             menu += found.menu
@@ -227,10 +233,12 @@ internal fun timetableUrlsIn(html: String, baseUrl: String): List<String> {
         .toList()
 }
 
-internal fun List<String>.sameSite(): List<String> = mapNotNull { address ->
-    val url = address.toHttpUrlOrNull()?.takeIf { it.isAcademicOrigin() } ?: return@mapNotNull null
-    if (url.fragment == null) url.toString() else url.newBuilder().fragment(null).build().toString()
-}.distinct()
+internal fun List<String>.sameSite(): List<String> = mapNotNull { it.academicRequestUrl() }.distinct()
+
+private fun String.academicRequestUrl(): String? {
+    val url = toHttpUrlOrNull()?.takeIf { it.isAcademicOrigin() } ?: return null
+    return if (url.fragment == null) url.toString() else url.newBuilder().fragment(null).build().toString()
+}
 
 // 只从页面开头或分隔符后尝试匹配，避免在长脚本中逐字符重复扫描其余内容。
 private val TIMETABLE_RE = Regex("""(?:^|["'\s<>()])([^"'\s<>()]*showTimetable\.do\?[^"'\s<>()]+)""")

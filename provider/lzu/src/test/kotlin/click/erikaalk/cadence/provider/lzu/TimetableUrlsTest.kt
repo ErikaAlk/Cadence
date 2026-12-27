@@ -7,6 +7,15 @@ import kotlin.test.assertTrue
 class TimetableUrlsTest {
 
     @Test
+    fun `重定向后菜单自身的链接不占用下一次访问`() {
+        val links = LzuProvider().ScheduleLinks()
+        assertEquals(LzuEndpoints.HOME, links.next())
+        val html = """<a href="#self">课表</a><a href="next.do">本学期课表</a>"""
+        links.follow(LzuHttp.Page("$base#top", html), org.jsoup.Jsoup.parse(html, "$base#top"))
+        assertEquals("https://jwk.lzu.edu.cn/academic/manager/coursearrange/next.do", links.next())
+    }
+
+    @Test
     fun `多层菜单仍为本学期入口留出请求且总页数不超过限制`() {
         val links = LzuProvider().ScheduleLinks()
         val home = checkNotNull(links.next())
