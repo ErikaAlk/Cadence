@@ -320,15 +320,15 @@ object DiffEngine {
             null
         }
 
-        val (pairs, added) = matchSessions(local.sessions, remote.sessions)
-        val matchedLocal = pairs.map { it.first.id }.toSet()
+        val (pairs, added, removed) = matchSessions(local.sessions, remote.sessions)
 
         val changedSessions = mutableListOf<SessionChange>()
         val unchangedSessions = mutableListOf<Pair<CourseSession, NormalizedSession>>()
-        for ((l, r) in pairs) {
+        for (pair in pairs) {
+            val (l, r) = pair
             val fields = compareSession(l, r)
             if (fields.isEmpty()) {
-                unchangedSessions += l to r
+                unchangedSessions += pair
             } else {
                 changedSessions += SessionChange(l, r, fields)
             }
@@ -339,7 +339,7 @@ object DiffEngine {
             remote = remote,
             nameChange = nameChange,
             addedSessions = added,
-            removedSessions = local.sessions.filter { it.id !in matchedLocal },
+            removedSessions = removed,
             changedSessions = changedSessions,
             unchangedSessions = unchangedSessions,
         )
@@ -394,14 +394,14 @@ object DiffEngine {
         local: List<CourseSession>,
         remote: List<NormalizedSession>,
     ): SessionMatches {
-        if (local.isEmpty() || remote.isEmpty()) return SessionMatches(emptyList(), remote)
+        if (local.isEmpty() || remote.isEmpty()) return SessionMatches(emptyList(), remote, local)
         if (local.size == 1 && remote.size == 1) {
             val old = local.single()
             val incoming = remote.single()
             val sameId = !old.sourceSessionId.isNullOrBlank() && old.sourceSessionId == incoming.sourceSessionId
             return if (sameId || score(old.key(), incoming.key()) >= MIN_SCORE) {
-                SessionMatches(listOf(old to incoming), emptyList())
-            } else SessionMatches(emptyList(), remote)
+                SessionMatches(listOf(old to incoming), emptyList(), emptyList())
+            } else SessionMatches(emptyList(), remote, local)
         }
         val pairs = mutableListOf<Pair<CourseSession, NormalizedSession>>()
         val takenLocal = BooleanArray(local.size)
@@ -451,7 +451,11 @@ object DiffEngine {
         if (pairs.size < minOf(local.size, remote.size)) {
             matchGroup(local.indices.filterNot { takenLocal[it] }, remote.indices.filterNot { takenRemote[it] }, sameId = false)
         }
-        return SessionMatches(pairs, remote.filterIndexed { index, _ -> !takenRemote[index] })
+        return SessionMatches(
+            pairs,
+            if (pairs.size == remote.size) emptyList() else remote.filterIndexed { index, _ -> !takenRemote[index] },
+            if (pairs.size == local.size) emptyList() else local.filterIndexed { index, _ -> !takenLocal[index] },
+        )
     }
 
     private inline fun assignBest(
@@ -532,6 +536,7 @@ object DiffEngine {
     private data class SessionMatches(
         val pairs: List<Pair<CourseSession, NormalizedSession>>,
         val added: List<NormalizedSession>,
+        val removed: List<CourseSession>,
     )
 
     private fun score(l: SessionKey, r: SessionKey): Int {
