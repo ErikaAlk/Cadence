@@ -53,7 +53,8 @@ data class ScheduleDiff(
 
     val changeCount: Int
         get() = addedCourses.size + removedCourses.size + changedCourses.sumOf {
-            1 + it.addedSessions.size + it.removedSessions.size + it.changedSessions.size
+            (if (it.nameChange != null) 1 else 0) +
+                it.addedSessions.size + it.removedSessions.size + it.changedSessions.size
         }
 
     /**
@@ -75,7 +76,7 @@ data class ScheduleDiff(
             if (c.removedSessions.isNotEmpty()) lines += name + " 减少 " + c.removedSessions.size + " 次课"
         }
         if (lines.size <= limit) return lines
-        return lines.take(limit) + ("等 " + lines.size + " 项变化")
+        return lines.take(limit) + ("等 " + changeCount + " 项变化")
     }
 
     companion object {

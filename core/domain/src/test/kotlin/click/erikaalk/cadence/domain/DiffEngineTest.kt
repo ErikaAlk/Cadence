@@ -235,6 +235,9 @@ class DiffEngineTest {
         assertEquals("教室", change.changes.single().field)
         assertEquals("天山堂 C102", change.changes.single().from)
         assertEquals("天山堂 C104", change.changes.single().to)
+        assertEquals(1, d.changeCount)
+        val renamed = r.copy(courses = listOf(r.courses.single().copy(officialName = "制图基础")))
+        assertEquals(2, DiffEngine.diff(l, renamed).changeCount)
         assertTrue(d.summaryLines().any { it.contains("天山堂 C102 → 天山堂 C104") })
     }
 
