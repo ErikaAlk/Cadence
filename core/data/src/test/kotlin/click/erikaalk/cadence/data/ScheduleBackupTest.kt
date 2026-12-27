@@ -481,6 +481,15 @@ class ScheduleBackupTest {
     }
 
     @Test
+    fun `情侣课表可以保存界面允许的全部周次偏移`() = runTest {
+        val settings = SettingsStore(ApplicationProvider.getApplicationContext())
+        for (offset in listOf(11, -11, 20, -20, 21, -21, 0)) {
+            settings.setCoupleWeekOffset(offset)
+            assertEquals(offset.coerceIn(-20, 20), settings.current().couple.weekOffset)
+        }
+    }
+
+    @Test
     fun `确认断开后离开页面也会清除网盘连接设置`() = runTest {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         val settings = SettingsStore(context)

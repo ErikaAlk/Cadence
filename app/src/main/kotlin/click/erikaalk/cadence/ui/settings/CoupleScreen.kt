@@ -54,8 +54,6 @@ import kotlinx.coroutines.launch
 /** 叠加颜色的三个槽。 */
 private enum class CoupleColor(val label: String) { Mine("我的课"), Theirs("TA 的课"), Shared("一起上课") }
 
-private const val MAX_WEEK_OFFSET = 20
-
 /**
  * 情侣课表（二级页）。
  *
@@ -219,8 +217,8 @@ fun CoupleScreen(onBack: () -> Unit) {
                             CoStepper(
                                 couple.weekOffset,
                                 { scope.launch { graph.settings.setCoupleWeekOffset(it) } },
-                                min = -MAX_WEEK_OFFSET,
-                                max = MAX_WEEK_OFFSET,
+                                min = CoupleSettings.WEEK_OFFSETS.first,
+                                max = CoupleSettings.WEEK_OFFSETS.last,
                             )
                         }
                     }

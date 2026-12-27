@@ -87,6 +87,10 @@ data class CoupleSettings(
     val connected: Boolean get() = webdavUser.isNotBlank()
 
     val partnerSlot: Int get() = if (slot == 2) 1 else 2
+
+    companion object {
+        val WEEK_OFFSETS = -20..20
+    }
 }
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "cadence_settings")
@@ -113,7 +117,7 @@ class SettingsStore(private val context: Context) {
                 myColor = p[KEY_COUPLE_MY_COLOR] ?: 6,
                 partnerColor = p[KEY_COUPLE_PARTNER_COLOR] ?: 9,
                 sharedColor = p[KEY_COUPLE_SHARED_COLOR] ?: 8,
-                weekOffset = p[KEY_COUPLE_WEEK_OFFSET] ?: 0,
+                weekOffset = (p[KEY_COUPLE_WEEK_OFFSET] ?: 0).coerceIn(CoupleSettings.WEEK_OFFSETS),
                 updatedAt = p[KEY_COUPLE_UPDATED_AT] ?: 0,
                 autoPull = p[KEY_COUPLE_AUTO_PULL] ?: true,
             ),
@@ -169,9 +173,8 @@ class SettingsStore(private val context: Context) {
         it[KEY_COUPLE_SHARED_COLOR] = shared
     }
 
-    /** 挪的范围钉在 ±10 周：再多就不是"对方填错了"，是选错了人的课表。 */
     suspend fun setCoupleWeekOffset(weeks: Int) = edit {
-        it[KEY_COUPLE_WEEK_OFFSET] = weeks.coerceIn(-10, 10)
+        it[KEY_COUPLE_WEEK_OFFSET] = weeks.coerceIn(CoupleSettings.WEEK_OFFSETS)
     }
 
     suspend fun setCoupleUpdatedAt(millis: Long) = edit {
