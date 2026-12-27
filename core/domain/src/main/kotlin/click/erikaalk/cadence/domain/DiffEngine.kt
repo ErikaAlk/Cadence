@@ -252,14 +252,17 @@ object DiffEngine {
         overriddenIds: Set<String>,
     ): NormalizedCourse {
         if (overriddenIds.isEmpty() || sessions.none { it.hasMergedPeriods }) return this
+        val overrides = local.sessions.filter { it.id in overriddenIds }
+        if (overrides.isEmpty()) return this
         val intact = sessions.mapTo(hashSetOf()) { it.key() }
+        val unmatched = overrides.filterNot { it.key() in intact }
+        if (unmatched.isEmpty()) return this
         // 合并后的时间仍一一对应时，教师和教室变化只参与字段比较。
         fun SessionKey.time() = copy(teacher = "", location = "")
         val mergedTimes = sessions.filter { it.beforeWeekMerge.isNotEmpty() }.mapTo(hashSetOf()) { it.key().time() }
         val remoteCounts = sessions.groupingBy { it.key().time() }.eachCount()
         val localCounts = local.sessions.groupingBy { it.key().time() }.eachCount()
-        val edited = local.sessions.filter { old ->
-            if (old.id !in overriddenIds || old.key() in intact) return@filter false
+        val edited = unmatched.filter { old ->
             val time = old.key().time()
             time !in mergedTimes || remoteCounts[time] != 1 || localCounts[time] != 1
         }
