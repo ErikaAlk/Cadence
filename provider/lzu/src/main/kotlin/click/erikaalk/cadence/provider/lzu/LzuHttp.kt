@@ -165,6 +165,8 @@ class LzuHttp(client: OkHttpClient = defaultClient()) {
             .followSslRedirects(false)
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
+            // 服务器持续零星返回数据时，单次读取可能一直没有超时。
+            .callTimeout(35, TimeUnit.SECONDS)
             .build()
     }
 }

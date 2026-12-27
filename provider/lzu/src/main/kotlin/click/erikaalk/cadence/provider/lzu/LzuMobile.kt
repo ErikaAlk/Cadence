@@ -12,14 +12,12 @@ import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
 import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okio.ByteString.Companion.decodeHex
 import okio.ByteString.Companion.toByteString
 import java.time.DayOfWeek
-import java.util.concurrent.TimeUnit
 import javax.crypto.Cipher
 import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
@@ -27,10 +25,7 @@ import javax.crypto.spec.SecretKeySpec
 /** 学校移动端协议，依据 FasterLZU 1.4.1 发布产物及学校接口校验。 */
 class LzuMobile : AccountAdapter {
     private val transport by lazy {
-        val client = OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS).readTimeout(20, TimeUnit.SECONDS)
-            .followRedirects(false).build()
-        MobileTransport(client, encrypted = true)
+        MobileTransport(LzuHttp.defaultClient(), encrypted = true)
     }
 
     override suspend fun login(username: String, password: String): ProviderResult<ProviderSession> =

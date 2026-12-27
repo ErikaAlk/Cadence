@@ -18,6 +18,14 @@ import java.nio.file.Path
 import kotlin.test.*
 
 class LzuMobileTest {
+    @Test fun `教务请求在连接和单次读取之外也限制总时长`() {
+        val client = LzuHttp.defaultClient()
+        assertEquals(15_000, client.connectTimeoutMillis)
+        assertEquals(20_000, client.readTimeoutMillis)
+        assertEquals(35_000, client.callTimeoutMillis)
+        assertFalse(client.followRedirects)
+    }
+
     @Test fun `网页跳转和正常响应各记录一次耗时并隐藏查询参数`() = runBlocking<Unit> {
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         server.createContext("/menu") { exchange ->
