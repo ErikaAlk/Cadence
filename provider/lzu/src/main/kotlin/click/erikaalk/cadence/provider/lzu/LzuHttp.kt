@@ -52,7 +52,14 @@ class LzuHttp(client: OkHttpClient = defaultClient()) {
 
     data class Page(val url: String, val html: String)
 
-    internal data class WebResponse(val raw: okhttp3.Response, val bytes: ByteArray?)
+    internal data class WebResponse(val raw: okhttp3.Response, val bytes: ByteArray?) {
+        val error: ProviderError?
+            get() = when {
+                raw.isSuccessful || raw.isRedirect -> null
+                raw.code == 401 -> ProviderError.AuthExpired
+                else -> ProviderError.Server(raw.code)
+            }
+    }
 
     /** 正文由传输层完整读取，读取中断与连接中断走同一条失败路径。 */
     internal suspend fun readPage(request: Request): ProviderResult<WebResponse> =
@@ -120,9 +127,7 @@ class LzuHttp(client: OkHttpClient = defaultClient()) {
                     return@let
                 }
                 ProviderLog.d(TAG, "GET " + brief(current) + " → " + r.code)
-                if (r.code !in 200..299) {
-                    return ProviderResult.Failure(ProviderError.Server(r.code))
-                }
+                page.error?.let { return ProviderResult.Failure(it) }
                 val bytes = page.bytes
                     ?: return ProviderResult.Failure(ProviderError.ParseFailed("响应没有正文"))
                 val charset = charsetOf(r.header("Content-Type"))

@@ -18,6 +18,27 @@ import java.nio.file.Path
 import kotlin.test.*
 
 class LzuMobileTest {
+    @Test fun `网页登录失效和普通拒绝访问分别处理`() = runBlocking<Unit> {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        for (code in listOf(401, 403)) {
+            server.createContext("/$code") { exchange ->
+                exchange.use { it.sendResponseHeaders(code, -1) }
+            }
+        }
+        server.start()
+        try {
+            val http = LzuHttp()
+            for (code in listOf(401, 403)) {
+                val request = Request.Builder().url("http://127.0.0.1:${server.address.port}/$code").build()
+                val response = assertIs<ProviderResult.Success<LzuHttp.WebResponse>>(http.readPage(request)).value
+                val error = if (code == 401) ProviderError.AuthExpired else ProviderError.Server(code)
+                assertEquals(error, response.error)
+            }
+        } finally {
+            server.stop(0)
+        }
+    }
+
     @Test fun `教务网页在传输正文时断开返回网络错误`() = runBlocking<Unit> {
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         server.createContext("/page") { exchange ->
