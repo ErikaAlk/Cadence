@@ -93,6 +93,7 @@ fun CoupleScreen(onBack: () -> Unit) {
 
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
+        if (graph.sync.running.value.isNotEmpty()) snackBar.show("正在同步教务课表，结束后自动导出文件")
         val app = context.applicationContext
         graph.scope.launch(Dispatchers.Main.immediate) {
             val ok = runCatching {
