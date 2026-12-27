@@ -50,11 +50,9 @@ class ReminderScheduler(
         else -> ReminderAccess.ALLOWED
     }
 
-    fun refreshAccess() {
+    suspend fun refreshAccess() = lock.withLock {
         val current = readAccess()
-        if (access.value == current) return
-        access.value = current
-        graph.scope.launch { reschedule() }
+        if (access.value != current) rescheduleLocked(current)
     }
 
     private val livePresenter by lazy { LiveUpdatePresenter(context) }
@@ -83,14 +81,17 @@ class ReminderScheduler(
      * 返回此刻有没有提醒在显示。
      */
     suspend fun reschedule(): Boolean = lock.withLock {
+        rescheduleLocked(readAccess())
+    }
+
+    private suspend fun rescheduleLocked(permission: ReminderAccess): Boolean {
         val settings = graph.settings.current()
         val channel = presenter(settings)
-        val permission = readAccess()
         access.value = permission
         if (!settings.remindersEnabled) {
             channel.clear()
             cancelAlarm()
-            return@withLock false
+            return false
         }
 
         val resolver = graph.repository.currentResolver()
@@ -124,7 +125,7 @@ class ReminderScheduler(
         } else {
             cancelAlarm()
         }
-        showing
+        return showing
     }
 
     /**

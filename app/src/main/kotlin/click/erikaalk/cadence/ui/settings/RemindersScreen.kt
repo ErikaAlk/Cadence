@@ -57,8 +57,10 @@ fun RemindersScreen(onBack: () -> Unit) {
     val exactOk = remember(resumed) { graph.reminders.canScheduleExact() }
     val permission = Manifest.permission.POST_NOTIFICATIONS
     val requestPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
-        graph.reminders.refreshAccess()
-        graph.scope.launch { graph.settings.markNotificationPermissionRequested() }
+        graph.scope.launch {
+            graph.settings.markNotificationPermissionRequested()
+            graph.reminders.refreshAccess()
+        }
     }
     val canRequest = access == ReminderAccess.APP_BLOCKED &&
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
