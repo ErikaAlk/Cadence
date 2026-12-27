@@ -180,8 +180,8 @@ object OverrideConflicts {
         OverrideField.DAY -> o.dayOfWeek
         OverrideField.PERIODS -> o.startPeriod to o.endPeriod
         OverrideField.WEEKS -> o.weeks
-        OverrideField.LOCATION -> o.location
-        OverrideField.TEACHER -> o.teacher
+        OverrideField.LOCATION -> clean(o.location)
+        OverrideField.TEACHER -> clean(o.teacher)
     }
 
     /** 把 [source] 里这一项的值抄进 [SessionOverride.seen]，别的项不动。 */

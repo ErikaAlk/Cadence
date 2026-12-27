@@ -186,6 +186,17 @@ class OverrideConflictsTest {
     }
 
     @Test
+    fun `只去掉教室和教师两端的空白时保留待确认的教务改动`() {
+        val remote = session("s1", math, DayOfWeek.MONDAY, 3, 4, location = "B202", teacher = "李四").session
+        val previous = SessionOverride(
+            "s1", location = " A101　", teacher = "　王五 ",
+            seen = OverrideSeen(location = "A110", teacher = "张三"),
+        )
+        val saved = previous.copy(location = "A101", teacher = "王五")
+        assertEquals(saved, OverrideConflicts.stamp(previous, saved, remote))
+    }
+
+    @Test
     fun `覆盖了星期却没记下当时的值，当场报错`() {
         val broken = session("s1", math, DayOfWeek.MONDAY, 1, 2, override = SessionOverride("s1", dayOfWeek = DayOfWeek.TUESDAY))
         assertFailsWith<IllegalStateException> { OverrideConflicts.pending(listOf(broken)) }
