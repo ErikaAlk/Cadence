@@ -65,6 +65,14 @@ class LzuScheduleParserTest {
         assertEquals(WeekSet.parse("9,11"), math.weeks)
     }
 
+    @Test fun `中文范围符号和两端带周字的课表保留中间周次`() {
+        for (text in listOf("1～16周", "1—16周", "第1周至第16周", "第 1 周 至 第 16 周", "1－16周")) {
+            val math = parsed(gridHtml.replaceFirst("1-16周", text + "双周"))
+                .single { it.officialName.startsWith("高等数学") }.sessions.single()
+            assertEquals(text, WeekSet.even(1, 16), math.weeks)
+        }
+    }
+
     @Test fun `同一行各段周次分别应用单双周`() {
         for ((text, expected) in listOf(
             "1-5周单周，6-10周双周" to "1,3,5,6,8,10",

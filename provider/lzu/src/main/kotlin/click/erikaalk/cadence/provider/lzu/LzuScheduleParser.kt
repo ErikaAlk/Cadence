@@ -449,7 +449,8 @@ object LzuScheduleParser {
         val even = text.contains('双')
         // 只把数字和范围挑出来。别走"逐个删修饰词"那条路：「4-19周全周」删完剩
         // 「4-19全」，WeekSet.parse 整串匹配不上，会静默退化成默认的 1-16 周。
-        val tokens = WEEK_TOKEN.findAll(text.replace(PAREN_GROUP, ""))
+        val ranges = text.replace(PAREN_GROUP, "").replace(WEEK_RANGE_SEPARATOR, "-")
+        val tokens = WEEK_TOKEN.findAll(ranges)
             .map { it.value }
             .toList()
         val set = if (tokens.isEmpty() && (odd || even)) WeekSet.range(1, DEFAULT_TOTAL_WEEKS)
@@ -479,7 +480,8 @@ object LzuScheduleParser {
     private const val CHINESE_PERIOD = "[一二三四五六七八九十]+"
     private val PERIOD_NUMBER = Regex("""$CHINESE_PERIOD|\d+""")
     private val PERIOD_TOKEN = Regex("""第?(?:$PERIOD_NUMBER)(?:\s*[-–—~～至、,，]\s*第?(?:$PERIOD_NUMBER))*\s*节""")
-    private val WEEK_TOKEN = Regex("\\d+\\s*[-–~至]\\s*\\d+|\\d+")
+    private val WEEK_RANGE_SEPARATOR = Regex("""(?<=\d)\s*周?\s*[-–—－~～至]\s*第?\s*(?=\d)""")
+    private val WEEK_TOKEN = Regex("""\d+(?:-\d+)?""")
     private val NOISE = Regex("^\\S{0,6}学时$")
     private val CN_PERIOD = Regex(CHINESE_PERIOD)
     private val PAREN_GROUP = Regex("[（(][^）)]*[）)]")
