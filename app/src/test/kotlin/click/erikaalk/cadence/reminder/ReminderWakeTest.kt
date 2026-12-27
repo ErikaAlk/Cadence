@@ -32,6 +32,15 @@ class ReminderWakeTest {
     }
 
     @Test
+    fun `下课时刷新小组件且不推迟更早的课前提醒`() {
+        val end = now.plusMinutes(15)
+        assertEquals(Wake(end, true), nextWake(now, null, null, true, currentEndAt = end))
+        assertEquals(Wake(end, false), nextWake(now, null, null, false, access = ReminderAccess.APP_BLOCKED, currentEndAt = end))
+        val earlier = now.plusMinutes(5)
+        assertEquals(Wake(earlier, true), nextWake(now, null, earlier, true, currentEndAt = end))
+    }
+
+    @Test
     fun `连排课省去提醒后仍在该节开始时刷新小组件`() {
         val start = now.plusMinutes(5)
         val later = now.plusHours(2)

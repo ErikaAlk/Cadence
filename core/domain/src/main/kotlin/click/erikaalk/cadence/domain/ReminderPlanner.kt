@@ -66,6 +66,7 @@ object ReminderPlanner {
         horizonDays: Int?,
         latestStart: () -> Instant?,
         onClass: (Instant) -> Unit = {},
+        onRunning: (Instant) -> Unit = {},
         visit: (ReminderPlan) -> Unit,
     ) {
         val zone = from.zone
@@ -76,7 +77,10 @@ object ReminderPlanner {
             if (limit != null && date.atStartOfDay(zone).toInstant() > limit) return
             val classes = resolver.intervalsOn(date, zone)
             for (target in classes) {
-                if (target.start <= now) continue
+                if (target.start <= now) {
+                    if (now < target.end) onRunning(target.end)
+                    continue
+                }
                 val latest = latestStart()
                 if (latest != null && target.start > latest) return
                 onClass(target.start)
@@ -124,31 +128,42 @@ object ReminderPlanner {
         horizonDays: Int? = null,
     ): ReminderPlan? = findWindow(resolver, now, horizonDays, includeActive = false).next
 
-    data class Window(val active: ReminderPlan?, val next: ReminderPlan?, val nextStart: ZonedDateTime?)
+    data class Window(
+        val active: ReminderPlan?,
+        val next: ReminderPlan?,
+        val nextStart: ZonedDateTime?,
+        val currentEnd: ZonedDateTime?,
+    )
 
     /** 当前已有提醒时，等它结束再安排下一条。连排课没有第二条提醒，仍需刷新小组件。 */
-    fun window(resolver: ActiveSessionResolver, now: ZonedDateTime): Window =
-        findWindow(resolver, now, horizonDays = null, includeActive = true)
+    fun window(resolver: ActiveSessionResolver, now: ZonedDateTime, notificationsAllowed: Boolean = true): Window =
+        findWindow(resolver, now, horizonDays = null, includeActive = true, notificationsAllowed = notificationsAllowed)
 
     private fun findWindow(
         resolver: ActiveSessionResolver,
         now: ZonedDateTime,
         horizonDays: Int?,
         includeActive: Boolean,
+        notificationsAllowed: Boolean = true,
     ): Window {
         var earliest: ReminderPlan? = null
         var latest: Instant? = null
         var nextStart: ZonedDateTime? = null
+        var currentEnd: ZonedDateTime? = null
         forUpcoming(resolver, now, horizonDays, { latest }, onClass = {
             if (includeActive && nextStart == null) nextStart = it.atZone(now.zone)
+            if (!notificationsAllowed) return Window(null, null, nextStart, currentEnd)
+        }, onRunning = { end ->
+            val previous = currentEnd
+            if (includeActive && (previous == null || end < previous.toInstant())) currentEnd = end.atZone(now.zone)
         }) { plan ->
-            if (includeActive && plan.showAt <= now) return Window(plan, null, nextStart)
+            if (includeActive && plan.showAt <= now) return Window(plan, null, nextStart, currentEnd)
             val current = earliest
             if (plan.showAt > now && (current == null || plan.showAt < current.showAt)) {
                 earliest = plan
                 latest = plan.showAt.toInstant().plus(maxLead)
             }
         }
-        return Window(null, earliest, nextStart)
+        return Window(null, earliest, nextStart, currentEnd)
     }
 }

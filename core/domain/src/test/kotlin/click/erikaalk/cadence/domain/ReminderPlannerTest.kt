@@ -49,6 +49,35 @@ class ReminderPlannerTest {
     }
 
     @Test
+    fun `当天最后一节课进行中时仍能找到小组件下次刷新时刻`() {
+        val day = DayOfWeek.MONDAY
+        val resolver = TestSchedule.resolver(TestSchedule.session("a", theory, day, 1, 2, WeekSet.of(1)))
+        val end = at(1, day, 10, 10)
+        for (allowed in listOf(true, false)) {
+            val ongoing = ReminderPlanner.window(resolver, at(1, day, 9, 0), allowed)
+            assertEquals(end, ongoing.currentEnd)
+            assertNull(ongoing.nextStart)
+            assertNull(ReminderPlanner.window(resolver, end, allowed).currentEnd)
+        }
+    }
+
+    @Test
+    fun `重叠课程按下课先后刷新且通知关闭时仍计算下次开课`() {
+        val day = DayOfWeek.MONDAY
+        val resolver = TestSchedule.resolver(
+            TestSchedule.session("a", theory, day, 1, 3),
+            TestSchedule.session("b", drawing, day, 2, 2),
+            TestSchedule.session("c", thermo, day, 5, 6),
+        )
+        val during = ReminderPlanner.window(resolver, at(1, day, 9, 45), notificationsAllowed = false)
+        assertEquals(at(1, day, 10, 10), during.currentEnd)
+        assertEquals(at(1, day, 14, 30), during.nextStart)
+        assertNull(during.next)
+        assertNull(during.active)
+        assertEquals(at(1, day, 11, 15), ReminderPlanner.window(resolver, at(1, day, 10, 10)).currentEnd)
+    }
+
+    @Test
     fun `同课连排只在实际重合的周次省去第二次提醒`() {
         val day = DayOfWeek.MONDAY
         val first = TestSchedule.session("first", theory, day, 1, 1, WeekSet.range(1, 2))
