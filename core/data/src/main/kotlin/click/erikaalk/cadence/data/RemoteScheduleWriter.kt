@@ -83,11 +83,18 @@ class RemoteScheduleWriter(private val db: CadenceDatabase, private val repo: Sc
 
         // 只删这个来源的课；手动课程 sourceId 不同，天然不会被 diff 带上
         val removable = diff.removedCourses.filter { it.sourceId == diff.sourceId && !it.isManual }
-        for (batch in removable.chunked(DELETE_BATCH_SIZE)) db.courses().deleteByIds(batch.map { it.id })
+        for (batch in removable.chunked(ID_BATCH_SIZE)) db.courses().deleteByIds(batch.map { it.id })
 
-        val overrides = edits ?: if (diff.changedCourses.any { it.changedSessions.isNotEmpty() }) {
-            sourceOverrides()
-        } else emptyMap()
+        val overrides = edits ?: run {
+            // 本地编号已由当前来源的课表确定。小范围调课只按主键读取相关修改。
+            val ids = diff.changedCourses.asSequence().flatMap { it.changedSessions.asSequence() }
+                .map { it.local.id }.take(ID_BATCH_SIZE + 1).toList()
+            when {
+                ids.isEmpty() -> emptyMap()
+                ids.size > ID_BATCH_SIZE -> sourceOverrides()
+                else -> db.overrides().bySessions(ids).associateBy { it.sessionId }
+            }
+        }
         SyncOutcome.Applied(diff, applyCourseChanges(diff.changedCourses, overrides))
     }
 
@@ -131,7 +138,7 @@ class RemoteScheduleWriter(private val db: CadenceDatabase, private val repo: Sc
                 edited += EffectiveSession(merged, course, override)
             }
         }
-        for (batch in removedIds.chunked(DELETE_BATCH_SIZE)) db.sessions().deleteByIds(batch)
+        for (batch in removedIds.chunked(ID_BATCH_SIZE)) db.sessions().deleteByIds(batch)
         if (courses.isNotEmpty()) db.courses().updateAll(courses)
         if (added.isNotEmpty()) db.sessions().insert(added)
         if (updated.isNotEmpty()) db.sessions().updateAll(updated)
@@ -140,7 +147,7 @@ class RemoteScheduleWriter(private val db: CadenceDatabase, private val repo: Sc
 
     private companion object {
         // 每个编号都会占用一个 SQLite 绑定参数。
-        const val DELETE_BATCH_SIZE = 500
+        const val ID_BATCH_SIZE = 500
     }
 
     private fun newSession(courseId: String, remote: NormalizedSession) = CourseSession(

@@ -133,6 +133,9 @@ interface OverrideDao {
     @Query("SELECT * FROM session_override WHERE sessionId = :sessionId")
     suspend fun bySession(sessionId: String): OverrideEntity?
 
+    @Query("SELECT * FROM session_override WHERE sessionId IN (:sessionIds)")
+    suspend fun bySessions(sessionIds: List<String>): List<OverrideEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(override: OverrideEntity)
 

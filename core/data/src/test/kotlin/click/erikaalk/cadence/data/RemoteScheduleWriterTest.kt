@@ -299,6 +299,8 @@ class RemoteScheduleWriterTest {
         val edits = db.overrides().bySource("school")
         assertEquals(12, edits.size)
         assertEquals(1, db.overrides().bySource("other").size)
+        val selected = edits.take(2)
+        assertEquals(selected.toSet(), db.overrides().bySessions(selected.map { it.sessionId }).toSet())
         val changed = courses.map { it.copy(sessions = listOf(monday.copy(location = "新教室"))) }
         val result = writer.commit(schedule.copy(courses = changed)) as SyncOutcome.Applied
         assertEquals(12, result.conflicts.size)
