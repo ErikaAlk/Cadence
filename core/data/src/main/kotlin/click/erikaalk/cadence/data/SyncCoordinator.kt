@@ -65,6 +65,14 @@ internal class ScheduleRequests(private val scope: CoroutineScope) {
     private val sources = MutableStateFlow<Map<String, ScheduleProgress>>(emptyMap())
     val running = sources.asStateFlow()
 
+    suspend fun forForegroundSharing(repo: ScheduleRepository, openedAt: Long, revision: (String) -> Long): Schedule? {
+        val restored = repo.restoreSignal(openedAt) ?: return null
+        awaitCurrent(openedAt, revision)
+        if (restored.isCompleted) return null
+        // 读事务也可能排在恢复事务之后，返回前再次核对。
+        return repo.currentSchedule().takeUnless { restored.isCompleted }
+    }
+
     suspend fun awaitCurrent(restoreRevision: Long, revision: (String) -> Long) {
         val active = synchronized(tasks) {
             tasks.filterKeys { it.restoreRevision == restoreRevision && it.revision == revision(it.source) }.values
@@ -148,6 +156,9 @@ class SyncCoordinator(
         requests.awaitCurrent(repo.restoreRevision, accounts::revision)
         return repo.currentSchedule()
     }
+
+    suspend fun scheduleForForegroundSharing(openedAt: Long): Schedule? =
+        requests.forForegroundSharing(repo, openedAt, accounts::revision)
 
     suspend fun syncOnOpen(source: ScheduleSource, openedAt: Long = repo.restoreRevision): SyncOutcome {
         if (!source.shouldSyncOnOpen()) return SyncOutcome.NoChanges

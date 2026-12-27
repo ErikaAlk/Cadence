@@ -684,6 +684,26 @@ class RemoteScheduleWriterTest {
     }
 
     @Test
+    fun `导入前等待教务更新的自动分享不能读取恢复后的课表`() = runTest {
+        sync(monday)
+        val requests = ScheduleRequests(this)
+        val opened = repo.restoreRevision
+        val pending = CompletableDeferred<SyncOutcome>()
+        requests.start("school", 0, opened) { pending.await() }
+        val sharing = async(start = CoroutineStart.UNDISPATCHED) {
+            requests.forForegroundSharing(repo, opened) { 0L }
+        }
+        val backup = ScheduleBackup(db, repo, ApplicationProvider.getApplicationContext<android.content.Context>().cacheDir)
+        val output = java.io.StringWriter()
+        backup.exportTo(output)
+        backup.prepareImport(output.toString().reader()).use { backup.restore(it) }
+        pending.complete(SyncOutcome.ScheduleRestored)
+        assertNull(sharing.await())
+        assertNull(requests.forForegroundSharing(repo, opened) { 0L })
+        assertNotNull(requests.forForegroundSharing(repo, repo.restoreRevision) { 0L })
+    }
+
+    @Test
     fun `导入前发出的同步不能覆盖刚恢复的课程与个人修改`() = runTest {
         val source = ScheduleSource("school", "school", "教务", SourceType.SCHOOL)
         repo.upsertSource(source)

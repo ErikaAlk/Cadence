@@ -90,8 +90,9 @@ object ForegroundSync {
     fun trigger(context: Context) {
         val app = context.applicationContext
         val graph = app.graph
-        tasks.submit(graph.scope, graph.sync.restoreRevision, register = { registerSessions(app) },
-            couple = { syncCouple(app) }) { revision ->
+        val openedAt = graph.sync.restoreRevision
+        tasks.submit(graph.scope, openedAt, register = { registerSessions(app) },
+            couple = { syncCouple(app, openedAt) }) { revision ->
             for (source in graph.repository.currentSources()) {
                 when (val outcome = graph.sync.syncOnOpen(source, revision)) {
                     is SyncOutcome.Applied -> ProviderLog.d(
@@ -113,10 +114,11 @@ object ForegroundSync {
      * 一次一读一写几十 KB；而"打开就是最新的"正是这个功能的全部意义——
      * 隔六小时才更新的话，今天临时调的课根本传不过去。
      */
-    private suspend fun syncCouple(context: Context) {
+    private suspend fun syncCouple(context: Context, openedAt: Long) {
         val graph = context.applicationContext.graph
         if (!graph.settings.current().couple.connected) return
-        graph.couple.push(graph.sync.scheduleForSharing())
+        val schedule = graph.sync.scheduleForForegroundSharing(openedAt) ?: return
+        graph.couple.push(schedule)
             ?.let { ProviderLog.d(TAG, "情侣课表上传：$it") }
         graph.couple.pull(automatic = true)?.let { ProviderLog.d(TAG, "情侣课表拉取：$it") }
     }
