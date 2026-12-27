@@ -117,9 +117,9 @@ object ForegroundSync {
     private suspend fun syncCouple(context: Context, openedAt: Long) {
         val graph = context.applicationContext.graph
         if (!graph.settings.current().couple.connected) return
-        val schedule = graph.sync.scheduleForForegroundSharing(openedAt) ?: return
-        graph.couple.push(schedule)
+        graph.couple.push { graph.sync.scheduleForForegroundSharing(openedAt) }
             ?.let { ProviderLog.d(TAG, "情侣课表上传：$it") }
+        if (graph.sync.restoreRevision != openedAt) return
         graph.couple.pull(automatic = true)?.let { ProviderLog.d(TAG, "情侣课表拉取：$it") }
     }
 

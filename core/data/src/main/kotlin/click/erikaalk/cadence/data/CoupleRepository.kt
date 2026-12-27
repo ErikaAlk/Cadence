@@ -50,6 +50,8 @@ class CoupleRepository(
     private val cacheFile = File(context.filesDir, PARTNER_FILE)
     private val cacheMutex = Mutex()
     private var revision = 0L
+    // 拉取对方课表也会更新缓存版本，只有网盘连接变更才会使待上传的课表失效。
+    private var connectionRevision = 0L
 
     private val http by lazy {
         OkHttpClient.Builder()
@@ -101,6 +103,7 @@ class CoupleRepository(
 
             cacheMutex.withLock {
                 revision++
+                connectionRevision++
                 authStore.putSecret(SECRET_KEY, password)
                 settings.setCoupleAccount(user.trim(), slot, myName.trim())
             }
@@ -110,6 +113,7 @@ class CoupleRepository(
     /** 只断网盘。TA 的课表留着——课表页上那些块不该因为换个网盘账号就消失。 */
     suspend fun disconnect() = cacheMutex.withLock {
         revision++
+        connectionRevision++
         authStore.clearSecret(SECRET_KEY)
         settings.clearCouple()
     }
@@ -189,12 +193,23 @@ class CoupleRepository(
     // ── 同步 ────────────────────────────────────────────────
 
     /** 把我的课表写进我的槽位，让对方的轻屿课表能拉到。 */
-    suspend fun push(schedule: Schedule): String? = withContext(Dispatchers.IO) {
-        val config = settings.current().couple
-        val auth = auth(config) ?: return@withContext NOT_CONNECTED
+    suspend fun push(readSchedule: suspend () -> Schedule?): String? = withContext(Dispatchers.IO) {
+        val expected = cacheMutex.withLock {
+            if (!settings.current().couple.connected) return@withContext NOT_CONNECTED
+            connectionRevision
+        }
+        val schedule = readSchedule() ?: return@withContext "课表已恢复，本次上传已取消"
+        val (config, auth) = cacheMutex.withLock {
+            if (expected != connectionRevision) return@withContext CONNECTION_CHANGED
+            val current = settings.current().couple
+            current to (auth(current) ?: return@withContext NOT_CONNECTED)
+        }
         val body = encodeMine(schedule, config)
         runCatching {
             ensureFolder(auth)
+        }.getOrElse { return@withContext networkMessage(it) }
+        if (cacheMutex.withLock { expected != connectionRevision }) return@withContext CONNECTION_CHANGED
+        runCatching {
             http.newCall(
                 Request.Builder()
                     .url(fileUrl(config.slot))
@@ -289,6 +304,7 @@ class CoupleRepository(
 
     companion object {
         const val NOT_CONNECTED = "还没连接坚果云"
+        private const val CONNECTION_CHANGED = "网盘连接已更改，本次上传已取消"
         const val PARTNER_MISSING = "TA 还没上传课表"
 
         /** 坚果云的 WebDAV 入口。轻屿课表的默认值，两边必须一致。 */
