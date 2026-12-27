@@ -287,6 +287,18 @@ class RemoteScheduleWriterTest {
     }
 
     @Test
+    fun `确认退出后离开页面仍会完成等待中的退出`() = runTest {
+        val accounts = SchoolAccounts(ProviderRegistry(emptyList()), AuthStore(ApplicationProvider.getApplicationContext()), repo)
+        val source = ScheduleSource("school", "school", "教务", SourceType.SCHOOL, authState = AuthState.CONNECTED)
+        repo.upsertSource(source)
+        val page = accounts.withSourceLock(source.id) {
+            launch(start = CoroutineStart.UNDISPATCHED) { accounts.logout(source.id) }.also { it.cancel() }
+        }
+        page.join()
+        assertEquals(AuthState.NOT_CONNECTED, repo.source(source.id)?.authState)
+    }
+
+    @Test
     fun `排队中的诊断不能在账号切换后开始读取`() = runTest {
         val accounts = SchoolAccounts(ProviderRegistry(emptyList()), AuthStore(ApplicationProvider.getApplicationContext()), repo)
         var started = false

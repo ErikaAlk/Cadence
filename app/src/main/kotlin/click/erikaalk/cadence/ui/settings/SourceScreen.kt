@@ -42,6 +42,8 @@ import click.erikaalk.coloroskit.components.CoListItem
 import click.erikaalk.coloroskit.components.CoTrailing
 import click.erikaalk.coloroskit.tokens.CoTokens
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -184,8 +186,9 @@ fun SourceScreen(sourceId: String, onBack: () -> Unit) {
             buttons = listOf(
                 CoDialogButton("取消") {},
                 CoDialogButton("退出登录", CoDialogButtonRole.Danger) {
-                    scope.launch {
+                    scope.launch(start = CoroutineStart.UNDISPATCHED) {
                         graph.accounts.logout(source.id)
+                        coroutineContext.ensureActive()
                         snackBar.show("已退出登录")
                         onBack()
                     }

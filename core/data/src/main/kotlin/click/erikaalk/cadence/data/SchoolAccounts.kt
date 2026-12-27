@@ -121,8 +121,8 @@ class SchoolAccounts(
         }
     }
 
-    suspend fun logout(sourceId: String) = withSourceLock(sourceId) {
-        withContext(NonCancellable) {
+    suspend fun logout(sourceId: String) = withContext(NonCancellable + Dispatchers.IO) {
+        withSourceLock(sourceId) {
             clearCached(sourceId)
             authStore.clear(sourceId)
             repository.setAuthState(sourceId, AuthState.NOT_CONNECTED)
