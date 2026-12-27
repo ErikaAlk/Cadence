@@ -91,7 +91,8 @@ fun CoupleScreen(onBack: () -> Unit) {
         }
     }
 
-    val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+    // 文件选择器按通用 JSON 类型追加扩展名，交换文件需要保留 .mikcb。
+    val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/vnd.mikcb+json")) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         if (graph.sync.running.value.isNotEmpty()) snackBar.show("正在同步教务课表，结束后自动导出文件")
         val app = context.applicationContext
