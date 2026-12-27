@@ -85,6 +85,7 @@ fun SourceScreen(page: SubPage.Source, onBack: () -> Unit) {
     val source = sources.firstOrNull { it.id == sourceId } ?: return
     val connected = source.authState == AuthState.CONNECTED
     val status = sourceSummary(source)
+    val failure = (page.result as? SyncOutcome.Failed)?.takeIf { connected && !syncing }
     val accountLogin by produceState(
         initialValue = graph.registry[source.providerId]?.account != null,
         source.id, source.authState, page.loginRevision,
@@ -107,8 +108,8 @@ fun SourceScreen(page: SubPage.Source, onBack: () -> Unit) {
             Spacer(Modifier.height(CoTokens.List.groupTop))
             CoCardGroup {
                 item(
-                    "立即同步",
-                    summary = status,
+                    if (failure == null) "立即同步" else "重试同步",
+                    summary = if (failure == null) status else "$status\n上次手动同步失败，${describe(failure)}",
                     trailing = if (connected && progress != null) CoTrailing.Status(syncStatus(progress), arrow = false)
                         else CoTrailing.None,
                     enabled = connected && !syncing,
@@ -180,7 +181,7 @@ fun SourceScreen(page: SubPage.Source, onBack: () -> Unit) {
     val result = page.result
     if (result is SyncOutcome.Applied && connected) {
         SyncChangesSheet(result) { page.result = null }
-    } else if (result != null) {
+    } else if (result != null && (result !is SyncOutcome.Failed || !connected)) {
         LaunchedEffect(result) {
             page.result = null
             if (result !is SyncOutcome.Applied) snackBar.show(describe(result))

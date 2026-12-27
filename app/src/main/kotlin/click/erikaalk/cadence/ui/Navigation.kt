@@ -46,6 +46,7 @@ sealed interface SubPage {
 
         internal suspend fun sync(request: suspend (String) -> SyncOutcome) {
             val revision = loginRevision
+            result = null
             val outcome = request(sourceId)
             if (revision == loginRevision) result = outcome
         }
