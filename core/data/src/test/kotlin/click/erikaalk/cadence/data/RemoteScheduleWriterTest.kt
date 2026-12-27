@@ -110,7 +110,7 @@ class RemoteScheduleWriterTest {
     fun `详情页清除操作不能删除之后重新修改的教室`() = runTest {
         val id = importWithOverride()
         val shown = repo.currentSchedule().sessions.single()
-        repo.setOverride(id) { it.copy(location = "B202") }
+        repo.setOverride(shown) { it.copy(location = "B202") }
         assertEquals(false, repo.clearOverride(shown))
         assertEquals("B202", override(id)?.location)
     }
@@ -1819,10 +1819,25 @@ class RemoteScheduleWriterTest {
     }
 
     @Test
+    fun `详情页修改教室或教师时不能写入同编号的新来源或新排课`() = runTest {
+        val id = importWithOverride()
+        val shown = repo.currentSchedule().sessions.single()
+        val course = db.courses().getAll().single()
+        db.courses().update(course.copy(sourceId = "other"))
+        assertEquals(false, repo.setOverride(shown) { it.copy(location = "D404") })
+        db.courses().update(course)
+        val session = db.sessions().getAll().single()
+        db.sessions().update(session.copy(sourceSessionId = "other"))
+        assertEquals(false, repo.setOverride(shown) { it.copy(teacher = "周老师") })
+        assertEquals(overriddenAt503(id), override(id))
+    }
+
+    @Test
     fun `详情先后保存教室和教师保留两项修改`() = runTest {
         val id = importWithOverride()
-        repo.setOverride(id) { it.copy(location = "D404") }
-        repo.setOverride(id) { it.copy(teacher = "周老师") }
+        val shown = repo.currentSchedule().sessions.single()
+        repo.setOverride(shown) { it.copy(location = "D404") }
+        repo.setOverride(shown) { it.copy(teacher = "周老师") }
         assertEquals("D404", shownLocation())
         assertEquals("周老师", override(id)?.teacher)
     }

@@ -110,8 +110,8 @@ class CadenceGraph(private val app: Application) {
     fun setCourseDisplayName(course: Course, name: String?) = changeCourse { repository.setDisplayName(course, name) }
 
     /** 改本地覆盖（课程详情）。提醒的标题、小组件上都有教室，课表显示的值一变就要走后处理链。 */
-    fun setOverride(sessionId: String, edit: (SessionOverride) -> SessionOverride) =
-        changeCourse { repository.setOverride(sessionId, edit) }
+    fun setOverride(shown: EffectiveSession, edit: (SessionOverride) -> SessionOverride) =
+        changeCourse { repository.setOverride(shown, edit) }
 
     fun clearOverride(shown: EffectiveSession) = changeCourse { repository.clearOverride(shown) }
 

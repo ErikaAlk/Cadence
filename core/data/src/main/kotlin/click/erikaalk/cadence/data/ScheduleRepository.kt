@@ -154,9 +154,12 @@ class ScheduleRepository(
     suspend fun setHidden(shown: Course, hidden: Boolean) =
         updateCourse(shown) { it.copy(hidden = hidden) }
 
+    private suspend fun currentCourse(shown: Course) = db.courses().byId(shown.id)?.takeIf {
+        it.sourceId == shown.sourceId && it.sourceCourseId == shown.sourceCourseId
+    }
+
     private suspend fun updateCourse(shown: Course, transform: (Course) -> Course) = db.withTransaction {
-        val current = db.courses().byId(shown.id)?.toModel() ?: return@withTransaction false
-        if (current.sourceId != shown.sourceId || current.sourceCourseId != shown.sourceCourseId) return@withTransaction false
+        val current = currentCourse(shown)?.toModel() ?: return@withTransaction false
         val updated = transform(current)
         if (updated == current) return@withTransaction false
         db.courses().update(updated.copy(updatedAt = Instant.now()).toEntity())
@@ -170,10 +173,18 @@ class ScheduleRepository(
      * 存用户改过的覆盖。改了的那几项顺手记下教务现在的值（[OverrideConflicts.stamp]），
      * 之后教务再改那一项才算冲突。这节课已经被同步删掉了就什么都不做。
      */
-    suspend fun setOverride(override: SessionOverride) = setOverride(override.sessionId) { override }
+    internal suspend fun setOverride(override: SessionOverride) = setOverride(override.sessionId, null) { override }
 
-    suspend fun setOverride(sessionId: String, edit: (SessionOverride) -> SessionOverride) = db.withTransaction {
+    suspend fun setOverride(shown: EffectiveSession, edit: (SessionOverride) -> SessionOverride) =
+        setOverride(shown.id, shown, edit)
+
+    private suspend fun setOverride(
+        sessionId: String, shown: EffectiveSession?, edit: (SessionOverride) -> SessionOverride,
+    ) = db.withTransaction {
         val remote = db.sessions().byId(sessionId)?.toModel() ?: return@withTransaction false
+        if (shown != null && (remote.courseId != shown.course.id ||
+                remote.sourceSessionId != shown.session.sourceSessionId || currentCourse(shown.course) == null)
+        ) return@withTransaction false
         val previous = db.overrides().bySession(sessionId)?.toModel()
         val override = edit(previous ?: SessionOverride(sessionId))
         require(override.sessionId == sessionId)
@@ -192,10 +203,7 @@ class ScheduleRepository(
         val expected = shown.override ?: return@withTransaction false
         if (db.overrides().bySession(shown.id)?.toModel() != expected) return@withTransaction false
         if (db.sessions().byId(shown.id)?.toModel() != shown.session) return@withTransaction false
-        val course = db.courses().byId(shown.session.courseId) ?: return@withTransaction false
-        if (course.sourceId != shown.course.sourceId || course.sourceCourseId != shown.course.sourceCourseId) {
-            return@withTransaction false
-        }
+        if (shown.session.courseId != shown.course.id || currentCourse(shown.course) == null) return@withTransaction false
         db.overrides().delete(shown.id) > 0
     }
 

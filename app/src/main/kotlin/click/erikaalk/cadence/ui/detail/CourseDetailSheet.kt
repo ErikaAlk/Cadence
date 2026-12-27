@@ -70,7 +70,7 @@ fun CourseDetailSheet(
     val colors = cadenceColors
 
     val course = session.course
-    var editing by rememberSaveable(session.id, course.id, course.sourceId, course.sourceCourseId) {
+    var editing by rememberSaveable(session.id, session.session.sourceSessionId, course.id, course.sourceId, course.sourceCourseId) {
         mutableStateOf<EditTarget?>(null)
     }
     val arrangements = remember(schedule, course.id, course.isManual) {
@@ -224,10 +224,10 @@ fun CourseDetailSheet(
                 when (target) {
                     EditTarget.DisplayName -> graph.setCourseDisplayName(course, value)
                     EditTarget.Note -> graph.scope.launch { graph.repository.setNote(course, value) }
-                    EditTarget.OverrideLocation -> graph.setOverride(session.id) { current ->
+                    EditTarget.OverrideLocation -> graph.setOverride(session) { current ->
                         current.copy(location = value.takeIf { it.isNotBlank() })
                     }
-                    EditTarget.OverrideTeacher -> graph.setOverride(session.id) { current ->
+                    EditTarget.OverrideTeacher -> graph.setOverride(session) { current ->
                         current.copy(teacher = value.takeIf { it.isNotBlank() })
                     }
                     EditTarget.Color -> Unit
