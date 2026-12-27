@@ -547,7 +547,10 @@ object LzuScheduleParser {
 
             when {
                 weekLine -> {
-                    val parsed = parseWeeks(if (paired) line + lines[index++] else line)
+                    val start = index - 1
+                    if (paired) index++
+                    index = afterExclusions(lines, index)
+                    val parsed = parseWeeks(if (index == start + 1) line else lines.subList(start, index).joinToString(""))
                     if (parsed.isEmpty) return null
                     weeks = (weeks ?: WeekSet.EMPTY) + parsed
                 }
@@ -560,6 +563,12 @@ object LzuScheduleParser {
         }
         flush()
         return entries
+    }
+
+    private fun afterExclusions(lines: List<String>, start: Int): Int {
+        var index = start
+        while (index < lines.size && EXCLUDED_WEEKS.matches(lines[index])) index++
+        return index
     }
 
     private fun followedBySchedule(lines: List<String>, index: Int): Boolean {
@@ -576,7 +585,7 @@ object LzuScheduleParser {
             isWeeks(week) -> weekIndex + 1
             else -> return false
         }
-        return lines.getOrNull(roomIndex)?.let(::isLocation) == true
+        return lines.getOrNull(afterExclusions(lines, roomIndex))?.let(::isLocation) == true
     }
 
     private val WEEK_MODIFIERS = setOf("单周", "双周", "全周")
