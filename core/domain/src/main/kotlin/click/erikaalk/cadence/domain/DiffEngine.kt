@@ -295,9 +295,17 @@ object DiffEngine {
         val restore = groups.filterTo(hashSetOf()) { group -> group.any { it in matching } }
         // 若修改所在的时段仍完整存在，只按周次切分，其他周沿用已经合并的排课。
         val splitWeeks = mutableMapOf<NormalizedSession, List<WeekSet>>()
+        val extended = mutableMapOf<List<NormalizedSession>, List<NormalizedSession>>()
         val mergedGroups = sessions.filter { it.beforeWeekMerge in restore }.groupBy { it.beforeWeekMerge }
         groups@ for ((group, merged) in mergedGroups) {
             if (merged.size < 2) continue
+            val protected = group.filter { it in matching }
+            if (protected.all { it.originalPeriods.isEmpty() && matching[it] == listOf(it.weeks) }) {
+                // 原时段完整存在时，延长课时只增加尚未安排的部分。
+                val remaining = protected.fold(merged) { slots, part -> slots.flatMap { it.excluding(part) } }
+                extended[group] = protected + remaining
+                continue
+            }
             val targets = mutableMapOf<NormalizedSession, MutableList<WeekSet>>()
             for (part in group) {
                 val ranges = matching[part] ?: continue
@@ -318,7 +326,7 @@ object DiffEngine {
             when {
                 remote in splitWeeks -> restoreWeekRanges(listOf(remote), splitWeeks.getValue(remote))
                 group !in restore -> listOf(remote)
-                restored.add(group) -> group.groupBy { it.startPeriod to it.endPeriod }.values.flatMap { slot ->
+                restored.add(group) -> extended[group] ?: group.groupBy { it.startPeriod to it.endPeriod }.values.flatMap { slot ->
                     if (slot.size == 1) slot else restoreWeekRanges(slot, slot.flatMap { matching[it].orEmpty() })
                 }
                 else -> emptyList()
@@ -338,6 +346,17 @@ object DiffEngine {
                 remote.copy(startPeriod = range.first, endPeriod = range.last, originalPeriods = emptyList())
             }
         })
+    }
+
+    private fun NormalizedSession.excluding(part: NormalizedSession): List<NormalizedSession> {
+        val shared = weeks intersect part.weeks
+        if (shared.isEmpty || part.endPeriod < startPeriod || part.startPeriod > endPeriod) return listOf(this)
+        return buildList {
+            val otherWeeks = weeks - shared
+            if (otherWeeks.isNotEmpty) add(copy(weeks = otherWeeks))
+            if (startPeriod < part.startPeriod) add(copy(endPeriod = part.startPeriod - 1, weeks = shared))
+            if (endPeriod > part.endPeriod) add(copy(startPeriod = part.endPeriod + 1, weeks = shared))
+        }
     }
 
     /** 个人修改可能覆盖多个教务周段。新增周段时，保留原来一起修改的完整范围。 */
