@@ -5,12 +5,22 @@ import click.erikaalk.cadence.model.AuthState
 import click.erikaalk.cadence.model.ScheduleSource
 import click.erikaalk.cadence.model.SourceType
 import click.erikaalk.cadence.provider.ProviderError
+import click.erikaalk.cadence.provider.CampusWalletSnapshot
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PaymentCodeVisibilityTest {
+    @Test
+    fun `余额只在更新时间之后的一分钟内复用`() {
+        val snapshot = CampusWalletSnapshot(emptyList(), 100_000L)
+        assertTrue(snapshot.isRecent(100_000L))
+        assertTrue(snapshot.isRecent(159_999L))
+        assertFalse(snapshot.isRecent(160_000L))
+        assertFalse(snapshot.isRecent(99_999L))
+    }
+
     @Test
     fun `获取付款码区分请求超时和访问过频并隐藏网络细节`() {
         val timeout = cardError(ProviderError.Network("private", timedOut = true))

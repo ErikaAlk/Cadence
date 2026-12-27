@@ -47,6 +47,8 @@ import java.time.Instant
 internal fun shouldOpenPaymentCode(sourceId: String?, enabled: Boolean, started: Boolean, handled: Boolean) =
     sourceId != null && enabled && started && !handled
 
+internal fun CampusWalletSnapshot.isRecent(now: Long) = now - updatedAt in 0L until 60_000L
+
 @Composable
 fun CampusCardScreen(
     sourceId: String?,
@@ -82,7 +84,7 @@ fun CampusCardScreen(
     }
     LaunchedEffect(sourceId, refresh) {
         val source = sourceId ?: return@LaunchedEffect
-        if (refresh == 0 && snapshot?.let { System.currentTimeMillis() - it.updatedAt < 60_000 } == true) return@LaunchedEffect
+        if (refresh == 0 && snapshot?.isRecent(System.currentTimeMillis()) == true) return@LaunchedEffect
         walletBusy = true
         walletError = null
         when (val result = graph.accounts.wallets(source)) {
