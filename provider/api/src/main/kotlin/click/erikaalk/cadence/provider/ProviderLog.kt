@@ -109,7 +109,7 @@ object ProviderLog {
 
     private val REDACTIONS: List<Pair<Regex, String>> = listOf(
         // 认证头可能含空格和多个 Cookie，敏感字段之后隐藏到行尾。
-        Regex("""(?i)(?<![A-Z0-9_])(JSESSIONID|SESSION|(?:MOBILE[_-]?)?(?:(?:LOGIN|GATEWAY|ACCESS|REFRESH)[_-]?)?TOKEN|TICKET|Authorization|Cookie|Set-Cookie|password|pwd|密码|令牌)["']?[\p{Zs}\t]*[:：=＝][^\r\n]*""")
+        Regex("""(?i)(?<![A-Z0-9_])(JSESSIONID|SESSION(?:[_-]?ID)?|(?:MOBILE[_-]?)?(?:(?:LOGIN|GATEWAY|ACCESS|REFRESH)[_-]?)?TOKEN|(?:SERVICE[_-]?)?TICKET|ST|SIGN(?:ATURE)?|Authorization|Cookie|Set-Cookie|password|pwd|密码|令牌|签名|票据)["']?[\p{Zs}\t]*[:：=＝][^\r\n]*""")
             to "$1=<redacted>",
         // 瑞数下发的那种随机名长 cookie
         Regex("""\b[A-Za-z0-9]{8,}=[A-Za-z0-9_\-]{40,}""") to "<redacted>",

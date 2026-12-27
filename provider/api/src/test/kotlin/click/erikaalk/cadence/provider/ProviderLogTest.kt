@@ -95,6 +95,13 @@ class ProviderLogTest {
             "mobile_gateway_token＝$secret",
             "学校账号密码：$secret",
             "会话;jsessionid=$secret",
+            "表单 St=$secret",
+            "Sign=$secret",
+            """{"service_ticket":"$secret"}""",
+            "sessionId=$secret",
+            "session_id=$secret",
+            "请求签名：$secret",
+            "登录票据：$secret",
         )
         for (message in messages) {
             val record = ProviderLog.capture { ProviderLog.d("教务", "$message\n读取课表完成") }.second.single()
