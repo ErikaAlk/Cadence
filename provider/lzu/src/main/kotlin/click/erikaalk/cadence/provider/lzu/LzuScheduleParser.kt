@@ -143,9 +143,11 @@ object LzuScheduleParser {
                 }
             }
             val merged = byWeek.values.flatMap { mergePeriods(it, combineOverlaps = true) }
+            // 同时段可能已经合并了多个周段，个人修改需要匹配最初的分段。
+            val original = group.flatMap { it.beforeWeekMerge.ifEmpty { listOf(it) } }
             group.forEach { replacements[it] = emptyList() }
             replacements[group.first()] = mergeSameSlot(merged).map {
-                it.copy(originalPeriods = emptyList(), beforeWeekMerge = group)
+                it.copy(originalPeriods = emptyList(), beforeWeekMerge = original)
             }
         }
         return if (replacements.isEmpty()) sessions else sessions.flatMap { replacements[it] ?: listOf(it) }

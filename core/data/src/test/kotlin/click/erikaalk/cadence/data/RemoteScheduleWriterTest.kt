@@ -278,6 +278,29 @@ class RemoteScheduleWriterTest {
     }
 
     @Test
+    fun `仅第二周延长课时时第三四周的个人教室仍只作用于原周段`() = runTest {
+        val first = monday.copy(sourceSessionId = null, startPeriod = 1, endPeriod = 2, weeks = WeekSet.of(1, 2))
+        val later = first.copy(weeks = WeekSet.of(3, 4))
+        val extra = first.copy(startPeriod = 2, endPeriod = 3, weeks = WeekSet.of(2))
+        sync(first, later.copy(location = "B201"))
+        val id = db.sessions().getAll().single { it.location == "B201" }.id
+        repo.setOverride(SessionOverride(id, location = "C303"))
+        val parts = listOf(first, later, extra)
+        val incoming = remote(
+            first.copy(weeks = WeekSet.of(1, 3, 4), beforeWeekMerge = parts),
+            extra.copy(startPeriod = 1, beforeWeekMerge = parts),
+        )
+        val outcome = writer.commit(incoming) as SyncOutcome.Applied
+        assertEquals(id, outcome.conflicts.single().sessionId)
+        assertEquals(later.weeks, db.sessions().byId(id)!!.toModel().weeks)
+        assertEquals("C303", override(id)?.location)
+        assertEquals(SyncOutcome.NoChanges, writer.commit(incoming))
+        repo.clearOverride(id)
+        writer.commit(incoming)
+        assertEquals(2, db.sessions().getAll().size)
+    }
+
+    @Test
     fun `跨周重叠课程保留个人修改对应的原周次`() = runTest {
         val full = monday.copy(sourceSessionId = null, startPeriod = 1)
         val second = full.copy(startPeriod = 2, endPeriod = 2, weeks = WeekSet.of(2))
