@@ -39,8 +39,16 @@ class LzuScheduleParserTest {
 
     @Test
     fun `课表尾注不参与节次计算`() {
-        val withNote = gridHtml.replace("</table>", "<tr><td colspan='8'>说明</td></tr><tfoot><tr><td>备注</td></tr></tfoot></table>")
+        val withNote = gridHtml.replace("</table>", "<tr><td colspan='8'>说明：第5-6节请提前到场</td></tr><tfoot><tr><td>备注</td></tr></tfoot></table>")
         assertEquals(parsed(gridHtml), parsed(withNote))
+    }
+
+    @Test
+    fun `整行只有节次且缺少所有星期时保留原课表`() {
+        for (label in listOf("第5-6节", "第五节 14:00-14:45", "5-6")) {
+            val damaged = gridHtml.replace("</table>", "<tr><td colspan='8'>$label</td></tr></table>")
+            assertTrue(label, LzuScheduleParser.parse(damaged) is LzuScheduleParser.Outcome.NotASchedule)
+        }
     }
 
     @Test

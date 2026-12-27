@@ -446,8 +446,13 @@ object LzuScheduleParser {
             if (row.parent()?.normalName() == "tfoot") continue
             val cells = directCells(row)
             // 空行和整行说明也占用表格行，不能让上面的跨行单元格延伸到后面的课程。
-            if (cells.isEmpty() || (cells.singleOrNull()?.attr("colspan")?.trim()?.toIntOrNull() ?: 1) > lastDayColumn) {
+            val fullRow = cells.singleOrNull()?.takeIf { (it.attr("colspan").trim().toIntOrNull() ?: 1) > lastDayColumn }
+            if (cells.isEmpty() || fullRow != null) {
                 if (occupied.values.any { it > 0 }) return null
+                if (fullRow != null) {
+                    val label = fullRow.text().replace(CLOCK_SPAN, " ").trim()
+                    if (PERIOD_TOKEN.matches(label) || PERIOD_RANGE.matches(label.removePrefix("第").trimStart())) return null
+                }
                 continue
             }
 
