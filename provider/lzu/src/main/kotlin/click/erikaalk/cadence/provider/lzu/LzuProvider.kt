@@ -143,6 +143,8 @@ class LzuProvider(
         private val visited = mutableSetOf<String>()
         private var requested = 0
         private val current = ArrayDeque<String>()
+        private val currentMenu = ArrayDeque<String>()
+        private val currentStructure = ArrayDeque<String>()
         private var readingCurrent = false
         private val timetable = ArrayDeque<String>()
         private val menu = ArrayDeque<String>()
@@ -156,7 +158,8 @@ class LzuProvider(
             while (requested < MAX_PAGES) {
                 // 前面的直达链接或菜单连续失效时，仍给本学期入口及其个人课表留出请求次数。
                 val reserve = MAX_PAGES - requested <= terms.size + 1
-                val priority = if (reserve && terms.isNotEmpty()) terms.removeFirst() else current.removeFirstOrNull()
+                val priority = if (reserve && terms.isNotEmpty()) terms.removeFirst()
+                    else current.removeFirstOrNull() ?: currentMenu.removeFirstOrNull() ?: currentStructure.removeFirstOrNull()
                 val url = if (requested == 0) LzuEndpoints.HOME else priority
                     ?: timetable.removeFirstOrNull()
                     ?: menu.removeFirstOrNull()
@@ -180,8 +183,8 @@ class LzuProvider(
             if (readingCurrent) {
                 // 本学期入口可能先打开子菜单或框架，继续沿用该学期的优先级。
                 current.addAll(0, found.current + found.timetable)
-                current += found.menu
-                current += found.structure
+                currentMenu += found.menu
+                currentStructure += found.structure
                 return
             }
             current += found.current

@@ -257,6 +257,23 @@ class TimetableUrlsTest {
     }
 
     @Test
+    fun `本学期框架里的个人课表菜单优先于剩余框架`() {
+        val links = LzuProvider().ScheduleLinks()
+        fun follow(url: String, html: String) =
+            links.follow(LzuHttp.Page(url, html), org.jsoup.Jsoup.parse(html, url))
+        val menu = LzuEndpoints.BASE + "/academic/current.do"
+        val nav = LzuEndpoints.BASE + "/academic/nav.do"
+        val personal = LzuEndpoints.BASE + "/academic/my.do"
+        follow(checkNotNull(links.next()), """<a href="$menu">本学期课表</a>""")
+        assertEquals(menu, links.next())
+        follow(menu, """<iframe src="$nav"></iframe><iframe src="/academic/news.do"></iframe>""")
+        assertEquals(nav, links.next())
+        follow(nav, """<a href="$personal">个人课表</a>""")
+        assertEquals(personal, links.next())
+        assertEquals(LzuEndpoints.BASE + "/academic/news.do", links.next())
+    }
+
+    @Test
     fun `本学期菜单的子页面和框架继续优先查找个人课表`() {
         val path = LzuEndpoints.TIMETABLE_PATH
         val detail = LzuEndpoints.BASE + "/academic/detail.do?termid=2"
