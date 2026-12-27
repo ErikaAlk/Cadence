@@ -51,30 +51,31 @@ object LzuScheduleParser {
 
         val personal = doc.select("table#timetable")
         if (personal.size > 1) return Outcome.NotASchedule("页面包含多张个人课表", tableFound = true)
-        val table = personal.singleOrNull() ?: run {
+        val table = personal.singleOrNull()?.let(::ScheduleTable) ?: run {
             val candidates = doc.select("table").asSequence()
-                .filter { countDayHeaders(it) >= MIN_DAY_COLUMNS && hasPeriodColumn(it) }
+                .map(::ScheduleTable)
+                .filter { it.dayColumns.size >= MIN_DAY_COLUMNS && it.hasPeriodColumn() }
                 .take(2).toList()
             if (candidates.isEmpty()) return Outcome.NotASchedule("页面里没有找到含星期和节次的课表表格")
             if (candidates.size > 1) return Outcome.NotASchedule("页面包含多张课表，无法确定个人课表", tableFound = true)
             candidates.single()
         }
 
-        val headers = headerRowOf(table)?.let(::directCells).orEmpty()
+        val headers = table.headers
         if (headers.any { it.hasMergedSpan("colspan") || it.hasMergedSpan("rowspan") }) {
             return Outcome.NotASchedule("课表表头跨越多行或多列，无法确定上课日期", tableFound = true)
         }
-        val dayColumns = readDayColumns(headers)
+        val dayColumns = table.dayColumns
         if (dayColumns.size < MIN_DAY_COLUMNS || dayColumns.values.toSet().size != dayColumns.size ||
             dayColumns.keys.first() > 1 || dayColumns.keys.first() + dayColumns.size != headers.size
         ) {
             return Outcome.NotASchedule("课表星期列缺失或重复", tableFound = true)
         }
-        if (personal.isNotEmpty() && !hasPeriodColumn(table)) {
+        if (personal.isNotEmpty() && !table.hasPeriodColumn()) {
             return Outcome.NotASchedule("个人课表缺少节次列", tableFound = true)
         }
 
-        val cells = readGrid(table, dayColumns)
+        val cells = readGrid(table.rows, dayColumns)
             ?: return Outcome.NotASchedule("课表缺少有效节次行或星期列不完整", tableFound = true)
         if (cells.isEmpty()) return Outcome.NoCourses
 
@@ -319,25 +320,27 @@ object LzuScheduleParser {
         return Outcome.NotASchedule("落到了登录页，会话可能已失效", loginRequired = confirmed)
     }
 
+    private class ScheduleTable(table: Element) {
+        private val allRows = directRows(table)
+        val headers = allRows.firstOrNull()?.let(::directCells).orEmpty()
+        val dayColumns = readDayColumns(headers)
+        val rows = if (allRows.isEmpty()) emptyList() else allRows.subList(1, allRows.size)
+        val personal = table.id() == "timetable"
+    }
+
     // 日历也有完整的星期表头。识别出节次列后，才能把空白单元格解释为没有课程。
-    private fun hasPeriodColumn(table: Element): Boolean {
-        val rows = directRows(table)
-        val header = directCells(rows.first()).first().text()
-        if (dayOf(header) != null) return false
+    private fun ScheduleTable.hasPeriodColumn(): Boolean {
+        if (0 in dayColumns) return false
+        val header = headers.first().text()
         val labeled = header.contains("节次") || header.contains("课节") ||
-            (header.isBlank() && table.id() == "timetable")
-        return rows.drop(1).any { row ->
+            (header.isBlank() && personal)
+        return rows.any { row ->
             if (row.parent()?.normalName() == "tfoot") return@any false
             val label = directCells(row).firstOrNull()?.text()?.trim() ?: return@any false
             PERIOD_TOKEN.containsMatchIn(label) ||
                 ((labeled || CLOCK.containsMatchIn(label)) && parsePeriods(label) != null)
         }
     }
-
-    private fun countDayHeaders(table: Element): Int =
-        headerRowOf(table)?.let { row -> directCells(row).count { dayOf(it.text()) != null } } ?: 0
-
-    private fun headerRowOf(table: Element): Element? = directRows(table).firstOrNull()
 
     /**
      * 只要这张表**自己的**行，不要嵌套表格里的。
@@ -408,8 +411,7 @@ object LzuScheduleParser {
      * 按 rowspan 还原成虚拟网格。occupied[列] = 还要被上面那个格子占几行，
      * 否则跨小节的课会把它右边的列整体错位一格。
      */
-    private fun readGrid(table: Element, dayColumns: Map<Int, DayOfWeek>): List<GridCell>? {
-        val rows = directRows(table).drop(1)
+    private fun readGrid(rows: List<Element>, dayColumns: Map<Int, DayOfWeek>): List<GridCell>? {
         val out = mutableListOf<GridCell>()
         val occupied = HashMap<Int, Int>()
         val spanning = HashMap<Int, Int>()
