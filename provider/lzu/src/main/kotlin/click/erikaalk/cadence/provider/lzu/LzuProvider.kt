@@ -34,9 +34,9 @@ class LzuProvider(
 ) : SchoolProvider {
 
     private val web by lazy { http ?: LzuHttp() }
-    private val mobile = LzuMobile()
-    override val account: AccountAdapter = mobile
-    override val campusCard: CampusCardAdapter = LzuCampusCard(mobile)
+    private val mobile by lazy { LzuMobile() }
+    override val account: AccountAdapter get() = mobile
+    override val campusCard: CampusCardAdapter by lazy { LzuCampusCard(mobile) }
 
     override val metadata = ProviderMetadata(
         providerId = PROVIDER_ID,
