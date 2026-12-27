@@ -99,7 +99,7 @@ class LzuMobile : AccountAdapter {
             load: suspend (Int) -> ProviderResult<JsonObject>,
         ): ProviderResult<NormalizedSchedule> = coroutineScope {
             require(totalWeeks in 1..WeekSet.MAX_WEEK)
-            val semester = SemesterRows()
+            val semester = SemesterRows(totalWeeks)
             onProgress?.invoke(0, totalWeeks)
             // 按返回顺序校验，避免较慢的请求阻塞同批错误。合并仍按周次排序。
             for (batch in (1..totalWeeks).chunked(WEEKS_PER_BATCH)) {
@@ -110,7 +110,7 @@ class LzuMobile : AccountAdapter {
                         for ((number, task) in pending) task.onAwait { number to it }
                     }
                     pending.remove(week)
-                    val current = SemesterRows()
+                    val current = SemesterRows(totalWeeks)
                     val parsed = when (response) {
                         is ProviderResult.Failure -> response
                         is ProviderResult.Success -> when (val rows = scheduleResponse(response.value)) {
@@ -159,7 +159,7 @@ class LzuMobile : AccountAdapter {
 
     }
 
-    internal class SemesterRows {
+    internal class SemesterRows(private val totalWeeks: Int = WeekSet.MAX_WEEK) {
         private val byName = linkedMapOf<String, MutableSet<NormalizedSession>>()
 
         fun merge(other: SemesterRows) {
@@ -181,6 +181,7 @@ class LzuMobile : AccountAdapter {
                 for (part in weekText.split(',')) {
                     val week = part.trim().toIntOrNull() ?: return mobileParseFailure("课程周次格式无效")
                     if (week !in 1..WeekSet.MAX_WEEK) return mobileParseFailure("课程周次超出支持范围")
+                    if (week > totalWeeks) return mobileParseFailure("第 ${week} 周超出学校校历的 ${totalWeeks} 周")
                     weeks += week
                 }
                 val day = row.intOrNull("skxql") ?: return mobileParseFailure("课程星期为空或格式无效")

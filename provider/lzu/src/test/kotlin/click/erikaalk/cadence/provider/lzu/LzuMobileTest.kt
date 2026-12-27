@@ -28,7 +28,7 @@ class LzuMobileTest {
         }
     }
 
-    @Test fun `传输层拒绝截断和空白响应并读取完整文档`() = runBlocking {
+    @Test fun `校验传输完整性和多周课表的并发读取`() = runBlocking<Unit> {
         val input = Files.createTempFile(Files.createDirectories(Path.of("build", "transport-input")), "body", ".txt")
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         server.createContext("/body.txt") { exchange ->
@@ -93,6 +93,9 @@ class LzuMobileTest {
             val waiting = kotlinx.coroutines.CompletableDeferred<Unit>()
             val failed = kotlinx.coroutines.withTimeoutOrNull(2_000) { readWeeks(waiting) }
             assertTrue(failed is ProviderResult.Failure)
+            Files.writeString(input, """{"code":1,"data":[{"kcmc":"通信原理","jc":"11000000000000","skxql":"2","week":"1,21"}]}""")
+            val outside = assertIs<ProviderResult.Failure>(readWeeks())
+            assertIs<ProviderError.ParseFailed>(outside.error)
         } finally {
             server.stop(0)
             Files.delete(input)
