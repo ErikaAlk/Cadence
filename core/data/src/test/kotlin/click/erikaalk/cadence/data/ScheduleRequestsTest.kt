@@ -16,7 +16,7 @@ class ScheduleRequestsTest {
         val requests = ScheduleRequests(this)
         val gate = CompletableDeferred<SyncOutcome>()
         val first = requests.start("school", 1, 2, gate::await)
-        val queued = requests.onOpen(2)
+        val queued = checkNotNull(requests.onOpen(2))
         val otherRestore = requests.onOpen(3)
         val failure = SyncOutcome.Failed(ProviderError.Server(503, scheduleWeek = 19))
         gate.complete(failure)
@@ -25,8 +25,8 @@ class ScheduleRequestsTest {
         assertSame(failure, queued("school", 1)?.await())
         assertEquals(null, queued("school", 2))
         assertEquals(null, queued("other", 1))
-        assertEquals(null, otherRestore("school", 1))
-        assertEquals(null, requests.onOpen(2)("school", 1))
+        assertEquals(null, otherRestore)
+        assertEquals(null, requests.onOpen(2))
         assertNotSame(first, requests.start("school", 1, 2, gate::await))
     }
 

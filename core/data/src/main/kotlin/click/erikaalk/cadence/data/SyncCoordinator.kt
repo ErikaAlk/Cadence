@@ -95,11 +95,13 @@ internal class ScheduleRequests(private val scope: CoroutineScope) {
     private val sources = MutableStateFlow<Map<String, ScheduleProgress>>(emptyMap())
     val running = sources.asStateFlow()
 
-    fun onOpen(restoreRevision: Long): (String, Long) -> Deferred<SyncOutcome?>? {
+    fun onOpen(restoreRevision: Long): ((String, Long) -> Deferred<SyncOutcome?>?)? {
         // 等到前台任务出队时，当前请求可能已经结束并从 tasks 移除。
         val active = synchronized(tasks) {
+            if (tasks.isEmpty()) return null
             tasks.filter { (key, task) -> key.restoreRevision == restoreRevision && !task.isCompleted }
         }
+        if (active.isEmpty()) return null
         return { source, revision -> active[Key(source, revision, restoreRevision)] }
     }
 
@@ -228,7 +230,7 @@ class SyncCoordinator(
     fun foregroundRead(openedAt: Long): suspend (ScheduleSource) -> SyncOutcome {
         val active = requests.onOpen(openedAt)
         return { source ->
-            val pending = active(source.id, accounts.revision(source.id))
+            val pending = active?.invoke(source.id, accounts.revision(source.id))
             // 上一轮若因节流跳过读取，仍按最新来源状态检查一次。
             pending?.await() ?: syncOnOpen(source, openedAt)
         }
