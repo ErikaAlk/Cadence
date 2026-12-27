@@ -512,6 +512,21 @@ class ScheduleBackupTest {
     }
 
     @Test
+    fun `断开网盘后迟到的验证不能恢复旧连接`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val settings = SettingsStore(context)
+        val couple = CoupleRepository(context, settings, AuthStore(context))
+        settings.setCoupleAccount("原账号", 2, "课表")
+        val expected = couple.connectionRevision
+        couple.disconnect()
+        val disconnected = couple.connectionRevision
+        assertEquals("网盘连接已更改，本次验证已取消",
+            couple.saveConnection(expected, "原账号", java.util.UUID.randomUUID().toString(), 1, "课表"))
+        assertEquals(disconnected, couple.connectionRevision)
+        assertEquals(false, settings.current().couple.connected)
+    }
+
+    @Test
     fun `确认断开后离开页面也会清除网盘连接设置`() = runTest {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         val settings = SettingsStore(context)

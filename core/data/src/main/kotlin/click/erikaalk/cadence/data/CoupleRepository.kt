@@ -100,9 +100,10 @@ class CoupleRepository(
      * 试一次再存。存了才发现密码不对的话，用户看到的是"已连接"却永远同步失败。
      * 返回 null 表示成功，否则是给用户看的那句话。
      */
-    suspend fun connect(user: String, password: String, slot: Int, myName: String): String? =
-        withContext(Dispatchers.IO) {
-            require(slot in 1..2) { "请选择 1 号或 2 号槽位" }
+    suspend fun connect(user: String, password: String, slot: Int, myName: String): String? {
+        require(slot in 1..2) { "请选择 1 号或 2 号槽位" }
+        val expected = connectionRevision
+        return withContext(Dispatchers.IO) {
             val auth = Credentials.basic(user.trim(), password)
             val probe = runCatching {
                 // PROPFIND 而不是 GET：网盘根目录多半不给 GET，但一定给 PROPFIND
@@ -118,13 +119,22 @@ class CoupleRepository(
 
             connectionFailure(probe)?.let { return@withContext it }
 
-            cacheMutex.withLock {
-                advanceConnection()
-                authStore.putSecret(SECRET_KEY, password)
-                settings.setCoupleAccount(user.trim(), slot, myName.trim())
-            }
-            null
+            saveConnection(expected, user, password, slot, myName)
         }
+    }
+
+    internal suspend fun saveConnection(
+        expected: Long, user: String, password: String, slot: Int, myName: String,
+    ): String? = cacheMutex.withLock {
+        currentCoroutineContext().ensureActive()
+        if (expected != connectionRevision) return@withLock "网盘连接已更改，本次验证已取消"
+        withContext(NonCancellable) {
+            advanceConnection()
+            authStore.putSecret(SECRET_KEY, password)
+            settings.setCoupleAccount(user.trim(), slot, myName.trim())
+        }
+        null
+    }
 
     /** 只断网盘。TA 的课表留着——课表页上那些块不该因为换个网盘账号就消失。 */
     suspend fun disconnect() = withContext(Dispatchers.IO + NonCancellable) {
