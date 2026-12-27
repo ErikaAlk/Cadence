@@ -221,7 +221,8 @@ class LzuMobile : AccountAdapter {
     }
 }
 
-internal fun String.isUsableToken() = isNotBlank() && this != "null" && all { it in ' '..'~' }
+internal fun String.isUsableToken() =
+    isNotBlank() && !trim().equals("null", ignoreCase = true) && all { it in ' '..'~' }
 internal fun JsonObject.requiredText(key: String) =
     (get(key) as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() && it != "null" }
 internal fun JsonObject.nonBlankText(key: String): String? = (get(key) as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }

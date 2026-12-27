@@ -158,6 +158,8 @@ class LzuMobileTest {
             """{"login_token":false,"gateway_token":"ok"}""",
             """{"login_token":"ok","gateway_token":"abc\n"}""",
             """{"login_token":"ok","gateway_token":"null"}""",
+            """{"login_token":" NULL ","gateway_token":"ok"}""",
+            """{"login_token":"ok","gateway_token":"Null"}""",
         )) {
             val result = LzuMobile.loginResponse(Json.parseToJsonElement("""{"code":1,"data":$data}""").jsonObject)
             assertIs<click.erikaalk.cadence.provider.ProviderResult.Failure>(result)
