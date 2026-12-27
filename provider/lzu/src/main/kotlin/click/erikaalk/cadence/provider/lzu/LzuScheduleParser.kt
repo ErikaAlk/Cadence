@@ -278,22 +278,24 @@ object LzuScheduleParser {
         // 已按星期排序，每天只有一次课时无需检查连排或跨周重叠。
         if ((1 until sorted.size).none { sorted[it - 1].dayOfWeek == sorted[it].dayOfWeek }) return sorted
         // 先还原各自的连排时段，重叠时保留这些边界，供同步匹配已有的个人修改。
-        val contiguous = mergePeriods(sorted, combineOverlaps = false)
-        return mergeAcrossWeeks(mergePeriods(contiguous, combineOverlaps = true))
+        return mergeAcrossWeeks(mergePeriods(sorted, combineOverlaps = false))
     }
 
     private fun mergePeriods(sorted: List<NormalizedSession>, combineOverlaps: Boolean): List<NormalizedSession> {
         val out = mutableListOf<NormalizedSession>()
         var extending = false
+        var needsOverlapPass = false
         for (s in sorted) {
             val last = out.lastOrNull()
-            val continues = last != null &&
+            val sameGroup = last != null &&
                 last.dayOfWeek == s.dayOfWeek &&
                 last.weeks == s.weeks &&
                 last.teacher == s.teacher &&
-                last.location == s.location &&
-                (s.startPeriod == last.endPeriod + 1 && last.endPeriod !in LzuPeriods.longBreaksAfter ||
-                    combineOverlaps && s.startPeriod <= last.endPeriod)
+                last.location == s.location
+            val overlaps = sameGroup && s.startPeriod <= last.endPeriod
+            if (overlaps && !combineOverlaps) needsOverlapPass = true
+            val continues = sameGroup && (combineOverlaps && overlaps ||
+                s.startPeriod == last.endPeriod + 1 && last.endPeriod !in LzuPeriods.longBreaksAfter)
             if (continues) {
                 // 同一起点的整段排在前面。后面的分段恰好拼回整段时，保留原节次和周段。
                 if (last.startPeriod == s.startPeriod && last.endPeriod == s.endPeriod && s.originalPeriods.isNotEmpty()) {
@@ -329,7 +331,7 @@ object LzuScheduleParser {
             }
             extending = continues
         }
-        return out
+        return if (needsOverlapPass) mergePeriods(out, combineOverlaps = true) else out
     }
 
     // ── 找表 ────────────────────────────────────────────────
