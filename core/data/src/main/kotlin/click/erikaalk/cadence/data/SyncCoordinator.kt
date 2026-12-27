@@ -92,26 +92,26 @@ internal class ScheduleRequests(private val scope: CoroutineScope) {
 
     suspend fun forForegroundSharing(repo: ScheduleRepository, openedAt: Long, revision: (String) -> Long): Schedule? {
         val restored = repo.restoreSignal(openedAt) ?: return null
+        if (!awaitCurrent(openedAt, restored, revision)) return null
+        // 读事务也可能排在恢复事务之后，返回前再次核对。
+        return repo.currentSchedule().takeUnless { restored.isCompleted }
+    }
+
+    suspend fun awaitCurrent(openedAt: Long, restored: Deferred<Unit>, revision: (String) -> Long): Boolean {
         for (task in currentTasks(openedAt, revision)) {
             select<Unit> {
                 restored.onAwait { }
                 task.onAwait { }
             }
-            if (restored.isCompleted) return null
+            if (restored.isCompleted) return false
         }
-        if (restored.isCompleted) return null
-        // 读事务也可能排在恢复事务之后，返回前再次核对。
-        return repo.currentSchedule().takeUnless { restored.isCompleted }
+        return !restored.isCompleted
     }
 
     private fun currentTasks(restoreRevision: Long, revision: (String) -> Long) =
         synchronized(tasks) {
             tasks.filterKeys { it.restoreRevision == restoreRevision && it.revision == revision(it.source) }.values
         }
-
-    suspend fun awaitCurrent(restoreRevision: Long, revision: (String) -> Long) {
-        currentTasks(restoreRevision, revision).forEach { it.await() }
-    }
 
     fun progress(source: String, revision: Long, restoreRevision: Long, value: ScheduleProgress) {
         synchronized(tasks) {
@@ -200,14 +200,12 @@ class SyncCoordinator(
     val restoreRevision get() = repo.restoreRevision
 
     /** 分享前等当前账号已发起的同步完成，关闭自动同步时也能等到手动更新。 */
-    suspend fun scheduleForSharing(): Schedule {
-        requests.awaitCurrent(repo.restoreRevision, accounts::revision)
-        return repo.currentSchedule()
-    }
+    suspend fun scheduleForSharing(openedAt: Long): Schedule? =
+        requests.forForegroundSharing(repo, openedAt, accounts::revision)
 
     suspend fun uploadTo(couple: CoupleRepository, openedAt: Long = repo.restoreRevision): String? =
         couple.push(repo.restoreSignal(openedAt)) {
-            requests.forForegroundSharing(repo, openedAt, accounts::revision)
+            scheduleForSharing(openedAt)
         }
 
     suspend fun syncOnOpen(source: ScheduleSource, openedAt: Long = repo.restoreRevision): SyncOutcome {

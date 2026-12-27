@@ -3,6 +3,8 @@ package click.erikaalk.cadence.ui.settings
 import android.content.ContentResolver
 import android.net.Uri
 import click.erikaalk.cadence.data.ScheduleBackup
+import click.erikaalk.cadence.data.SyncCoordinator
+import click.erikaalk.cadence.model.Schedule
 import java.io.File
 import java.io.InputStreamReader
 import java.io.Reader
@@ -36,9 +38,17 @@ internal suspend fun <T> ContentResolver.readDocument(uri: Uri, read: (Reader) -
             .let { InputStreamReader(it, Charsets.UTF_8.newDecoder()) }.buffered().use(read)
     }
 
-internal suspend fun ContentResolver.exportDocument(uri: Uri, content: suspend () -> String) =
-    withContext(Dispatchers.IO) {
-        val text = content()
-        checkNotNull(openOutputStream(uri, "wt")) { "无法写入文件" }
-            .bufferedWriter().use { it.write(text) }
-    }
+internal suspend fun ContentResolver.exportDocument(
+    uri: Uri,
+    sync: SyncCoordinator,
+    openedAt: Long,
+    content: suspend (Schedule) -> String,
+): String? = withContext(Dispatchers.IO) {
+    val cancelled = "课表已从备份恢复，请重新导出"
+    val schedule = sync.scheduleForSharing(openedAt) ?: return@withContext cancelled
+    val text = content(schedule)
+    if (sync.restoreRevision != openedAt) return@withContext cancelled
+    checkNotNull(openOutputStream(uri, "wt")) { "无法写入文件" }
+        .bufferedWriter().use { it.write(text) }
+    null
+}

@@ -43,13 +43,14 @@ class ScheduleRequestsTest {
         val current = CompletableDeferred<SyncOutcome>()
         requests.start("school", 1, 2, old::await)
         requests.start("beforeRestore", 2, 1, old::await)
-        requests.awaitCurrent(2) { 2 }
+        val restored = CompletableDeferred<Unit>()
+        assertEquals(true, requests.awaitCurrent(2, restored) { 2 })
         requests.start("school", 2, 2, current::await)
-        val sharing = async(start = CoroutineStart.UNDISPATCHED) { requests.awaitCurrent(2) { 2 } }
+        val sharing = async(start = CoroutineStart.UNDISPATCHED) { requests.awaitCurrent(2, restored) { 2 } }
         assertEquals(false, sharing.isCompleted)
         requests.start("later", 2, 2, old::await)
         current.complete(SyncOutcome.NoChanges)
-        sharing.await()
+        assertEquals(true, sharing.await())
         requests.progress("school", 1, 2, ScheduleProgress.Refreshing)
         assertEquals(setOf("beforeRestore", "later"), requests.running.value.keys)
         old.complete(SyncOutcome.SessionChanged)

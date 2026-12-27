@@ -113,13 +113,14 @@ fun SettingsScreen(
 
     val icsLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/calendar")) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
+        val openedAt = graph.sync.restoreRevision
         if (graph.sync.running.value.isNotEmpty()) snackBar.show("正在同步教务课表，结束后自动导出日历")
         val app = context.applicationContext
         graph.scope.launch(Dispatchers.Main.immediate) {
-            val ok = runCatching {
-                app.contentResolver.exportDocument(uri) { IcsExport.build(graph.sync.scheduleForSharing()) }
-            }.isSuccess
-            snackBar.show(if (ok) "已导出日历文件" else "导出失败，请稍后重试")
+            val failure = runCatching {
+                app.contentResolver.exportDocument(uri, graph.sync, openedAt) { IcsExport.build(it) }
+            }.getOrDefault("导出失败，请稍后重试")
+            snackBar.show(failure ?: "已导出日历文件")
         }
     }
 

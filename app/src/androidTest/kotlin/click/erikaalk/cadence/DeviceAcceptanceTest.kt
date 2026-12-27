@@ -16,6 +16,7 @@ import click.erikaalk.cadence.data.SyncCoordinator
 import click.erikaalk.cadence.data.SyncOutcome
 import click.erikaalk.cadence.data.db.CadenceDatabase
 import click.erikaalk.cadence.domain.ReminderPlanner
+import click.erikaalk.cadence.domain.IcsExport
 import click.erikaalk.cadence.model.AuthState
 import click.erikaalk.cadence.model.ScheduleSource
 import click.erikaalk.cadence.model.SourceType
@@ -25,6 +26,7 @@ import click.erikaalk.cadence.provider.ProviderResult
 import click.erikaalk.cadence.reminder.LiveUpdatePresenter
 import click.erikaalk.cadence.reminder.REMINDER_NOTIFICATION_ID
 import click.erikaalk.cadence.ui.settings.exportBackup
+import click.erikaalk.cadence.ui.settings.exportDocument
 import click.erikaalk.cadence.ui.settings.readDocument
 import java.io.File
 import java.time.Instant
@@ -163,8 +165,12 @@ class DeviceAcceptanceTest {
             val repo = ScheduleRepository(db, graph.defaultPeriods, periods)
             graph.repository.activeSemester()?.let { repo.setActiveSemester(it) }
             val backup = ScheduleBackup(db, repo, context.cacheDir)
+            val sync = SyncCoordinator(db, repo, graph.registry, graph.authStore, graph.postCommit, this)
+            val openedAt = sync.restoreRevision
             files.exportBackup(Uri.fromFile(original), context.cacheDir, graph.backup)
             files.readDocument(Uri.fromFile(original)) { backup.prepareImport(it) }.use { backup.restore(it) }
+            val cancelled = files.exportDocument(Uri.fromFile(original), sync, openedAt) { IcsExport.build(it) }
+            assertEquals("课表已从备份恢复，请重新导出", cancelled)
             files.exportBackup(Uri.fromFile(restored), context.cacheDir, backup)
             assertTrue(original.length() > 0 && original.length() == restored.length())
             original.inputStream().buffered().use { a ->
@@ -176,6 +182,10 @@ class DeviceAcceptanceTest {
                     }
                 }
             }
+            val now = Instant.now()
+            val exported = files.exportDocument(Uri.fromFile(restored), sync, sync.restoreRevision) { IcsExport.build(it, now) }
+            assertEquals(null, exported)
+            assertEquals(IcsExport.build(repo.currentSchedule(), now), restored.readText())
         } finally {
             db.close()
             original.delete()

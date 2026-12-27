@@ -94,15 +94,14 @@ fun CoupleScreen(onBack: () -> Unit) {
     // 文件选择器按通用 JSON 类型追加扩展名，交换文件需要保留 .mikcb。
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/vnd.mikcb+json")) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
+        val openedAt = graph.sync.restoreRevision
         if (graph.sync.running.value.isNotEmpty()) snackBar.show("正在同步教务课表，结束后自动导出文件")
         val app = context.applicationContext
         graph.scope.launch(Dispatchers.Main.immediate) {
-            val ok = runCatching {
-                app.contentResolver.exportDocument(uri) {
-                    graph.couple.exportForPartner(graph.sync.scheduleForSharing())
-                }
-            }.isSuccess
-            snackBar.show(if (ok) "已导出，把文件发给 TA 导入" else "导出失败，请稍后重试")
+            val failure = runCatching {
+                app.contentResolver.exportDocument(uri, graph.sync, openedAt, graph.couple::exportForPartner)
+            }.getOrDefault("导出失败，请稍后重试")
+            snackBar.show(failure ?: "已导出，把文件发给 TA 导入")
         }
     }
 

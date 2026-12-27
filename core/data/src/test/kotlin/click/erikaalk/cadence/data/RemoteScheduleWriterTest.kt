@@ -1012,12 +1012,18 @@ class RemoteScheduleWriterTest {
         val sharing = async(start = CoroutineStart.UNDISPATCHED) {
             requests.forForegroundSharing(repo, opened) { 0L }
         }
+        val exporting = async(start = CoroutineStart.UNDISPATCHED) {
+            requests.awaitCurrent(opened, checkNotNull(repo.restoreSignal(opened))) { 0L }
+        }
         val backup = ScheduleBackup(db, repo, ApplicationProvider.getApplicationContext<android.content.Context>().cacheDir)
         val output = java.io.StringWriter()
         backup.exportTo(output)
         backup.prepareImport(output.toString().reader()).use { backup.restore(it) }
         val releasedBeforeSync = kotlinx.coroutines.withTimeoutOrNull(1_000) { sharing.join() }
+        val exportReleased = kotlinx.coroutines.withTimeoutOrNull(1_000) { exporting.join() }
         pending.complete(SyncOutcome.ScheduleRestored)
+        assertNotNull(exportReleased)
+        assertEquals(false, exporting.await())
         assertNotNull(releasedBeforeSync)
         assertNull(sharing.await())
         assertNull(requests.forForegroundSharing(repo, opened) { 0L })
