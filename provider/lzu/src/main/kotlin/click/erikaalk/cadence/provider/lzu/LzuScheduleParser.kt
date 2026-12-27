@@ -433,7 +433,10 @@ object LzuScheduleParser {
      */
     fun parseWeeks(text: String): WeekSet {
         var result = WeekSet.EMPTY
-        for (part in text.trim().split(WEEK_SEPARATOR)) {
+        val firstNumber = NUMBER.find(text)?.range?.first ?: return parseWeekGroup(text)
+        val prefix = text.take(firstNumber)
+        for ((index, group) in text.drop(firstNumber).trimEnd().split(WEEK_SEPARATOR).withIndex()) {
+            val part = if (index == 0) prefix + group else group
             val weeks = parseWeekGroup(part)
             if (weeks.isEmpty) return WeekSet.EMPTY
             result += weeks
@@ -471,7 +474,7 @@ object LzuScheduleParser {
     private val NUMBER = Regex("\\d+")
     private val COURSE_TITLE = Regex("""(?:<<.+>>|《.+》|〈.+〉)\s*(?:[;；].*)?""")
     // 「1,3,5周」共用一个标记，只有完整周次之后才开始下一组。
-    private val WEEK_SEPARATOR = Regex("""(?<=[周单双）)])\s*[,，、;；]\s*(?=第?\s*\d)""")
+    private val WEEK_SEPARATOR = Regex("""(?<=[周单双）)])(?:\s*[,，、;；]\s*|\s+)(?=第?\s*\d)""")
     private val CLOCK = Regex("\\d{1,2}\\s*[:：]\\s*\\d{2}")
     private const val CHINESE_PERIOD = "[一二三四五六七八九十]+"
     private val PERIOD_NUMBER = Regex("""$CHINESE_PERIOD|\d+""")
