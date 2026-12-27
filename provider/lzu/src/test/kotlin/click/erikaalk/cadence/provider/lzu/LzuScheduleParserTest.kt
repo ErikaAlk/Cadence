@@ -171,6 +171,13 @@ class LzuScheduleParserTest {
         }
     }
 
+    @Test fun `分行说明停课范围未定时不导入该表`() {
+        for (note in listOf("停课待定", "（停课）", "节假日除外")) {
+            val html = gridHtml.replaceFirst("1-16周", "1-16周<br>$note")
+            assertTrue(note, LzuScheduleParser.parse(html) is LzuScheduleParser.Outcome.NotASchedule)
+        }
+    }
+
     @Test fun `同行的学时总数不能增加周次或遮住上课周`() {
         for ((text, expected) in listOf(
             "1-16周 32学时" to "1-16",

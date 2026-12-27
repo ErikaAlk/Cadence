@@ -498,7 +498,7 @@ object LzuScheduleParser {
                 line in WEEK_MODIFIERS && isWeekRange(next) ||
                     next in WEEK_MODIFIERS && isWeekRange(line)
                 )
-            val weekLine = paired || isWeeks(line)
+            val weekLine = paired || isWeeks(line) || CANCELLATION.containsMatchIn(line)
             val fillsSlot = weekLine ||
                 name == null ||
                 (location == null && isLocation(line)) ||
