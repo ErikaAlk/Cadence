@@ -132,6 +132,7 @@ class LzuScheduleParserTest {
         val personal = gridHtml.replaceFirst("<table border", "<table id='timetable' border")
         for (label in listOf(
             "教 师 课 表", "教室课程表", "课表（班级）", "上学期个人课表", "学生历史课表",
+            "行政班课程表", "本学期课表（教学班）", "教学班本学期课表",
             "上个学期个人课表", "学生课表（下一个学期）", "以往学期课表", "往年学生课表",
             "上学年个人课表", "我的课表（下一学年）", "上一学年第二学期学生课表", "以往学年课表",
         )) {

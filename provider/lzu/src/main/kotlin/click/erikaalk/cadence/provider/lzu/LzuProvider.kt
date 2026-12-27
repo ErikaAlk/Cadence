@@ -293,7 +293,7 @@ class LzuProvider(
 
     /** 网页入口与表格标题共用，读取本地课表或移动端课表时无需编译网页匹配规则。 */
     internal object ScheduleLabels {
-        private const val OTHER_TYPE = "(?:教师|教室|班级)"
+        private const val OTHER_TYPE = "(?:教师|教室|班级|教学班|行政班)"
         private const val CURRENT_TERM = "(?:本学期|当前学期)"
         private fun suffix(label: String) = """课(?:程)?表[（(【:：-]?$label[）)】]?$"""
         private val otherSchedule = Regex("""$OTHER_TYPE$CURRENT_TERM?(?:个人)?课(?:程)?表|${suffix(OTHER_TYPE)}""")

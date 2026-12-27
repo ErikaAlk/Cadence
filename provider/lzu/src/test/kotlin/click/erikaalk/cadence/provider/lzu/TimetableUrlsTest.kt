@@ -498,6 +498,8 @@ class TimetableUrlsTest {
             <a href="$path?id=10">教师本学期个人课表</a>
             <a href="$path?id=11"><img title="班级课表"></a>
             <a href="$path?id=12"><img aria-label="教室课表"></a>
+            <a href="$path?id=13">行政班课表</a>
+            <a href="$path?id=14"><img alt="课表（教学班）"></a>
             <iframe title="教师课表" src="$path?id=1"></iframe>
             <a href="$path?id=3">个人课表</a>
         """.trimIndent()
