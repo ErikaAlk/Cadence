@@ -245,14 +245,16 @@ private val REPORT_MAX_HEIGHT = 360.dp
 
 private suspend fun buildReport(graph: CadenceGraph, filesDir: File, sourceId: String): String {
     var pageInfo = ""
+    var started = false
     val report = describe(graph.accounts.fetchSchedule(sourceId,
         onDiagnosticStart = {
+            started = true
             if (BuildConfig.DEBUG) dumpPage(filesDir)
             ProviderLog.clearRecent()
         },
         onDiagnosticPage = if (BuildConfig.DEBUG) { html -> pageInfo = dumpPage(filesDir, html) } else null,
     ))
-    return report + trace() + pageInfo
+    return if (started) report + trace() + pageInfo else report
 }
 
 internal fun dumpPage(filesDir: File, html: String? = null): String {

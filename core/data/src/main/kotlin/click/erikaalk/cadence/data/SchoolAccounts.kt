@@ -297,10 +297,25 @@ class SchoolAccounts(
         sourceId: String,
         onDiagnosticPage: ((String) -> Unit)? = null,
         onDiagnosticStart: () -> Unit = {},
-    ): ProviderResult<click.erikaalk.cadence.model.NormalizedSchedule> = withSyncLock(sourceId) {
+    ): ProviderResult<click.erikaalk.cadence.model.NormalizedSchedule> {
+        val expected = revision(sourceId)
+        return withSyncLock(sourceId) {
+            diagnose(sourceId, expected, onDiagnosticPage, onDiagnosticStart)
+        }
+    }
+
+    private suspend fun diagnose(
+        sourceId: String,
+        expected: Long,
+        onDiagnosticPage: ((String) -> Unit)?,
+        onDiagnosticStart: () -> Unit,
+    ): ProviderResult<click.erikaalk.cadence.model.NormalizedSchedule> {
+        val changed = ProviderResult.Failure(ProviderError.Unknown("登录状态已变更，请重新诊断"))
+        if (revision(sourceId) != expected) return changed
         onDiagnosticStart()
-        val authentication = access(sourceId, fresh = true)
-        if (authentication is ProviderResult.Failure) return@withSyncLock authentication
+        val authentication = access(sourceId, fresh = true, expectedRevision = expected)
+        if (revision(sourceId) != expected) return changed
+        if (authentication is ProviderResult.Failure) return authentication
         val access = (authentication as ProviderResult.Success).value
         var refreshed: ProviderSession? = null
         var page: String? = null
@@ -309,9 +324,9 @@ class SchoolAccounts(
                 access.session,
                 onDiagnosticPage = if (onDiagnosticPage == null) null else { html -> page = html },
             ) { refreshed = it }
-        } ?: return@withSyncLock ProviderResult.Failure(ProviderError.Unknown("登录状态已变更，请重新诊断"))
-        withSourceLock(sourceId) {
-            if (!canApplySchedule(sourceId, access)) ProviderResult.Failure(ProviderError.Unknown("登录状态已变更，请重新诊断"))
+        } ?: return changed
+        return withSourceLock(sourceId) {
+            if (!canApplySchedule(sourceId, access)) changed
             else {
                 refreshed?.let { authStore.save(sourceId, it) }
                 page?.let { onDiagnosticPage?.invoke(it) }

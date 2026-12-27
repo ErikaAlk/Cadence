@@ -287,6 +287,21 @@ class RemoteScheduleWriterTest {
     }
 
     @Test
+    fun `排队中的诊断不能在账号切换后开始读取`() = runTest {
+        val accounts = SchoolAccounts(ProviderRegistry(emptyList()), AuthStore(ApplicationProvider.getApplicationContext()), repo)
+        var started = false
+        val pending = accounts.withSyncLock("school") {
+            val diagnosis = async(start = CoroutineStart.UNDISPATCHED) {
+                accounts.fetchSchedule("school", onDiagnosticStart = { started = true })
+            }
+            accounts.logout("school")
+            diagnosis
+        }
+        pending.await()
+        assertEquals(false, started)
+    }
+
+    @Test
     fun `退出只停止本账号正在执行的教务读取`() = runTest {
         val accounts = SchoolAccounts(ProviderRegistry(emptyList()), AuthStore(ApplicationProvider.getApplicationContext()), repo)
         val started = CompletableDeferred<Unit>()
