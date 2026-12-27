@@ -1,5 +1,6 @@
 package click.erikaalk.cadence.provider.lzu
 
+import click.erikaalk.cadence.model.WeekSet
 import click.erikaalk.cadence.provider.*
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.SerializationException
@@ -55,13 +56,21 @@ internal class MobileTransport(client: OkHttpClient, encrypted: Boolean = false)
     suspend fun execute(request: Request): ProviderResult<MobileBody> = suspendCancellableCoroutine { continuation ->
         val started = System.nanoTime()
         val log = ProviderLog.requestLogger("SchoolRequest")
+        val stage = when (val operation = request.url.pathSegments.last()) {
+            "login" -> "学校登录"
+            "getXlxx" -> "读取校历"
+            "getZdyCourse" -> request.url.queryParameter("zc")?.toIntOrNull()
+                ?.takeIf { it in 1..WeekSet.MAX_WEEK }?.let { "第 $it 周课表" } ?: "读取课表"
+            else -> operation
+        }
+        fun record(status: String) = log("$stage $status ${(System.nanoTime() - started) / 1_000_000} 毫秒")
         val headers = request.headers.toMap()
         val call = if (request.method == "POST") endpoint.post(request.url.toString(), headers, checkNotNull(request.body))
             else endpoint.get(request.url.toString(), headers)
         continuation.invokeOnCancellation { call.cancel() }
         call.enqueue(object : Callback<MobileBody> {
             override fun onResponse(call: Call<MobileBody>, response: Response<MobileBody>) {
-                log("${request.url.encodedPath.substringAfterLast('/')} ${response.code()} ${(System.nanoTime() - started) / 1_000_000}ms")
+                record(response.code().toString())
                 val body = response.body()
                 val result = when {
                     response.code() == 401 || response.code() == 403 -> ProviderResult.Failure(ProviderError.AuthExpired)
@@ -79,6 +88,7 @@ internal class MobileTransport(client: OkHttpClient, encrypted: Boolean = false)
                     is java.io.IOException -> ProviderResult.Failure(ProviderError.Network(error.javaClass.simpleName))
                     else -> return continuation.resumeWithException(error)
                 }
+                record(error.javaClass.simpleName)
                 continuation.resume(failure)
             }
         })

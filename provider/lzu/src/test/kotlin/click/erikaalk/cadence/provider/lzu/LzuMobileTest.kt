@@ -84,6 +84,12 @@ class LzuMobileTest {
             val transport = MobileTransport(client)
             val request = Request.Builder().url("http://127.0.0.1:${server.address.port}/body.txt").build()
             val post = request.newBuilder().post("".toRequestBody()).build()
+            val weekRequest = request.newBuilder().url("${request.url}/getZdyCourse?zc=12&student=private").build()
+            Files.writeString(input, """{"code":""")
+            val (broken, failureTrace) = ProviderLog.capture { transport.execute(weekRequest) }
+            assertIs<ProviderError.ParseFailed>(assertIs<ProviderResult.Failure>(broken).error)
+            assertContains(failureTrace.single(), Regex("""第 12 周课表 \w+ \d+ 毫秒"""))
+            assertFalse(failureTrace.single().contains("private"))
             for (text in listOf("{\"Code\":1,\"Url\":", " ", "{bad}", "")) {
                 Files.writeString(input, text)
                 val failure = assertIs<ProviderResult.Failure>(transport.execute(post))
@@ -97,7 +103,10 @@ class LzuMobileTest {
             val mobile = MobileTransport(client, encrypted = true)
             for (text in listOf(json, MobileCipher.encrypt(json))) {
                 Files.writeString(input, text)
-                val result = assertIs<ProviderResult.Success<MobileBody>>(mobile.execute(request))
+                val (response, trace) = ProviderLog.capture { mobile.execute(weekRequest) }
+                assertContains(trace.single(), Regex("""第 12 周课表 200 \d+ 毫秒"""))
+                assertFalse(trace.single().contains("private"))
+                val result = assertIs<ProviderResult.Success<MobileBody>>(response)
                 assertEquals(1, result.value.json?.intOrNull("code"))
             }
             Files.writeString(input, """{"code":1,"data":[{"kcmc":"通信原理","jc":"11000000000000","skxql":"2","week":"1,2,3"}]}""")
