@@ -378,6 +378,16 @@ class LzuMobileTest {
         }
     }
 
+    @Test fun `重复的单节记录不覆盖原连排分段`() {
+        val rows = listOf("11000000000000", "00110000000000", "00100000000000").map { mask ->
+            Json.parseToJsonElement("""{"kcmc":"通信原理","jc":"$mask","skxql":2,"week":"1,2"}""").jsonObject
+        }
+        val semester = LzuMobile.SemesterRows()
+        assertIs<ProviderResult.Success<Unit>>(semester.append(rows))
+        val merged = semester.finish().value.courses.single().sessions.single()
+        assertEquals(listOf(1..2, 3..4, 3..3), merged.originalPeriods)
+    }
+
     @Test fun `整段和两个分段同时下发时换序不改变原分段`() {
         val rows = listOf("11110000000000", "11000000000000", "00110000000000").map { mask ->
             Json.parseToJsonElement("""{"kcmc":"通信原理","jc":"$mask","skxql":2,"week":"1,3"}""").jsonObject

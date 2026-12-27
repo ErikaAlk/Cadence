@@ -357,6 +357,22 @@ class RemoteScheduleWriterTest {
     }
 
     @Test
+    fun `重复单节不删除后半段的个人教室也不重复排课`() = runTest {
+        val second = monday.copy(sourceSessionId = null)
+        val first = second.copy(startPeriod = 1, endPeriod = 2)
+        sync(first, second.copy(location = "B201"))
+        val id = db.sessions().getAll().single { it.startPeriod == 3 }.id
+        repo.setOverride(SessionOverride(id, location = "C303"))
+        val incoming = remote(first.copy(endPeriod = 4, originalPeriods = listOf(1..2, 3..4, 3..3)))
+        val result = writer.commit(incoming) as SyncOutcome.Applied
+        assertEquals(id, result.conflicts.single().sessionId)
+        assertEquals("C303", override(id)?.location)
+        assertEquals(2, db.sessions().getAll().size)
+        assertEquals(4, db.sessions().byId(id)!!.endPeriod)
+        assertEquals(SyncOutcome.NoChanges, writer.commit(incoming))
+    }
+
+    @Test
     fun `合并重叠课程时保留单独修改过的分段且清除覆盖后正常合并`() = runTest {
         val full = monday.copy(sourceSessionId = null, startPeriod = 1)
         val second = full.copy(startPeriod = 2, endPeriod = 2)

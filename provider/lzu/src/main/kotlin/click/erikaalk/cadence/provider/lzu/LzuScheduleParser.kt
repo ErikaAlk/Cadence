@@ -241,14 +241,18 @@ object LzuScheduleParser {
                     extending = false
                     continue
                 }
-                // 本轮第一次合并时保留输入段的完整边界，之后再逐段追加。
-                val previous = if (extending) last.originalPeriods else listOf(last.startPeriod..last.endPeriod)
+                // 完全落在连排内的重复记录不能抹掉先前的分段。
+                val contained = s.endPeriod <= last.endPeriod
+                val previous = if (extending || contained && last.originalPeriods.isNotEmpty()) {
+                    last.originalPeriods
+                } else listOf(last.startPeriod..last.endPeriod)
                 val original = previous + listOf(s.startPeriod..s.endPeriod)
                 val end = maxOf(last.endPeriod, s.endPeriod)
                 val left = last.beforeWeekMerge
                 val right = s.beforeWeekMerge
                 val parts = when {
                     left.isEmpty() && right.isEmpty() -> emptyList()
+                    contained && right.isEmpty() -> left
                     left.all { it.startPeriod == last.startPeriod && it.endPeriod == last.endPeriod } &&
                         right.all { it.startPeriod == s.startPeriod && it.endPeriod == s.endPeriod } &&
                         left.map { it.weeks }.toSet() == right.map { it.weeks }.toSet() ->

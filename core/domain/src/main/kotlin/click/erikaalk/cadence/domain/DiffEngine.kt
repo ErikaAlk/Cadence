@@ -324,15 +324,19 @@ object DiffEngine {
                 else -> emptyList()
             }
         }
-        val splitParts = edited.mapNotNullTo(hashSetOf()) { old ->
+        val splitParts = edited.mapNotNull { old ->
             candidate(old, expanded)?.takeIf { remote ->
                 old.startPeriod != remote.startPeriod || old.endPeriod != remote.endPeriod
-            }
-        }
+            }?.let { it to (old.startPeriod..old.endPeriod) }
+        }.groupBy({ it.first }, { it.second })
         return copy(sessions = expanded.flatMap { remote ->
-            if (remote in splitParts) remote.originalPeriods.map { range ->
+            val required = splitParts[remote] ?: return@flatMap listOf(remote)
+            val periods = remote.originalPeriods.distinct()
+            periods.filter { range ->
+                range in required || periods.none { it != range && range.first >= it.first && range.last <= it.last }
+            }.map { range ->
                 remote.copy(startPeriod = range.first, endPeriod = range.last, originalPeriods = emptyList())
-            } else listOf(remote)
+            }
         })
     }
 
