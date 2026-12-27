@@ -172,20 +172,22 @@ class ScheduleRepository(
     suspend fun setOverride(override: SessionOverride) = setOverride(override.sessionId) { override }
 
     suspend fun setOverride(sessionId: String, edit: (SessionOverride) -> SessionOverride) = db.withTransaction {
-        val remote = db.sessions().byId(sessionId)?.toModel() ?: return@withTransaction
+        val remote = db.sessions().byId(sessionId)?.toModel() ?: return@withTransaction false
         val previous = db.overrides().bySession(sessionId)?.toModel()
         val override = edit(previous ?: SessionOverride(sessionId))
         require(override.sessionId == sessionId)
-        override.weeks?.lastWeek()?.let { growTotalWeeks(it) }
         val stamped = OverrideConflicts.stamp(previous, override, remote)
+        if (stamped == previous || previous == null && stamped.isEmpty) return@withTransaction false
         val periods = stamped.resolvePeriods(remote)
         require((periods.startPeriod ?: remote.startPeriod) in 1..(periods.endPeriod ?: remote.endPeriod)) {
             "结束节次不能早于开始节次"
         }
+        stamped.weeks?.lastWeek()?.let { growTotalWeeks(it) }
         writeOverride(stamped)
+        true
     }
 
-    suspend fun clearOverride(sessionId: String) = db.overrides().delete(sessionId)
+    suspend fun clearOverride(sessionId: String) = db.overrides().delete(sessionId) > 0
 
     /**
      * 冲突里选“保留我的”：覆盖值不动，记下教务这一项现在的值，这条冲突就没了。课表显示的值不变，不用走后处理链。

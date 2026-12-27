@@ -1383,6 +1383,24 @@ class RemoteScheduleWriterTest {
     }
 
     @Test
+    fun `重复保存同一教室不重写覆盖也不确认教务冲突`() = runTest {
+        val id = importWithOverride()
+        val conflicts = sync(monday.copy(location = "天山堂B201"))
+        assertEquals(1, conflicts.size)
+        withContext(Dispatchers.IO) {
+            db.openHelper.writableDatabase.execSQL(
+                "CREATE TRIGGER reject_repeat BEFORE INSERT ON session_override BEGIN SELECT RAISE(ABORT, '重复保存覆盖'); END"
+            )
+        }
+        assertEquals(false, repo.setOverride(SessionOverride(id, location = "A101")))
+        assertEquals(overriddenAt503(id), override(id))
+        assertEquals(true, repo.clearOverride(id))
+        assertEquals(false, repo.clearOverride(id))
+        assertEquals(false, repo.setOverride(SessionOverride(id)))
+        assertEquals(false, repo.setOverride(SessionOverride("missing", location = "A101")))
+    }
+
+    @Test
     fun `重复保存课程个人设置不会更新课程记录`() = runTest {
         sync(monday)
         val course = db.courses().getAll().single()

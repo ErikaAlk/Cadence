@@ -146,7 +146,7 @@ interface OverrideDao {
     suspend fun insertInherited(overrides: List<OverrideEntity>)
 
     @Query("DELETE FROM session_override WHERE sessionId = :sessionId")
-    suspend fun delete(sessionId: String)
+    suspend fun delete(sessionId: String): Int
 }
 
 @Dao

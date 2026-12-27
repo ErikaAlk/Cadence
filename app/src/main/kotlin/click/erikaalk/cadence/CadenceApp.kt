@@ -112,18 +112,12 @@ class CadenceGraph(private val app: Application) {
 
     /** 改本地覆盖（课程详情）。提醒的标题、小组件上都有教室，课表显示的值一变就要走后处理链。 */
     fun setOverride(sessionId: String, edit: (SessionOverride) -> SessionOverride) =
-        changeSchedule { repository.setOverride(sessionId, edit) }
+        changeCourse { repository.setOverride(sessionId, edit) }
 
-    fun clearOverride(sessionId: String) = changeSchedule { repository.clearOverride(sessionId) }
+    fun clearOverride(sessionId: String) = changeCourse { repository.clearOverride(sessionId) }
 
     /** 覆盖冲突里选“用教务的”：清掉那一项覆盖，课表改按教务的值显示，走后处理链。 */
     fun useRemoteValue(conflict: OverrideConflict) = changeCourse { repository.useRemote(conflict) }
-
-    private fun changeCourse(change: suspend () -> Boolean) {
-        scope.launch {
-            if (change()) postCommit.onScheduleChanged()
-        }
-    }
 
     /** 覆盖冲突里选“保留我的”：只记下教务现在的值，课表显示的不变，不用重排提醒。 */
     fun keepOverrideValue(conflict: OverrideConflict) {
@@ -134,10 +128,9 @@ class CadenceGraph(private val app: Application) {
      * 改课表里用户自己那部分，改完走后处理链（不变量 10）。放在 App 级的作用域里：
      * 发起改动的面板、页面马上就关，它们的作用域一取消，改到一半或者后处理没跑完。
      */
-    private fun changeSchedule(change: suspend () -> Unit) {
+    private fun changeCourse(change: suspend () -> Boolean) {
         scope.launch {
-            change()
-            postCommit.onScheduleChanged()
+            if (change()) postCommit.onScheduleChanged()
         }
     }
 
