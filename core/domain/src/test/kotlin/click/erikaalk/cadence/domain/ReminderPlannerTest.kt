@@ -28,6 +28,31 @@ class ReminderPlannerTest {
 
     private fun time(week: Int, day: DayOfWeek, h: Int, m: Int) = at(week, day, h, m)
 
+    @Test
+    fun `同课连排只在实际重合的周次省去第二次提醒`() {
+        val day = DayOfWeek.MONDAY
+        val first = TestSchedule.session("first", theory, day, 1, 1, WeekSet.range(1, 2))
+        val second = TestSchedule.session("second", theory, day, 2, 2, WeekSet.range(2, 3))
+        val resolver = TestSchedule.resolver(first, second)
+        fun targets(week: Int) = ReminderPlanner.plan(resolver, at(week, day, 0, 0), 1).map { it.target.session.id }
+        assertEquals(listOf("first"), targets(1))
+        assertEquals(listOf("first"), targets(2))
+        assertEquals(listOf("second"), targets(3))
+        assertNull(ReminderPlanner.activeReminderAt(resolver, at(2, day, 9, 12)))
+        assertNull(ReminderPlanner.nextWakeUp(resolver, at(2, day, 8, 40), 1))
+    }
+
+    @Test
+    fun `同课中途换教室或隔午休仍分别提醒`() {
+        val day = DayOfWeek.MONDAY
+        val resolver = TestSchedule.resolver(
+            TestSchedule.session("first", theory, day, 3, 3, location = "实验室"),
+            TestSchedule.session("second", theory, day, 4, 4),
+            TestSchedule.session("third", theory, day, 5, 5),
+        )
+        assertEquals(3, ReminderPlanner.plan(resolver, at(1, day, 0, 0), 1).size)
+    }
+
     // Case A：前面没课，正常提前 30 分钟
 
     @Test
