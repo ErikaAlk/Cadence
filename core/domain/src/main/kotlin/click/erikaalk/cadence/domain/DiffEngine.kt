@@ -23,7 +23,10 @@ fun NormalizedSession.scheduleDescription() = listOfNotNull(
     slot(dayOfWeek, startPeriod, endPeriod, weeks), location, teacher,
 ).joinToString(" · ")
 
-data class CourseUpdate(val title: String, val lines: List<String>)
+/** 课程卡片首次进入可见区域时才格式化排课明细，滚动回来复用结果。 */
+class CourseUpdate(val title: String, details: () -> List<String>) {
+    val lines by lazy(details)
+}
 
 data class SessionChange(
     val local: CourseSession,
@@ -96,22 +99,23 @@ data class ScheduleDiff(
     /** 手动同步按课程列出全部变化。新增或移除整门课程只计一次。 */
     fun updates(): List<CourseUpdate> = buildList {
         for (course in addedCourses) {
-            add(CourseUpdate("新增 ${course.officialName}", course.sessions.map { it.scheduleDescription() }))
+            add(CourseUpdate("新增 ${course.officialName}") { course.sessions.map { it.scheduleDescription() } })
         }
-        for (course in removedCourses) add(CourseUpdate("移除 ${course.shownName}", emptyList()))
+        for (course in removedCourses) add(CourseUpdate("移除 ${course.shownName}") { emptyList() })
         for (course in changedCourses) {
-            val lines = buildList {
-                course.nameChange?.let { add("课程名 ${it.from} → ${it.to}") }
-                for (session in course.addedSessions) add("新增 ${session.scheduleDescription()}")
-                for (session in course.removedSessions) with(session) {
-                    add("移除 " + listOfNotNull(slot(dayOfWeek, startPeriod, endPeriod, weeks), location, teacher).joinToString(" · "))
-                }
-                for (change in course.changedSessions) with(change.local) {
-                    val fields = change.changes.joinToString("，") { "${it.field} ${it.from} → ${it.to}" }
-                    add(slot(dayOfWeek, startPeriod, endPeriod, weeks) + "\n" + fields)
-                }
-            }
-            add(CourseUpdate(course.local.shownName, lines))
+            add(CourseUpdate(course.local.shownName) { course.detailLines() })
+        }
+    }
+
+    private fun CourseDiff.detailLines(): List<String> = buildList {
+        nameChange?.let { add("课程名 ${it.from} → ${it.to}") }
+        for (session in addedSessions) add("新增 ${session.scheduleDescription()}")
+        for (session in removedSessions) with(session) {
+            add("移除 " + listOfNotNull(slot(dayOfWeek, startPeriod, endPeriod, weeks), location, teacher).joinToString(" · "))
+        }
+        for (change in changedSessions) with(change.local) {
+            val fields = change.changes.joinToString("，") { "${it.field} ${it.from} → ${it.to}" }
+            add(slot(dayOfWeek, startPeriod, endPeriod, weeks) + "\n" + fields)
         }
     }
 
