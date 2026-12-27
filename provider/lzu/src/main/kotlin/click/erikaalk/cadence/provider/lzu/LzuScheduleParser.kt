@@ -164,13 +164,17 @@ object LzuScheduleParser {
     }
 
     private fun mergeSameSlot(sessions: List<NormalizedSession>): List<NormalizedSession> {
-        val bySlot = LinkedHashMap<List<Any?>, NormalizedSession>()
-        for (s in sessions) {
-            val key = listOf(s.dayOfWeek, s.startPeriod, s.endPeriod, s.teacher, s.location)
-            val existing = bySlot[key]
-            bySlot[key] = if (existing == null) s else existing.copy(weeks = existing.weeks + s.weeks)
+        val bySlot = sessions.groupBy { listOf(it.dayOfWeek, it.startPeriod, it.endPeriod, it.teacher, it.location) }
+        return bySlot.values.map { group ->
+            val first = group.first()
+            if (group.size == 1) return@map first
+            val parts = group.distinctBy { it.weeks }
+            if (parts.size == 1) return@map first
+            val weeks = parts.fold(WeekSet.EMPTY) { total, part -> total + part.weeks }
+            // 只保留互不重叠的周段，恢复个人修改时不能重复排课。
+            val disjoint = parts.sumOf { it.weeks.count } == weeks.count
+            first.copy(weeks = weeks, beforeWeekMerge = if (disjoint) parts else emptyList())
         }
-        return bySlot.values.toList()
     }
 
     /**
@@ -204,7 +208,11 @@ object LzuScheduleParser {
                 // 本轮第一次合并时保留输入段的完整边界，之后再逐段追加。
                 val previous = if (extending) last.originalPeriods else listOf(last.startPeriod..last.endPeriod)
                 val original = previous + listOf(s.startPeriod..s.endPeriod)
-                out[out.lastIndex] = last.copy(endPeriod = maxOf(last.endPeriod, s.endPeriod), originalPeriods = original)
+                val end = maxOf(last.endPeriod, s.endPeriod)
+                val parts = if (last.beforeWeekMerge.isNotEmpty() &&
+                    last.beforeWeekMerge.map { it.weeks }.toSet() == s.beforeWeekMerge.map { it.weeks }.toSet()
+                ) last.beforeWeekMerge.map { it.copy(endPeriod = end, originalPeriods = original) } else emptyList()
+                out[out.lastIndex] = last.copy(endPeriod = end, originalPeriods = original, beforeWeekMerge = parts)
             } else {
                 out += s
             }

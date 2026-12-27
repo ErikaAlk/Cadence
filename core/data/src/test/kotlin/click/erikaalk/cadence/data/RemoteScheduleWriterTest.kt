@@ -167,6 +167,26 @@ class RemoteScheduleWriterTest {
     }
 
     @Test
+    fun `教务统一前后半学期教室时后段个人修改只影响后半学期`() = runTest {
+        val full = monday.copy(sourceSessionId = null)
+        val first = full.copy(weeks = WeekSet.range(1, 8))
+        val second = full.copy(weeks = WeekSet.range(9, 16))
+        sync(first, second.copy(location = "B201"))
+        val id = db.sessions().getAll().single { it.location == "B201" }.id
+        repo.setOverride(SessionOverride(id, location = "C303"))
+        val merged = full.copy(beforeWeekMerge = listOf(first, second))
+        val conflict = sync(merged).single()
+        assertEquals(id, conflict.sessionId)
+        assertEquals("C303", conflict.mine)
+        assertEquals(full.location, conflict.remote)
+        assertEquals(second.weeks, db.sessions().byId(id)!!.toModel().weeks)
+        assertEquals(SyncOutcome.NoChanges, writer.commit(remote(merged)))
+        repo.clearOverride(id)
+        sync(merged)
+        assertEquals(full.weeks, db.sessions().getAll().single().toModel().weeks)
+    }
+
+    @Test
     fun `跨周重叠课程保留个人修改对应的原周次`() = runTest {
         val full = monday.copy(sourceSessionId = null, startPeriod = 1)
         val second = full.copy(startPeriod = 2, endPeriod = 2, weeks = WeekSet.of(2))

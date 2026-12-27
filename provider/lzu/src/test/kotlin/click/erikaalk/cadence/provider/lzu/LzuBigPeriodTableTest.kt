@@ -173,6 +173,9 @@ class LzuBigPeriodTableTest {
         val sessions = course("形势与政策(1)").sessions
         assertEquals(1, sessions.size, "实际：" + sessions.map { it.startPeriod to it.weeks.toList() })
         assertEquals(listOf(9, 11), sessions[0].weeks.toList())
+        val parts = sessions.single().beforeWeekMerge
+        assertEquals(listOf(9, 11), parts.map { it.weeks.toList().single() })
+        assertTrue(parts.all { it.startPeriod == 3 && it.endPeriod == 4 })
         assertEquals(3, sessions[0].startPeriod)
         assertEquals(4, sessions[0].endPeriod)
     }
