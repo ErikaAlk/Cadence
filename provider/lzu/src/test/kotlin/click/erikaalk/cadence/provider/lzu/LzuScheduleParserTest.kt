@@ -186,6 +186,12 @@ class LzuScheduleParserTest {
         assertTrue(!menu.tableFound)
     }
 
+    @Test fun `书名号课名前已标注的周次教师和教室保持有效`() {
+        val html = gridHtml.replace("工程制图<br>赵六<br>1-8周<br>齐云楼302",
+            "周次：1-8周<br>教师：赵六<br>教室：齐云楼302<br>《工程制图》；2")
+        assertEquals(parsed(gridHtml), parsed(html))
+    }
+
     @Test fun `周次范围缺少端点或重复分隔符时不导入`() {
         for (weeks in listOf("1--16周", "1-3-5周", "第1-周", "第1周至", "第～8周", "单周（第1至周）")) {
             val outcome = LzuScheduleParser.parse(gridHtml.replaceFirst("1-16周", weeks))

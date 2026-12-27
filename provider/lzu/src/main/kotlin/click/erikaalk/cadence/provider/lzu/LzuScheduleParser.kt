@@ -666,7 +666,7 @@ object LzuScheduleParser {
             }
             // 带书名号的课程标题可能同时含有“周”和学分数字。
             if (COURSE_TITLE.matches(line)) {
-                flush()
+                if (name != null) flush()
                 name = line
                 continue
             }
