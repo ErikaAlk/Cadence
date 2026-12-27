@@ -23,6 +23,20 @@ class TimetableUrlsTest {
     }
 
     @Test
+    fun `页面加载时打开的个人课表不受正文教师课表菜单影响`() {
+        val links = LzuProvider().ScheduleLinks()
+        val home = checkNotNull(links.next())
+        val path = LzuEndpoints.TIMETABLE_PATH
+        val html = """<body onload="open('$path?id=1')">
+            <a href="$path?id=2">教师课表</a>
+            <a href="$path?id=3"><img alt="教室课表"></a></body>"""
+        links.follow(LzuHttp.Page(home, html), Jsoup.parse(html, home))
+        assertEquals(LzuEndpoints.BASE + path + "?id=1", links.next())
+        assertEquals(LzuEndpoints.SCHEDULE_CANDIDATES.single(), links.next())
+        assertEquals(null, links.next())
+    }
+
+    @Test
     fun `网页注释和说明中的旧课表地址不能覆盖实际按钮入口`() {
         val links = LzuProvider().ScheduleLinks()
         val home = checkNotNull(links.next())
