@@ -361,6 +361,16 @@ class DiffEngineTest {
     }
 
     @Test
+    fun `教务变更中的单双周文案只考虑有效教学周`() {
+        val unused = WeekSet(Long.MIN_VALUE or (1L shl WeekSet.MAX_WEEK))
+        assertEquals("无", WeekSetText.describe(unused))
+        assertEquals("第 60 周", WeekSetText.describe(unused + WeekSet.of(60)))
+        assertEquals("1-59 周 单周", WeekSetText.describe(unused + WeekSet.odd(1, 59)))
+        assertEquals("2-60 周 双周", WeekSetText.describe(unused + WeekSet.even(2, 60)))
+        assertEquals("2,6 周", WeekSetText.describe(unused + WeekSet.of(2, 6)))
+    }
+
+    @Test
     fun `隔周排课有缺口时显示实际周次并区分变更前后`() {
         for (first in listOf(1, 2)) {
             val last = first + 4
