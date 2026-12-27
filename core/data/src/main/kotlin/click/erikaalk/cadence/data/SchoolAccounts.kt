@@ -41,8 +41,11 @@ class SchoolAccounts(
 ) {
     private val locks = ConcurrentHashMap<String, Mutex>()
     private val syncLocks = ConcurrentHashMap<String, Mutex>()
-    private val revisions = ConcurrentHashMap<String, Long>()
-    private val accountChanges = ConcurrentHashMap<String, CompletableDeferred<Unit>>()
+    private class AccountState(val revision: Long) {
+        val changed = CompletableDeferred<Unit>()
+    }
+    private val accountStates = ConcurrentHashMap<String, AccountState>()
+    private fun accountState(sourceId: String) = accountStates.computeIfAbsent(sourceId) { AccountState(0) }
     private val recentLogins = RecentSchoolLogins()
     internal val retryWindow = ScheduleRetryWindow()
     private val walletCache = ConcurrentHashMap<String, CampusWalletSnapshot>()
@@ -73,7 +76,7 @@ class SchoolAccounts(
 
     internal class Access(val session: ProviderSession, val revision: Long)
 
-    internal fun revision(sourceId: String): Long = revisions[sourceId] ?: 0
+    internal fun revision(sourceId: String): Long = accountState(sourceId).revision
 
     /** 切换账号或恢复课表时取消旧读取。独立诊断不写课程，只检查账号。 */
     internal suspend fun <T : Any> readSchedule(
@@ -83,10 +86,10 @@ class SchoolAccounts(
         read: suspend () -> T,
     ): T? {
         val restored = restoreRevision?.let { repository.restoreSignal(it) ?: return null }
-        val changed = withSourceLock(sourceId) {
-            if (revision(sourceId) != expected) null
-            else accountChanges.computeIfAbsent(sourceId) { CompletableDeferred() }
-        } ?: return null
+        // 版本和通知来自同一份状态，等待认证期间也能响应恢复与退出。
+        val state = accountState(sourceId)
+        if (state.revision != expected) return null
+        val changed = state.changed
         if (changed.isCompleted || restored?.isCompleted == true) return null
         return coroutineScope {
             val request = async { read() }
@@ -115,7 +118,7 @@ class SchoolAccounts(
         val refresh = fresh && !recentLogins.consume(sourceId, SystemClock.elapsedRealtime())
         when (val result = session(sourceId, refresh)) {
             is ProviderResult.Failure -> result
-            is ProviderResult.Success -> ProviderResult.Success(Access(result.value, revisions[sourceId] ?: 0))
+            is ProviderResult.Success -> ProviderResult.Success(Access(result.value, revision(sourceId)))
         }
     }
 
@@ -129,8 +132,9 @@ class SchoolAccounts(
 
     private suspend fun clearCached(sourceId: String) {
         withContext(Dispatchers.IO) { authStore.clearDiagnosticPage() }
-        revisions[sourceId] = (revisions[sourceId] ?: 0) + 1
-        accountChanges.remove(sourceId)?.complete(Unit)
+        val previous = accountState(sourceId)
+        accountStates[sourceId] = AccountState(previous.revision + 1)
+        previous.changed.complete(Unit)
         recentLogins.clear(sourceId)
         walletCache.remove(sourceId)
         registry[sourceId]?.campusCard?.clearSession()
@@ -187,7 +191,7 @@ class SchoolAccounts(
 
     suspend fun logout(sourceId: String) = withContext(NonCancellable) {
         // 教务自动认证期间也持有来源锁，先通知它取消，再等待清除本机凭据。
-        accountChanges.computeIfAbsent(sourceId) { CompletableDeferred() }.complete(Unit)
+        accountState(sourceId).changed.complete(Unit)
         withContext(Dispatchers.IO) {
             withSourceLock(sourceId) {
                 clearCached(sourceId)
@@ -232,13 +236,13 @@ class SchoolAccounts(
 
     suspend fun rechargeCheck(sourceId: String, accountKey: String): RechargeCheck? = withSourceLock(sourceId) {
         withContext(Dispatchers.IO) {
-            authStore.rechargeAttempt(sourceId, accountKey)?.let { RechargeCheck(it, sourceId, accountKey, revisions[sourceId] ?: 0) }
+            authStore.rechargeAttempt(sourceId, accountKey)?.let { RechargeCheck(it, sourceId, accountKey, revision(sourceId)) }
         }
     }
 
     private fun currentAttempt(sourceId: String, accountKey: String, expected: RechargeCheck): AuthStore.RechargeAttempt? =
         authStore.rechargeAttempt(sourceId, accountKey)?.takeIf {
-            expected.belongsTo(sourceId, accountKey) && expected.revision == (revisions[sourceId] ?: 0) && it.createdAt == expected.createdAt &&
+            expected.belongsTo(sourceId, accountKey) && expected.revision == revision(sourceId) && it.createdAt == expected.createdAt &&
                 it.amountMinor == expected.amountMinor && it.url == expected.attempt.url
         }
 

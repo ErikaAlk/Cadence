@@ -664,6 +664,25 @@ class RemoteScheduleWriterTest {
     }
 
     @Test
+    fun `学校账号锁占用期间恢复课表也能结束旧同步`() = runTest {
+        val accounts = SchoolAccounts(ProviderRegistry(emptyList()), AuthStore(ApplicationProvider.getApplicationContext()), repo)
+        val before = repo.restoreRevision
+        accounts.withSourceLock("school") {
+            val waiting = async {
+                accounts.syncWhileCurrent("school", 0, before) {
+                    accounts.withSourceLock("school") { error("旧同步不能继续认证") }
+                }
+            }
+            testScheduler.runCurrent()
+            assertEquals(false, waiting.isCompleted)
+            repo.markRestored()
+            testScheduler.runCurrent()
+            assertEquals(true, waiting.isCompleted)
+            assertEquals(SyncOutcome.ScheduleRestored, waiting.await())
+        }
+    }
+
+    @Test
     fun `备份恢复和退出账号分别终止等待中的同步且保留自动跳过结果`() = runTest {
         val accounts = SchoolAccounts(ProviderRegistry(emptyList()), AuthStore(ApplicationProvider.getApplicationContext()), repo)
         accounts.withSyncLock("school") {
