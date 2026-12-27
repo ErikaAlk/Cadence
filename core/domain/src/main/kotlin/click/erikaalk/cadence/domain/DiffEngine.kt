@@ -199,6 +199,9 @@ object DiffEngine {
     ): ScheduleDiff {
         val sourceId = remote.sourceId
         val localOfSource = local.filter { it.course.sourceId == sourceId }
+        if (localOfSource.isEmpty() || remote.courses.isEmpty()) {
+            return ScheduleDiff(sourceId, remote.courses.toList(), localOfSource, emptyList(), unchangedCourseCount = 0)
+        }
 
         val usedLocal = BooleanArray(localOfSource.size)
         val matches = matchCourses(localOfSource, remote.courses, usedLocal)
@@ -277,7 +280,6 @@ object DiffEngine {
         used: BooleanArray,
     ): Array<CourseWithSessions?> {
         val matches = arrayOfNulls<CourseWithSessions>(remote.size)
-        if (local.isEmpty() || remote.isEmpty()) return matches
         fun take(li: Int, ri: Int) {
             used[li] = true
             matches[ri] = local[li]
