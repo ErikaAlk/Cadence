@@ -268,6 +268,9 @@ class LzuScheduleParserTest {
     @Test fun `括号中的明确停课周从上课周次扣除`() {
         for ((text, expected) in listOf(
             "1-10周（第8周停课）" to "1-7,9-10",
+            "1-10周（停课：第8周）" to "1-7,9-10",
+            "1-10周<br>单周<br>（停课：第３周、第５周）" to "1,7,9",
+            "1-10周<br>(停课: 3-5周)<br>（第7周除外）" to "1-2,6,8-10",
             "1-10周<br>（第8周停课）" to "1-7,9-10",
             "1-10周<br>单周<br>(第3、5周除外)" to "1,7,9",
             "1-10周<br>（第3周停课）<br>（第9周除外）" to "1-2,4-8,10",
@@ -283,7 +286,10 @@ class LzuScheduleParserTest {
     }
 
     @Test fun `分行说明停课范围未定时不导入该表`() {
-        for (note in listOf("停课待定", "（停课）", "节假日除外", "（第3-周停课）", "（第1-16周停课）")) {
+        for (note in listOf(
+            "停课待定", "（停课）", "节假日除外", "（第3-周停课）", "（第1-16周停课）",
+            "（停课：第3周、第X周）", "（停课：3）", "（停课：第3周除外）", "（停课：第3-周）",
+        )) {
             val html = gridHtml.replaceFirst("1-16周", "1-16周<br>$note")
             assertTrue(note, LzuScheduleParser.parse(html) is LzuScheduleParser.Outcome.NotASchedule)
         }
