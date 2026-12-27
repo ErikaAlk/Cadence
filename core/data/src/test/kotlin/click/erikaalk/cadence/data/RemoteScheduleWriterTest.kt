@@ -148,6 +148,21 @@ class RemoteScheduleWriterTest {
     }
 
     @Test
+    fun `拆段时教师和教室两端的空白不影响个人教室继承`() = runTest {
+        val whole = monday.copy(endPeriod = 6)
+        sync(whole)
+        val id = db.sessions().getAll().single().id
+        repo.setOverride(SessionOverride(id, location = "A101"))
+        val incoming = remote(monday.copy(teacher = " 张老师 "), whole.copy(startPeriod = 5, location = "　天山堂A503 "))
+        val applied = writer.commit(incoming) as SyncOutcome.Applied
+        assertEquals(emptyList(), applied.conflicts)
+        val parts = db.sessions().getAll()
+        assertEquals(2, parts.size)
+        for (part in parts) assertEquals(overriddenAt503(part.id), override(part.id))
+        assertEquals(SyncOutcome.NoChanges, writer.commit(incoming))
+    }
+
+    @Test
     fun `同一排课编号拆成连续两段时各段保留个人教室`() = runTest {
         val whole = monday.copy(endPeriod = 6)
         sync(whole)

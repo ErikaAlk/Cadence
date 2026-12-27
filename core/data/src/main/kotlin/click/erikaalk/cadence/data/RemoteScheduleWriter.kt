@@ -114,11 +114,14 @@ class RemoteScheduleWriter(private val db: CadenceDatabase, private val repo: Sc
 
     /** 同一排课原样拆段时，新增段沿用整段的个人修改。起止节次只属于原记录。 */
     private fun splitChildren(old: CourseSession, retained: CourseSession, added: List<CourseSession>): List<CourseSession> {
+        if (added.isEmpty()) return emptyList()
+        val teacher = old.teacher.orEmpty().trim()
+        val location = old.location.orEmpty().trim()
         fun matches(part: CourseSession) =
             part.startPeriod >= old.startPeriod && part.endPeriod <= old.endPeriod &&
                 part.dayOfWeek == old.dayOfWeek && part.weeks == old.weeks &&
-                part.teacher == old.teacher && part.location == old.location
-        if (added.isEmpty() || !matches(retained)) return emptyList()
+                part.teacher.orEmpty().trim() == teacher && part.location.orEmpty().trim() == location
+        if (!matches(retained)) return emptyList()
         val children = added.filter(::matches)
         if (children.isEmpty()) return emptyList()
         val parts = (children + retained).sortedBy { it.startPeriod }
