@@ -699,7 +699,11 @@ object LzuScheduleParser {
      * 「第9周」这几种写法。
      */
     fun parseWeeks(text: String): WeekSet {
-        val normalized = text.weekSpacing()
+        // 备注里的日期、星期和标点不参与周次分组，停课说明交给后续校验。
+        val normalized = text.weekSpacing().replace(PAREN_GROUP) { match ->
+            val content = match.value.drop(1).dropLast(1)
+            if (WEEK_EXPRESSION.matches(content) || CANCELLATION.containsMatchIn(content)) match.value else " "
+        }
         if (EMPTY_WEEK_ITEM.containsMatchIn(normalized)) return WeekSet.EMPTY
         val schedule = if ("学时" in normalized) normalized.replace(TEACHING_HOURS, "") else normalized
         return scheduledWeeks(schedule)
