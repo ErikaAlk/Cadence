@@ -482,14 +482,18 @@ private fun WeekPage(
 ) {
     val colors = cadenceColors
     val schedule = resolver.schedule
-    val dates = resolver.datesOfWeek(week)
-    val entries = remember(week, schedule) { resolver.weekGrid(week) }
-    val visible = entries.filter { it.activeThisWeek || offWeekMode == OffWeekMode.DIM }
+    val dates = remember(week, resolver) { resolver.datesOfWeek(week) }
+    val labels = remember(week, resolver) { dates.map { resolver.adjustmentOn(it)?.label } }
+    val entries = remember(week, resolver) { resolver.weekGrid(week) }
+    val mineByDay = remember(entries, offWeekMode) {
+        entries.asSequence().filter { it.activeThisWeek || offWeekMode == OffWeekMode.DIM }.groupBy { it.day }
+    }
     // 周次对齐在 resolver 里做，这里只管画。对方没填开学日期时它返回空。
-    val partnerEntries = remember(week, partner, weekOffset, resolver) {
-        partner?.let { resolver.partnerGrid(it, week, weekOffset) }.orEmpty()
+    val partnerByDay = remember(week, partner, weekOffset, resolver) {
+        partner?.let { resolver.partnerGrid(it, week, weekOffset) }?.groupBy { it.day }.orEmpty()
     }
     val planWeek = remember(week, plansByDate, resolver) { resolver.planWeek(week, plansByDate) }
+    val plansByDay = remember(planWeek.grid) { planWeek.grid.groupBy { it.day } }
     val maxPeriod = schedule.maxPeriod.coerceAtLeast(1)
     val scroll = rememberScrollState()
     val scale = gridScale()
@@ -499,7 +503,7 @@ private fun WeekPage(
             dates = dates,
             today = today,
             scale = scale,
-            labels = dates.map { resolver.adjustmentOn(it)?.label },
+            labels = labels,
         )
 
         Box(Modifier.fillMaxWidth().height(GRID_LINE).background(colors.divider))
@@ -518,9 +522,9 @@ private fun WeekPage(
                     val day = DayOfWeek.of(index + 1)
                     DayColumn(
                         modifier = Modifier.weight(1f),
-                        mine = visible.filter { it.day == day },
-                        theirs = partnerEntries.filter { it.day == day },
-                        plans = planWeek.grid.filter { it.day == day },
+                        mine = mineByDay[day].orEmpty(),
+                        theirs = partnerByDay[day].orEmpty(),
+                        plans = plansByDay[day].orEmpty(),
                         coupleColors = coupleColors,
                         maxPeriod = maxPeriod,
                         scale = scale,
@@ -531,7 +535,7 @@ private fun WeekPage(
             }
             // 这一周确实没课。网格照画，位置不跳，只在上面写一句。
             // TA 有课就不算空——底下画着粉块却写"本周无课程"，那是自相矛盾。计划块也一样。
-            if (visible.isEmpty() && partnerEntries.isEmpty() && planWeek.grid.isEmpty()) {
+            if (mineByDay.isEmpty() && partnerByDay.isEmpty() && plansByDay.isEmpty()) {
                 CadenceText(
                     "本周无课程",
                     style = CadenceType.secondary,
