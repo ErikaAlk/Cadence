@@ -329,19 +329,18 @@ internal fun describeSchedule(result: ProviderResult<NormalizedSchedule>): Strin
                     }
                 }
                 if (schedule.courses.isEmpty()) {
-                    appendLine("页面能认出来，但这个学期没有课程。")
+                    appendLine("本学期没有课程。")
                 }
             }
         }
 
         is ProviderResult.Failure -> when (val e = result.error) {
-            is ProviderError.ParseFailed -> "页面结构不认识：" + e.detail + "\n\n" +
-                "学校可能改版了，请将诊断信息发给开发者。"
+            is ProviderError.ParseFailed -> "${e.detail}。请核对学校课表，本地课表没有改动。"
 
             ProviderError.AuthExpired -> "登录已失效，请重新登录。"
             is ProviderError.Network -> "网络不通：" + e.detail
             is ProviderError.Server -> "学校服务器返回 " + e.code
-            is ProviderError.Unknown -> "未知错误：" + e.detail
+            is ProviderError.Unknown -> e.detail
         }
     }
 }
