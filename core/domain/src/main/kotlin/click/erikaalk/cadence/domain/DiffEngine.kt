@@ -302,8 +302,7 @@ object DiffEngine {
             val protected = group.filter { it in matching }
             if (protected.all { it.originalPeriods.isEmpty() && matching[it] == listOf(it.weeks) }) {
                 // 原时段完整存在时，延长课时只增加尚未安排的部分。
-                val remaining = protected.fold(merged) { slots, part -> slots.flatMap { it.excluding(part) } }
-                extended[group] = protected + remaining
+                extended[group] = retainSegments(merged, protected)
                 continue
             }
             val targets = mutableMapOf<NormalizedSession, MutableList<WeekSet>>()
@@ -337,15 +336,28 @@ object DiffEngine {
                 old.startPeriod != remote.startPeriod || old.endPeriod != remote.endPeriod
             }?.let { it to (old.startPeriod..old.endPeriod) }
         }.groupBy({ it.first }, { it.second })
+        if (splitParts.isEmpty()) return copy(sessions = expanded)
+        val existing = local.sessions.mapTo(hashSetOf()) { it.key() }
         return copy(sessions = expanded.flatMap { remote ->
             val required = splitParts[remote] ?: return@flatMap listOf(remote)
             val periods = remote.originalPeriods.distinct()
-            periods.filter { range ->
-                range in required || periods.none { it != range && range.first >= it.first && range.last <= it.last }
-            }.map { range ->
+            val segments = periods.map { range ->
                 remote.copy(startPeriod = range.first, endPeriod = range.last, originalPeriods = emptyList())
             }
+            // 已经独立存在的整段和单节继续分别匹配，新增的交叠部分只保留一次。
+            val retained = segments.filter { segment ->
+                (segment.startPeriod..segment.endPeriod) in required || segment.key() in existing
+            }
+            retainSegments(listOf(remote.copy(originalPeriods = emptyList())), retained)
         })
+    }
+
+    private fun retainSegments(
+        merged: List<NormalizedSession>,
+        retained: List<NormalizedSession>,
+    ): List<NormalizedSession> {
+        val remaining = retained.fold(merged) { slots, part -> slots.flatMap { it.excluding(part) } }
+        return (retained + remaining).sortedBy { it.startPeriod }
     }
 
     private fun NormalizedSession.excluding(part: NormalizedSession): List<NormalizedSession> {

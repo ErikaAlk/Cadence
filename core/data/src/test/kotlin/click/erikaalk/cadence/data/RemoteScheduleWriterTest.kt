@@ -317,6 +317,25 @@ class RemoteScheduleWriterTest {
     }
 
     @Test
+    fun `每周前后都延长课时时原个人教室只保留在中间两节`() = runTest {
+        val original = monday.copy(sourceSessionId = null, startPeriod = 2, endPeriod = 3)
+        sync(original)
+        val id = db.sessions().getAll().single().id
+        repo.setOverride(SessionOverride(id, location = "C303"))
+        val incoming = remote(original.copy(
+            startPeriod = 1, endPeriod = 4, originalPeriods = listOf(1..2, 2..3, 3..4),
+        ))
+        writer.commit(incoming)
+        val saved = db.sessions().getAll().sortedBy { it.startPeriod }
+        assertEquals(listOf(1..1, 2..3, 4..4), saved.map { it.startPeriod..it.endPeriod })
+        assertEquals(id, saved[1].id)
+        assertEquals("C303", override(id)?.location)
+        assertNull(override(saved.first().id))
+        assertNull(override(saved.last().id))
+        assertEquals(SyncOutcome.NoChanges, writer.commit(incoming))
+    }
+
+    @Test
     fun `改过教室的课仅第二周延长时只增加缺少的节次`() = runTest {
         val original = monday.copy(sourceSessionId = null, startPeriod = 1, endPeriod = 2, weeks = WeekSet.of(1, 2))
         sync(original)
