@@ -113,6 +113,14 @@ interface OverrideDao {
     @Query("SELECT * FROM session_override")
     suspend fun getAll(): List<OverrideEntity>
 
+    @Query("""
+        SELECT o.* FROM session_override o
+        JOIN session s ON s.id = o.sessionId
+        JOIN course c ON c.id = s.courseId
+        WHERE c.sourceId = :sourceId
+    """)
+    suspend fun bySource(sourceId: String): List<OverrideEntity>
+
     @Query("SELECT * FROM session_override WHERE sessionId > :after ORDER BY sessionId LIMIT :limit")
     suspend fun backupPage(after: String, limit: Int): List<OverrideEntity>
 

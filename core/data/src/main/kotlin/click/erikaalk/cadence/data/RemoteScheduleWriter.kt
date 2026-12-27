@@ -2,6 +2,7 @@ package click.erikaalk.cadence.data
 
 import androidx.room.withTransaction
 import click.erikaalk.cadence.data.db.CadenceDatabase
+import click.erikaalk.cadence.data.db.OverrideEntity
 import click.erikaalk.cadence.data.db.toEntity
 import click.erikaalk.cadence.data.db.toModel
 import click.erikaalk.cadence.domain.CourseDiff
@@ -61,9 +62,10 @@ class RemoteScheduleWriter(private val db: CadenceDatabase, private val repo: Sc
         require(remote.sourceId != Course.SOURCE_MANUAL) { "手动课程不能通过教务同步修改" }
         val local = repo.coursesWithSessions(remote.sourceId)
         val hasOverlaps = remote.courses.any { course -> course.sessions.any { it.originalPeriods.isNotEmpty() } }
-        val edited = if (hasOverlaps) db.overrides().getAll().mapTo(mutableSetOf()) { it.sessionId } else emptySet()
-        val diff = DiffEngine.diff(local, remote, edited)
-        diff.identityUpdates.forEach { applyCourseChange(it) }
+        suspend fun sourceOverrides() = db.overrides().bySource(remote.sourceId).associateBy { it.sessionId }
+        val edits = if (hasOverlaps) sourceOverrides() else null
+        val diff = DiffEngine.diff(local, remote, edits?.keys.orEmpty())
+        diff.identityUpdates.forEach { applyCourseChange(it, emptyMap()) }
         if (!diff.hasChanges) return@withTransaction SyncOutcome.NoChanges
 
         if (diff.addedCourses.isNotEmpty()) {
@@ -81,7 +83,10 @@ class RemoteScheduleWriter(private val db: CadenceDatabase, private val repo: Sc
         val removable = diff.removedCourses.filter { it.sourceId == diff.sourceId && !it.isManual }
         if (removable.isNotEmpty()) db.courses().deleteByIds(removable.map { it.id })
 
-        SyncOutcome.Applied(diff, diff.changedCourses.flatMap { applyCourseChange(it) })
+        val overrides = edits ?: if (diff.changedCourses.any { it.changedSessions.isNotEmpty() }) {
+            sourceOverrides()
+        } else emptyMap()
+        SyncOutcome.Applied(diff, diff.changedCourses.flatMap { applyCourseChange(it, overrides) })
     }
 
     private fun newCourse(sourceId: String, remote: NormalizedCourse, used: Set<Int>): Course {
@@ -99,7 +104,10 @@ class RemoteScheduleWriter(private val db: CadenceDatabase, private val repo: Sc
     }
 
     /** 返回这门课改到的上课安排上待用户拿主意的覆盖冲突，给同步结果报数用。 */
-    private suspend fun applyCourseChange(change: CourseDiff): List<OverrideConflict> {
+    private suspend fun applyCourseChange(
+        change: CourseDiff,
+        overrides: Map<String, OverrideEntity>,
+    ): List<OverrideConflict> {
         // 合并只走 RemoteMerge —— user-owned 字段的保护只有那一处实现，也只有那一处测试。
         val course = if (change.nameChange != null || change.courseIdChanged) {
             RemoteMerge.mergeCourse(change.local, change.remote, Instant.now()).also { db.courses().update(it.toEntity()) }
@@ -122,7 +130,7 @@ class RemoteScheduleWriter(private val db: CadenceDatabase, private val repo: Sc
             val merged = RemoteMerge.mergeSession(sc.local, sc.remote)
             db.sessions().update(merged.toEntity())
             // 教务改了用户覆盖过的同一项：覆盖不动，冲突从覆盖里记下的教务值推出来（不另存），等用户自己定
-            val override = db.overrides().bySession(merged.id)?.toModel() ?: return@flatMap emptyList()
+            val override = overrides[merged.id]?.toModel() ?: return@flatMap emptyList()
             OverrideConflicts.pending(listOf(EffectiveSession(merged, course, override)))
         }
     }
