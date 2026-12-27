@@ -79,6 +79,10 @@ import click.erikaalk.cadence.domain.WeekGridEntry
 import click.erikaalk.cadence.domain.partnerCover
 import click.erikaalk.cadence.domain.planWeek
 import click.erikaalk.cadence.graph
+import click.erikaalk.cadence.data.ScheduleProgress
+import click.erikaalk.cadence.model.AuthState
+import click.erikaalk.cadence.model.ScheduleSource
+import click.erikaalk.cadence.model.SourceType
 import click.erikaalk.cadence.model.EffectiveSession
 import click.erikaalk.cadence.model.PartnerSchedule
 import click.erikaalk.cadence.model.PlanItem
@@ -88,6 +92,7 @@ import click.erikaalk.cadence.ui.detail.CourseDetailSheet
 import click.erikaalk.cadence.ui.detail.OverrideConflictSheet
 import click.erikaalk.cadence.ui.plan.PlanSheetState
 import click.erikaalk.cadence.ui.plan.PlanSheets
+import click.erikaalk.cadence.ui.settings.syncStatus
 import click.erikaalk.coloroskit.components.CoBarAction
 import click.erikaalk.coloroskit.components.CoButton
 import click.erikaalk.coloroskit.components.CoButtonSize
@@ -237,13 +242,7 @@ fun TimetableScreen(
                 // Loading：先把结构撑起来，数据到了不跳位、不闪。计划也要等到：只有计划没有课的人，不该先闪一下“暂无课程”
                 resolver == null || currentPlans == null -> TimetableSkeleton(bottomInset)
 
-                !hasContent -> CoEmptyState(
-                    title = "暂无课程",
-                    subtitle = "登录教务系统同步课表，或者手动添加",
-                    actionText = "去设置",
-                    onAction = onOpenSettings,
-                    modifier = Modifier.fillMaxSize().padding(bottom = bottomInset),
-                )
+                !hasContent -> EmptyTimetable(bottomInset, onOpenSettings)
 
                 else -> TimetableContent(
                     resolver = resolver,
@@ -262,6 +261,40 @@ fun TimetableScreen(
     }
 
     if (showConflicts) OverrideConflictSheet(conflicts, onDismiss = { showConflicts = false })
+}
+
+@Composable
+private fun EmptyTimetable(bottomInset: Dp, onOpenSettings: () -> Unit) {
+    val graph = LocalContext.current.graph
+    val sources by graph.uiSources.collectAsStateWithLifecycle()
+    val running by graph.sync.running.collectAsStateWithLifecycle()
+    if (sources.isEmpty()) return TimetableSkeleton(bottomInset)
+    val message = emptyTimetableMessage(sources, running)
+    CoEmptyState(
+        title = message.title,
+        subtitle = message.subtitle,
+        actionText = "去设置",
+        onAction = onOpenSettings,
+        modifier = Modifier.fillMaxSize().padding(bottom = bottomInset),
+    )
+}
+
+internal data class EmptyTimetableMessage(val title: String, val subtitle: String)
+
+internal fun emptyTimetableMessage(
+    sources: List<ScheduleSource>,
+    running: Map<String, ScheduleProgress>,
+): EmptyTimetableMessage {
+    val schools = sources.filter { it.sourceType == SourceType.SCHOOL && it.enabled }
+    val connected = schools.filter { it.authState == AuthState.CONNECTED }
+    val progress = connected.firstNotNullOfOrNull { running[it.id] }
+    if (progress != null) return EmptyTimetableMessage("正在同步课表", syncStatus(progress))
+    val subtitle = when {
+        connected.isNotEmpty() -> "在设置中选择学校，点击“立即同步”或手动添加课程"
+        schools.any { it.authState == AuthState.AUTH_EXPIRED } -> "学校登录已失效，请在设置中重新登录"
+        else -> "登录教务系统同步课表，或者手动添加"
+    }
+    return EmptyTimetableMessage("暂无课程", subtitle)
 }
 
 /** 列表顶部的上下文提示条（全局 DESIGN.md 11.3）：一句话 + 一个动作。 */
