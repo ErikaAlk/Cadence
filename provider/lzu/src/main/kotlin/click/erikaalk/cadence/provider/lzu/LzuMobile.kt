@@ -26,10 +26,12 @@ import javax.crypto.spec.SecretKeySpec
 
 /** 学校移动端协议，依据 FasterLZU 1.4.1 发布产物及学校接口校验。 */
 class LzuMobile : AccountAdapter {
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS).readTimeout(20, TimeUnit.SECONDS)
-        .followRedirects(false).build()
-    private val transport = MobileTransport(client, encrypted = true)
+    private val transport by lazy {
+        val client = OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS).readTimeout(20, TimeUnit.SECONDS)
+            .followRedirects(false).build()
+        MobileTransport(client, encrypted = true)
+    }
 
     override suspend fun login(username: String, password: String): ProviderResult<ProviderSession> =
         withContext(Dispatchers.IO) {

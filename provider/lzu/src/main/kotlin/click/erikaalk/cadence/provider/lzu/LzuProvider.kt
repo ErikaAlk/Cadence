@@ -27,9 +27,10 @@ import org.jsoup.nodes.Document
  * 从外部根本枚举不出真实端点（实测，见 CLAUDE.md）。
  */
 class LzuProvider(
-    private val http: LzuHttp = LzuHttp(),
+    http: LzuHttp? = null,
 ) : SchoolProvider {
 
+    private val web by lazy { http ?: LzuHttp() }
     private val mobile = LzuMobile()
     override val account: AccountAdapter = mobile
     override val campusCard: CampusCardAdapter = LzuCampusCard(mobile)
@@ -118,7 +119,7 @@ class LzuProvider(
         while (true) {
             val url = links.next() ?: break
 
-            when (val page = http.get(url, jar)) {
+            when (val page = web.get(url, jar)) {
                 // 登录态没了就直接往上报，别继续试一堆路径把学校请求量刷上去
                 is ProviderResult.Failure -> {
                     if (page.error is ProviderError.AuthExpired) return page

@@ -22,10 +22,12 @@ import java.util.concurrent.atomic.AtomicLong
 
 class LzuCampusCard(private val mobile: LzuMobile) : CampusCardAdapter {
     override val transportNotice = "学校校园卡接口使用 HTTP，校园卡令牌、余额和付款码会明文传输。学校账号密码仅通过 HTTPS 发送。"
-    private val client = OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS).followRedirects(false).build()
-    private val transport = MobileTransport(client)
-    private val paymentTransport = MobileTransport(client.newBuilder().retryOnConnectionFailure(false).build())
+    private val client by lazy {
+        OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS).followRedirects(false).build()
+    }
+    private val transport by lazy { MobileTransport(client) }
+    private val paymentTransport by lazy { MobileTransport(client.newBuilder().retryOnConnectionFailure(false).build()) }
 
     internal class CardSession(val account: String, val token: String, val source: ProviderSession, val generation: Long) {
         val createdAt = System.nanoTime()
