@@ -362,9 +362,12 @@ class LzuMobileTest {
         val invalid = Json.parseToJsonElement("""{"kcmc":"私人课程","jc":"11000000000000","skxql":9,"week":"1"}""").jsonObject
         val failure = assertIs<ProviderResult.Failure>(LzuMobile.SemesterRows().append(listOf(row, invalid)))
         assertEquals("第 2 条记录的课程星期超出支持范围", assertIs<ProviderError.ParseFailed>(failure.error).detail)
-        val list = Json.parseToJsonElement("""{"code":1,"data":[{},null]}""").jsonObject
-        val broken = assertIs<ProviderResult.Failure>(LzuMobile.scheduleResponse(list))
+        val list = Json.parseToJsonElement("""{"code":1,"data":[$row,null]}""").jsonObject
+        val broken = assertIs<ProviderResult.Failure>(LzuMobile.SemesterRows().appendResponse(list))
         assertEquals("课表中第 2 条课程记录格式无效", assertIs<ProviderError.ParseFailed>(broken.error).detail)
+        val multiple = Json.parseToJsonElement("""{"code":1,"data":[$invalid,null]}""").jsonObject
+        val earliest = assertIs<ProviderResult.Failure>(LzuMobile.SemesterRows().appendResponse(multiple))
+        assertEquals("第 1 条记录的课程星期超出支持范围", assertIs<ProviderError.ParseFailed>(earliest.error).detail)
     }
     @Test fun `移动端加密保留中文及完整分组边界`() {
         for (text in listOf("学校账号", "1234567890123456", "{\"app_os\":2,\"name\":\"\",\"pwd\":\"\"}")) {
@@ -433,8 +436,8 @@ class LzuMobileTest {
         val empty = Json.parseToJsonElement("""{"code":1,"data":null}""").jsonObject
         assertIs<click.erikaalk.cadence.provider.ProviderResult.Failure>(LzuMobile.loginResponse(empty))
         assertIs<click.erikaalk.cadence.provider.ProviderResult.Failure>(LzuMobile.calendarResponse(empty))
-        assertIs<click.erikaalk.cadence.provider.ProviderResult.Failure>(LzuMobile.scheduleResponse(empty))
+        assertIs<click.erikaalk.cadence.provider.ProviderResult.Failure>(LzuMobile.SemesterRows().appendResponse(empty))
         val invalid = Json.parseToJsonElement("""{"code":1,"data":[null]}""").jsonObject
-        assertIs<click.erikaalk.cadence.provider.ProviderResult.Failure>(LzuMobile.scheduleResponse(invalid))
+        assertIs<click.erikaalk.cadence.provider.ProviderResult.Failure>(LzuMobile.SemesterRows().appendResponse(invalid))
     }
 }

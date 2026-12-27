@@ -115,10 +115,7 @@ class LzuMobile : AccountAdapter {
                 val current = semester.newWeek()
                 val parsed = when (response) {
                     is ProviderResult.Failure -> response
-                    is ProviderResult.Success -> when (val rows = scheduleResponse(response.value)) {
-                        is ProviderResult.Failure -> rows
-                        is ProviderResult.Success -> current.append(rows.value)
-                    }
+                    is ProviderResult.Success -> current.appendResponse(response.value)
                 }
                 if (parsed is ProviderResult.Failure) {
                     pending.values.forEach { it.cancel() }
@@ -160,15 +157,6 @@ class LzuMobile : AccountAdapter {
             return ProviderResult.Success(weeks)
         }
 
-        internal fun scheduleResponse(root: JsonObject): ProviderResult<List<JsonObject>> {
-            val code = root.intOrNull("code") ?: return mobileParseFailure("课表响应缺少状态码")
-            if (code != 1) return ProviderResult.Failure(ProviderError.AuthExpired)
-            val data = root["data"] as? JsonArray ?: return mobileParseFailure("课表响应的课程列表无效")
-            return ProviderResult.Success(data.mapIndexed { index, row ->
-                row as? JsonObject ?: return mobileParseFailure("课表中第 ${index + 1} 条课程记录格式无效")
-            })
-        }
-
     }
 
     internal class SemesterRows private constructor(
@@ -192,8 +180,16 @@ class LzuMobile : AccountAdapter {
         private fun JsonObject.courseText(key: String) =
             requiredText(key)?.trim()?.takeUnless { it.equals("null", ignoreCase = true) }
 
-        fun append(rows: List<JsonObject>): ProviderResult<Unit> {
-            for ((index, row) in rows.withIndex()) {
+        fun appendResponse(root: JsonObject): ProviderResult<Unit> {
+            val code = root.intOrNull("code") ?: return mobileParseFailure("课表响应缺少状态码")
+            if (code != 1) return ProviderResult.Failure(ProviderError.AuthExpired)
+            val data = root["data"] as? JsonArray ?: return mobileParseFailure("课表响应的课程列表无效")
+            return append(data)
+        }
+
+        fun append(rows: List<JsonElement>): ProviderResult<Unit> {
+            for ((index, element) in rows.withIndex()) {
+                val row = element as? JsonObject ?: return mobileParseFailure("课表中第 ${index + 1} 条课程记录格式无效")
                 fun invalid(detail: String) = mobileParseFailure("第 ${index + 1} 条记录的$detail")
                 val name = row.courseText("kcmc")
                     ?: return invalid("课程名称为空或格式无效")
