@@ -43,6 +43,10 @@ internal class ForegroundTasks {
     private val registrations = ForegroundRequests()
     private val transfers = ForegroundRequests()
 
+    fun registerOnly(scope: CoroutineScope, revision: Long, register: suspend () -> Unit) {
+        registrations.submit(scope, revision) { register() }
+    }
+
     fun submit(
         scope: CoroutineScope,
         revision: Long,
@@ -55,12 +59,28 @@ internal class ForegroundTasks {
             // 每轮先完成教务读取，再按顺序上传。上传无需占用下一轮教务同步。
             transfers.submit(scope, it) { couple() }
         }
-        registrations.submit(scope, revision) { register() }
+        registerOnly(scope, revision, register)
     }
 }
 
 object ForegroundSync {
     private val tasks = ForegroundTasks()
+
+    fun registerKeepAlive(context: Context) {
+        val app = context.applicationContext
+        val graph = app.graph
+        tasks.registerOnly(graph.scope, graph.sync.restoreRevision) { registerSessions(app) }
+    }
+
+    private suspend fun registerSessions(app: Context) {
+        val graph = app.graph
+        if (!graph.settings.current().keepAliveEnabled) return
+        for (source in graph.repository.currentSources()) {
+            if (source.authState == AuthState.CONNECTED) {
+                graph.authStore.webLoginSession(source.id)?.let { KeepAlive.register(it) }
+            }
+        }
+    }
 
     /**
      * 静默同步。**不弹任何通知**——用户就在屏幕前，课表会自己刷新；
@@ -70,16 +90,8 @@ object ForegroundSync {
     fun trigger(context: Context) {
         val app = context.applicationContext
         val graph = app.graph
-        tasks.submit(graph.scope, graph.sync.restoreRevision, register = {
-            // 保活注册每次打开都要更新，课表同步单独检查六小时间隔。
-            if (graph.settings.current().keepAliveEnabled) {
-                for (source in graph.repository.currentSources()) {
-                    if (source.authState == AuthState.CONNECTED) {
-                        graph.authStore.webLoginSession(source.id)?.let { KeepAlive.register(it) }
-                    }
-                }
-            }
-        }, couple = { syncCouple(app) }) { revision ->
+        tasks.submit(graph.scope, graph.sync.restoreRevision, register = { registerSessions(app) },
+            couple = { syncCouple(app) }) { revision ->
             for (source in graph.repository.currentSources()) {
                 when (val outcome = graph.sync.syncOnOpen(source, revision)) {
                     is SyncOutcome.Applied -> ProviderLog.d(

@@ -150,7 +150,7 @@ fun SourceScreen(page: SubPage.Source, onBack: () -> Unit) {
                         trailing = CoTrailing.Switch(settings.keepAliveEnabled) { on ->
                             graph.scope.launch {
                                 graph.settings.setKeepAliveEnabled(on)
-                                if (on) ForegroundSync.trigger(context)
+                                if (on) ForegroundSync.registerKeepAlive(context)
                             }
                         },
                         enabled = connected || settings.keepAliveEnabled,
