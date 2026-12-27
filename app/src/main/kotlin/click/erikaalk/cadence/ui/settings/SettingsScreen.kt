@@ -80,6 +80,7 @@ fun SettingsScreen(
 
     val settings by graph.settings.settings.collectAsStateWithLifecycle(initialValue = CadenceSettings())
     val sources by graph.uiSources.collectAsStateWithLifecycle()
+    val running by graph.sync.running.collectAsStateWithLifecycle()
     val schedule by graph.uiSchedule.collectAsStateWithLifecycle()
     val partner by graph.couple.partner.collectAsStateWithLifecycle()
     val access by graph.reminders.notificationAccess.collectAsStateWithLifecycle()
@@ -183,7 +184,9 @@ fun SettingsScreen(
                         CoListItem(
                             source.displayName,
                             p,
-                            summary = sourceSummary(source),
+                            summary = if (source.authState == AuthState.CONNECTED && source.id in running) {
+                                syncStatus(running[source.id])
+                            } else sourceSummary(source),
                             trailing = CoTrailing.Arrow,
                             onClick = {
                                 // 从没登录过就直接去登录，没有别的可看

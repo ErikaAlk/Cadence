@@ -21,6 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import click.erikaalk.cadence.data.CadenceSettings
+import click.erikaalk.cadence.data.ScheduleProgress
 import click.erikaalk.cadence.data.SyncOutcome
 import click.erikaalk.cadence.designsystem.component.CadencePage
 import click.erikaalk.cadence.designsystem.component.CardGroup
@@ -65,7 +66,6 @@ fun SourceScreen(sourceId: String, onBack: () -> Unit) {
     val schedule by graph.uiSchedule.collectAsStateWithLifecycle()
     val running by graph.sync.running.collectAsStateWithLifecycle()
     val syncing = sourceId in running
-    val progress = running[sourceId]
     var confirmLogout by remember { mutableStateOf(false) }
     var showDiagnostics by remember { mutableStateOf(false) }
     var showConflicts by remember { mutableStateOf(false) }
@@ -110,12 +110,8 @@ fun SourceScreen(sourceId: String, onBack: () -> Unit) {
                         source.authState == AuthState.AUTH_EXPIRED -> "登录已失效"
                         else -> source.lastSyncTime?.let { Format.ago(it) + "同步" }
                     },
-                    trailing = when {
-                        progress != null && progress.completed == progress.total -> CoTrailing.Status("正在更新课表…", arrow = false)
-                        progress != null -> CoTrailing.Status("已读取 ${progress.completed}/${progress.total} 周", arrow = false)
-                        syncing -> CoTrailing.Status("正在同步…", arrow = false)
-                        else -> CoTrailing.None
-                    },
+                    trailing = if (connected && syncing) CoTrailing.Status(syncStatus(running[sourceId]), arrow = false)
+                        else CoTrailing.None,
                     enabled = connected && !syncing,
                     onClick = {
                         scope.launch {
@@ -202,6 +198,12 @@ fun SourceScreen(sourceId: String, onBack: () -> Unit) {
     if (showConflicts) {
         OverrideConflictSheet(conflicts, onDismiss = { showConflicts = false })
     }
+}
+
+internal fun syncStatus(progress: ScheduleProgress?): String = when {
+    progress == null -> "正在同步…"
+    progress.completed == progress.total -> "正在更新课表…"
+    else -> "已读取 ${progress.completed}/${progress.total} 周"
 }
 
 internal fun showKeepAlive(accountLogin: Boolean, enabled: Boolean) = enabled || !accountLogin
