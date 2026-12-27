@@ -12,7 +12,6 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import click.erikaalk.cadence.designsystem.CadenceTheme
 import click.erikaalk.cadence.graph
-import click.erikaalk.cadence.model.AuthState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -78,7 +77,7 @@ class LoginActivity : ComponentActivity() {
                     finished = true
                     CoroutineScope(Dispatchers.Default).launch {
                         graph.authStore.save(providerId, session)
-                        graph.repository.setAuthState(providerId, AuthState.CONNECTED)
+                        graph.repository.recordLogin(providerId)
                         runOnUiThread {
                             setResult(Activity.RESULT_OK)
                             finish()

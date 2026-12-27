@@ -103,6 +103,10 @@ class ScheduleRepository(
 
     suspend fun upsertSource(source: ScheduleSource) = db.sources().upsert(source.toEntity())
 
+    /** 仅用于用户主动登录。自动续期保留上次同步时间。 */
+    suspend fun recordLogin(sourceId: String) =
+        db.sources().recordLogin(sourceId, click.erikaalk.cadence.model.AuthState.CONNECTED.name)
+
     suspend fun setAuthState(sourceId: String, state: click.erikaalk.cadence.model.AuthState) =
         db.sources().updateAuthState(sourceId, state.name)
 

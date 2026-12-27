@@ -55,7 +55,7 @@ class SchoolAccounts(
                     clearCached(sourceId)
                     authStore.saveCredentials(sourceId, username, password)
                     authStore.save(sourceId, result.value)
-                    repository.setAuthState(sourceId, AuthState.CONNECTED)
+                    repository.recordLogin(sourceId)
                 }
             }
             result

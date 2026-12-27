@@ -280,6 +280,18 @@ class RemoteScheduleWriterTest {
     }
 
     @Test
+    fun `重新登录清除上次同步时间并保留课表和同步开关`() = runTest {
+        val source = ScheduleSource("school", "school", "教务", SourceType.SCHOOL, syncEnabled = false)
+        repo.upsertSource(source)
+        writer.commitSync(source.id, remote(monday))
+        val previous = requireNotNull(repo.source(source.id))
+        assertNotNull(previous.lastSyncTime)
+        repo.recordLogin(source.id)
+        assertEquals(previous.copy(lastSyncTime = null), repo.source(source.id))
+        assertEquals("数据结构", db.courses().getAll().single().officialName)
+    }
+
+    @Test
     fun `同步写入失败时保留来源状态、学期和原有课表`() = runTest {
         val id = importWithOverride()
         val source = ScheduleSource("school", "school", "教务", SourceType.SCHOOL)
