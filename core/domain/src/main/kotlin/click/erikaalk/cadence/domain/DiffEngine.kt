@@ -187,6 +187,10 @@ object DiffEngine {
                 added += rc
                 continue
             }
+            if (match.sameSchedule(rc)) {
+                unchanged++
+                continue
+            }
             val adjusted = rc.preserveLocalPeriods(match, overriddenSessionIds)
                 .preserveLocalWeeks(match, overriddenSessionIds)
                 .preserveOverriddenPeriods(match, overriddenSessionIds)
@@ -200,6 +204,18 @@ object DiffEngine {
         val removed = localOfSource.filterIndexed { index, _ -> !usedLocal[index] }
 
         return ScheduleDiff(sourceId, added, removed, changed, unchanged, identityUpdates)
+    }
+
+    /** 编号也要相同。只补录编号的同步仍需进入正常匹配流程。 */
+    private fun CourseWithSessions.sameSchedule(remote: NormalizedCourse): Boolean {
+        if (course.sourceCourseId != remote.sourceCourseId || course.officialName != remote.officialName ||
+            sessions.size != remote.sessions.size
+        ) return false
+        return sessions.indices.all { i ->
+            val old = sessions[i]
+            val incoming = remote.sessions[i]
+            old.sourceSessionId == incoming.sourceSessionId && old.key() == incoming.key()
+        }
     }
 
     /** 先给整张课表保留课程编号，再处理同名课。每组内用原始排课区分班次。 */
