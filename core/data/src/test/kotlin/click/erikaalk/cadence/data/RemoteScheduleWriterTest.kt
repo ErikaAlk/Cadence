@@ -368,8 +368,22 @@ class RemoteScheduleWriterTest {
     }
 
     @Test
+    fun `认证失效后同一账号的进行中请求不能恢复已登录状态`() = runTest {
+        val accounts = SchoolAccounts(ProviderRegistry(emptyList()), AuthStore(ApplicationProvider.getApplicationContext()), repo)
+        val source = ScheduleSource("school", "school", "教务", SourceType.SCHOOL, authState = AuthState.CONNECTED)
+        repo.upsertSource(source)
+        val access = SchoolAccounts.Access(ProviderSession(mapOf("session" to "previous")), accounts.revision(source.id))
+        accounts.withSourceLock(source.id) {
+            assertEquals(true, accounts.isCurrent(source.id, access))
+            repo.setAuthState(source.id, AuthState.AUTH_EXPIRED)
+            assertEquals(false, accounts.isCurrent(source.id, access))
+        }
+    }
+
+    @Test
     fun `登录代次未变但会话已清除时拒绝旧教务响应`() = runTest {
         val accounts = SchoolAccounts(ProviderRegistry(emptyList()), AuthStore(ApplicationProvider.getApplicationContext()), repo)
+        repo.upsertSource(ScheduleSource("school", "school", "教务", SourceType.SCHOOL, authState = AuthState.CONNECTED))
         val access = SchoolAccounts.Access(ProviderSession(mapOf("session" to "previous")), accounts.revision("school"))
         accounts.withSourceLock("school") {
             assertEquals(false, accounts.canApplySchedule("school", access))

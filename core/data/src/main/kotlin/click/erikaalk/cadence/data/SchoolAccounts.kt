@@ -67,11 +67,12 @@ class SchoolAccounts(
         }
     }
 
-    /** 必须持有来源锁。 */
-    internal fun isCurrent(sourceId: String, access: Access) = access.revision == (revisions[sourceId] ?: 0)
+    /** 持有来源锁。另一项请求可能已确认登录失效，此时账号代次仍然相同。 */
+    internal suspend fun isCurrent(sourceId: String, access: Access) =
+        access.revision == revision(sourceId) && repository.source(sourceId)?.authState == AuthState.CONNECTED
 
     /** 持有来源锁时检查。校园卡重新认证可能在同一账号下换发会话。 */
-    internal fun canApplySchedule(sourceId: String, access: Access) =
+    internal suspend fun canApplySchedule(sourceId: String, access: Access) =
         isCurrent(sourceId, access) && authStore.load(sourceId) == access.session
 
     private suspend fun clearCached(sourceId: String) {
