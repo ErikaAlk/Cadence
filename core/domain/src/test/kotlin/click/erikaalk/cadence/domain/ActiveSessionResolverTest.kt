@@ -1,5 +1,6 @@
 package click.erikaalk.cadence.domain
 
+import click.erikaalk.cadence.model.PeriodDefinition
 import click.erikaalk.cadence.model.WeekSet
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -21,6 +22,18 @@ class ActiveSessionResolverTest {
 
     private val math = TestSchedule.course("math", "高等数学")
     private val physics = TestSchedule.course("phys", "大学物理")
+
+    @Test
+    fun `作息结束时间无效时最后一分钟的课程结束在次日零点`() {
+        val session = TestSchedule.session("late", math, DayOfWeek.MONDAY, 1, 1, WeekSet.of(1))
+        val periods = TestSchedule.periods.copy(
+            periods = listOf(PeriodDefinition(1, LocalTime.of(23, 59), LocalTime.MIDNIGHT)),
+        )
+        val resolver = ActiveSessionResolver(TestSchedule.schedule(session).copy(defaultPeriods = periods))
+        val lesson = resolver.classesOn(TestSchedule.semesterStart).single()
+        assertEquals(TestSchedule.semesterStart.plusDays(1).atStartOfDay(), lesson.end)
+        assertTrue(resolver.isInClass(lesson.start))
+    }
 
     // ── 教学周 ──────────────────────────────────────────────
 

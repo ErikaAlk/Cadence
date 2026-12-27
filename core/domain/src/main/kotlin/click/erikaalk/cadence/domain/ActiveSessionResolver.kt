@@ -9,7 +9,6 @@ import click.erikaalk.cadence.model.Semester
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalDateTime
-import java.time.LocalTime
 import java.time.ZoneOffset
 import java.time.ZonedDateTime
 import java.time.temporal.ChronoUnit
@@ -316,18 +315,15 @@ class ActiveSessionResolver(val schedule: Schedule) {
         val end = periods.endOf(session.endPeriod)
             ?: schedule.defaultPeriods.endOf(session.endPeriod)
             ?: return null
+        val startAt = date.atTime(start)
         return ScheduledClass(
             session = session,
             date = date,
             week = week,
-            start = LocalDateTime.of(date, start),
-            end = LocalDateTime.of(date, endOrLater(start, end)),
+            start = startAt,
+            end = if (end.isAfter(start)) date.atTime(end) else startAt.plusMinutes(1),
         )
     }
-
-    /** 防御脏作息数据：结束时间早于开始时间时至少给一分钟，不要产生负长度的课。 */
-    private fun endOrLater(start: LocalTime, end: LocalTime): LocalTime =
-        if (end.isAfter(start)) end else start.plusMinutes(1)
 
     // ── 此刻 ────────────────────────────────────────────────
 
