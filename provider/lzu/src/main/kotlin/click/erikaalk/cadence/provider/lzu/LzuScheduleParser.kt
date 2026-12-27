@@ -53,18 +53,21 @@ object LzuScheduleParser {
             return Outcome.NotASchedule("网页标题指向其他课表")
         }
 
-        val personal = doc.select("table#timetable")
-        val candidates = if (personal.isNotEmpty()) personal.asSequence().map(::ScheduleTable)
-        else doc.select("table").asSequence().map(::ScheduleTable).filter {
-            it.dayColumns.size >= MIN_DAY_COLUMNS && it.hasPeriodColumn()
-        }
         var excluded = false
+        fun eligible(table: ScheduleTable): Boolean {
+            if (table.captions.none(LzuProvider.ScheduleLabels::isOtherSchedule)) return true
+            excluded = true
+            return false
+        }
+        // 编号也可能只标在历史表上。明确排除它之后，仍需核对同页其他表的学期。
+        val candidates = doc.select("table#timetable").asSequence().map(::ScheduleTable)
+            .filter(::eligible).ifEmpty {
+                doc.select("table:not(#timetable)").asSequence().map(::ScheduleTable).filter {
+                    it.dayColumns.size >= MIN_DAY_COLUMNS && it.hasPeriodColumn() && eligible(it)
+                }
+            }
         var selected: ScheduleTable? = null
         for (candidate in candidates) {
-            if (candidate.captions.any(LzuProvider.ScheduleLabels::isOtherSchedule)) {
-                excluded = true
-                continue
-            }
             if (selected != null) return Outcome.NotASchedule("页面包含多张课表，无法确定个人课表", tableFound = true)
             selected = candidate
         }
@@ -85,7 +88,7 @@ object LzuScheduleParser {
         ) {
             return Outcome.NotASchedule("课表星期列缺失或重复", tableFound = true)
         }
-        if (personal.isNotEmpty() && !table.hasPeriodColumn()) {
+        if (table.personal && !table.hasPeriodColumn()) {
             return Outcome.NotASchedule("个人课表缺少节次列", tableFound = true)
         }
 

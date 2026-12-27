@@ -171,6 +171,14 @@ class LzuScheduleParserTest {
 
     @Test fun `同页明确标注本学期和历史课表时只读取本学期`() {
         val grid = gridHtml.substringAfter("<body>").substringBefore("</body>")
+        val markedOld = grid.replaceFirst("<table ", "<table id='timetable' ")
+            .replaceFirst("<tr>", "<caption>上学期个人课表</caption><tr>")
+            .replace("工程制图", "历史排课")
+        val unmarkedCurrent = grid.replaceFirst("<tr>", "<caption>本学期个人课表</caption><tr>")
+        assertEquals(parsed(gridHtml), parsed(page(markedOld + unmarkedCurrent)))
+        assertEquals(parsed(gridHtml), parsed(page(unmarkedCurrent + markedOld)))
+        val unclear = LzuScheduleParser.parse(page(markedOld + grid))
+        assertTrue(unclear is LzuScheduleParser.Outcome.NotASchedule && unclear.tableFound)
         for (table in listOf(grid, grid.replaceFirst("<table ", "<table id='timetable' "))) {
             val current = table.replaceFirst("<tr>", "<caption>本学期个人课表</caption><tr>")
             val old = table.replaceFirst("<tr>", "<caption>上学期个人课表</caption><tr>")
