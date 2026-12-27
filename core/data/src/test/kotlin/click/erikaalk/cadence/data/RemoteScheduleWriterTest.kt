@@ -652,10 +652,14 @@ class RemoteScheduleWriterTest {
             val diagnosis = async(start = CoroutineStart.UNDISPATCHED) {
                 accounts.fetchSchedule("school", onDiagnosticStart = { started = true })
             }
+            testScheduler.runCurrent()
+            assertEquals(false, diagnosis.isCompleted)
             accounts.logout("school")
+            testScheduler.runCurrent()
+            assertEquals(true, diagnosis.isCompleted)
             diagnosis
         }
-        pending.await()
+        assertEquals(true, pending.await() is ProviderResult.Failure)
         assertEquals(false, started)
     }
 
