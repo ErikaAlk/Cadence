@@ -220,6 +220,20 @@ class TimetableUrlsTest {
     }
 
     @Test
+    fun `课表类型字段大小写不同或重复出现时只保留个人课表`() {
+        val path = LzuEndpoints.BASE + LzuEndpoints.TIMETABLE_PATH
+        val personal = "$path?TimetableType=student"
+        val urls = listOf(
+            "$path?TimetableType=ROOM",
+            "$path?timetableType=STUDENT&TIMETABLETYPE=TEACHER",
+            "$path/?timetableType=ROOM",
+            path.replace("showTimetable.do", "ShowTimetable.do") + "?timetableType=TEACHER",
+            personal,
+        )
+        assertEquals(listOf(personal), urls.sameSite())
+    }
+
+    @Test
     fun `同一页面不同锚点只请求一次且保留不同学期的参数`() {
         val links = listOf("$base?term=1#a", "$base?term=1#b", "$base?term=2", "$base?term=2#c", "https://example.org/")
         assertEquals(listOf("$base?term=1", "$base?term=2"), links.sameSite())

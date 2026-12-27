@@ -241,9 +241,14 @@ internal fun HttpUrl.diagnosticPath(): String =
         it.substringBefore(';').substringBefore("%3B").substringBefore("%3b")
     }
 
-internal fun HttpUrl.allowsStudentSchedule(): Boolean =
-    pathSegments.last().substringBefore(';') != "showTimetable.do" ||
-        queryParameterValues("timetableType").all { it.equals("STUDENT", ignoreCase = true) }
+internal fun HttpUrl.allowsStudentSchedule(): Boolean {
+    val page = pathSegments.lastOrNull { it.isNotEmpty() }?.substringBefore(';')
+    if (!page.equals("showTimetable.do", ignoreCase = true)) return true
+    return (0 until querySize).all { index ->
+        !queryParameterName(index).equals("timetableType", ignoreCase = true) ||
+            queryParameterValue(index).equals("STUDENT", ignoreCase = true)
+    }
+}
 
 /** 只在单条跳转链中记录请求。换发 Cookie 之后允许再次访问原页面。 */
 internal class RedirectVisits {
