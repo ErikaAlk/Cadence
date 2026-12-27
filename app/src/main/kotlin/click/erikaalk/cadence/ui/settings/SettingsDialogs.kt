@@ -228,7 +228,7 @@ fun CurrentWeekDialog(onDismiss: () -> Unit, onPickDate: () -> Unit) {
                         return@launch
                     }
                     graph.settings.confirmSemester(date)
-                    graph.postCommit.onScheduleChanged()
+                    if (date != semester.firstMonday) graph.postCommit.onScheduleChanged()
                 }
             },
         ),

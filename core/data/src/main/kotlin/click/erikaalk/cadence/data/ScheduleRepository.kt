@@ -464,7 +464,7 @@ class ScheduleRepository(
             if (latest.firstMonday != original.firstMonday || latest.totalWeeks < original.totalWeeks) {
                 return@editSemester null
             }
-            latest.copy(startDate = startDate)
+            if (startDate == latest.firstMonday) latest else latest.copy(startDate = startDate)
         }
 
     private suspend fun editSemester(expectedId: String?, edit: (Semester?) -> Semester?): Boolean = db.withTransaction {

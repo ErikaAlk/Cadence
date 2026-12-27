@@ -826,6 +826,15 @@ class RemoteScheduleWriterTest {
     }
 
     @Test
+    fun `确认本周周次不变时保留实际开学日`() = runTest {
+        val original = Semester("term", "school", null, "秋季", LocalDate.of(2026, 9, 9), 16, true)
+        repo.setActiveSemester(original)
+        writer.commitSync(original.sourceId, remote(monday.copy(weeks = WeekSet.of(19))))
+        assertEquals(true, repo.setSemesterStart(original, original.firstMonday))
+        assertEquals(original.copy(totalWeeks = 19), repo.activeSemester())
+    }
+
+    @Test
     fun `校准提交前同一学期的开学日期已变化时保留新日期`() = runTest {
         val initial = Semester("term", "school", null, "秋季", LocalDate.of(2026, 9, 7), 16, true)
         repo.setActiveSemester(initial)
