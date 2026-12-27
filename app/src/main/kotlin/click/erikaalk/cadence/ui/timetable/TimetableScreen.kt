@@ -412,13 +412,16 @@ private fun TimetableSkeleton(bottomInset: Dp) {
     val line = cadenceColors.divider
     DayHeaderRow(dates = emptyList(), today = LocalToday.current, scale = scale, labels = emptyList())
     Box(Modifier.fillMaxWidth().height(GRID_LINE).background(line))
-    Column(Modifier.fillMaxSize().padding(bottom = bottomInset)) {
-        repeat(SKELETON_PERIODS) {
-            Box(Modifier.fillMaxWidth().height(CELL_HEIGHT * scale)) {
-                Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(GRID_LINE).background(line))
-            }
+    Box(Modifier.fillMaxSize().padding(bottom = bottomInset).drawBehind {
+        val step = (CELL_HEIGHT * scale).roundToPx()
+        val divider = Size(size.width, GRID_LINE.roundToPx().toFloat())
+        for (period in 1..SKELETON_PERIODS) {
+            val bottom = minOf(size.height, (step * period).toFloat())
+            if (bottom < divider.height) break
+            drawRect(line, topLeft = Offset(0f, bottom - divider.height), size = divider)
+            if (bottom == size.height) break
         }
-    }
+    })
 }
 
 /** [labels] 与 [dates] 一一对应：校历改过的那天（放假、调休）用它替代日期。 */
