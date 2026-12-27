@@ -205,7 +205,7 @@ class LzuMobileTest {
             val failed = kotlinx.coroutines.withTimeoutOrNull(2_000) { readWeeks(waiting) }
             assertTrue(failed is ProviderResult.Failure)
             val detail = assertIs<ProviderError.ParseFailed>(failed.error).detail
-            assertTrue(detail in listOf("读取第 2 周时，课程名称为空或格式无效", "读取第 3 周时，课程名称为空或格式无效"), detail)
+            assertTrue(detail in listOf("读取第 2 周时，第 1 条记录的课程名称为空或格式无效", "读取第 3 周时，第 1 条记录的课程名称为空或格式无效"), detail)
             Files.writeString(input, """{"code":1,"data":[{"kcmc":"通信原理","jc":"11000000000000","skxql":"2","week":"1,21"}]}""")
             val outside = assertIs<ProviderResult.Failure>(readWeeks())
             assertIs<ProviderError.ParseFailed>(outside.error)
@@ -264,6 +264,16 @@ class LzuMobileTest {
         val row = Json.parseToJsonElement("""{"kcmc":"通信原理","jc":"11000000000000","skxql":"2","week":"1,2,"}""").jsonObject
         val result = assertIs<ProviderResult.Failure>(LzuMobile.SemesterRows().append(listOf(row)))
         assertIs<click.erikaalk.cadence.provider.ProviderError.ParseFailed>(result.error)
+    }
+
+    @Test fun `诊断定位无效课程序号且不复制课程内容`() {
+        val row = Json.parseToJsonElement("""{"kcmc":"通信原理","jc":"11000000000000","skxql":2,"week":"1"}""").jsonObject
+        val invalid = Json.parseToJsonElement("""{"kcmc":"私人课程","jc":"11000000000000","skxql":9,"week":"1"}""").jsonObject
+        val failure = assertIs<ProviderResult.Failure>(LzuMobile.SemesterRows().append(listOf(row, invalid)))
+        assertEquals("第 2 条记录的课程星期超出支持范围", assertIs<ProviderError.ParseFailed>(failure.error).detail)
+        val list = Json.parseToJsonElement("""{"code":1,"data":[{},null]}""").jsonObject
+        val broken = assertIs<ProviderResult.Failure>(LzuMobile.scheduleResponse(list))
+        assertEquals("课表中第 2 条课程记录格式无效", assertIs<ProviderError.ParseFailed>(broken.error).detail)
     }
     @Test fun `移动端加密保留中文及完整分组边界`() {
         for (text in listOf("学校账号", "1234567890123456", "{\"app_os\":2,\"name\":\"\",\"pwd\":\"\"}")) {

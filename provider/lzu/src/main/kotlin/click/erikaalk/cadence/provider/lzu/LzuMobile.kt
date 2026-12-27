@@ -167,8 +167,9 @@ class LzuMobile : AccountAdapter {
             val code = root.intOrNull("code") ?: return mobileParseFailure("课表响应缺少状态码")
             if (code != 1) return ProviderResult.Failure(ProviderError.AuthExpired)
             val data = root["data"] as? JsonArray ?: return mobileParseFailure("课表响应的课程列表无效")
-            if (data.any { it !is JsonObject }) return mobileParseFailure("课表响应含有无效课程记录")
-            return ProviderResult.Success(data.map { it as JsonObject })
+            return ProviderResult.Success(data.mapIndexed { index, row ->
+                row as? JsonObject ?: return mobileParseFailure("课表中第 ${index + 1} 条课程记录格式无效")
+            })
         }
 
     }
@@ -186,26 +187,27 @@ class LzuMobile : AccountAdapter {
             requiredText(key)?.trim()?.takeUnless { it.equals("null", ignoreCase = true) }
 
         fun append(rows: List<JsonObject>): ProviderResult<Unit> {
-            for (row in rows) {
+            for ((index, row) in rows.withIndex()) {
+                fun invalid(detail: String) = mobileParseFailure("第 ${index + 1} 条记录的$detail")
                 val name = row.courseText("kcmc")
-                    ?: return mobileParseFailure("课程名称为空或格式无效")
-                if (!row["jsxm"].isOptionalText()) return mobileParseFailure("课程教师格式无效")
-                if (!row["skjsl"].isOptionalText()) return mobileParseFailure("课程教室格式无效")
-                val mask = row.nonBlankText("jc") ?: return mobileParseFailure("课程节次为空")
-                if (mask.length != 14 || mask.any { it != '0' && it != '1' }) return mobileParseFailure("课程节次格式无效")
-                if (mask[4] != '0' || mask[5] != '0') return mobileParseFailure("课表包含尚未配置作息的中午课程")
+                    ?: return invalid("课程名称为空或格式无效")
+                if (!row["jsxm"].isOptionalText()) return invalid("课程教师格式无效")
+                if (!row["skjsl"].isOptionalText()) return invalid("课程教室格式无效")
+                val mask = row.nonBlankText("jc") ?: return invalid("课程节次为空")
+                if (mask.length != 14 || mask.any { it != '0' && it != '1' }) return invalid("课程节次格式无效")
+                if (mask[4] != '0' || mask[5] != '0') return invalid("中午课程尚未配置作息")
                 val periods = mask.indices.filter { mask[it] == '1' }.map { if (it < 4) it + 1 else it - 1 }
-                if (periods.isEmpty()) return mobileParseFailure("课程没有上课节次")
-                val weekText = row.nonBlankText("week") ?: return mobileParseFailure("课程周次为空")
+                if (periods.isEmpty()) return invalid("课程没有上课节次")
+                val weekText = row.nonBlankText("week") ?: return invalid("课程周次为空")
                 val weeks = mutableListOf<Int>()
                 for (part in weekText.split(',')) {
-                    val week = part.trim().toIntOrNull() ?: return mobileParseFailure("课程周次格式无效")
-                    if (week !in 1..WeekSet.MAX_WEEK) return mobileParseFailure("课程周次超出支持范围")
-                    if (week > totalWeeks) return mobileParseFailure("第 ${week} 周超出学校校历的 ${totalWeeks} 周")
+                    val week = part.trim().toIntOrNull() ?: return invalid("课程周次格式无效")
+                    if (week !in 1..WeekSet.MAX_WEEK) return invalid("课程周次超出支持范围")
+                    if (week > totalWeeks) return invalid("第 ${week} 周超出学校校历的 ${totalWeeks} 周")
                     weeks += week
                 }
-                val day = row.intOrNull("skxql") ?: return mobileParseFailure("课程星期为空或格式无效")
-                if (day !in 1..7) return mobileParseFailure("课程星期超出支持范围")
+                val day = row.intOrNull("skxql") ?: return invalid("课程星期为空或格式无效")
+                if (day !in 1..7) return invalid("课程星期超出支持范围")
                 val sessions = byName.getOrPut(name) { linkedSetOf() }
                 val weekSet = WeekSet.of(weeks)
                 val teacher = row.courseText("jsxm")
