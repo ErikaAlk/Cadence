@@ -292,6 +292,22 @@ class RemoteScheduleWriterTest {
     }
 
     @Test
+    fun `重叠周段只保留一次共同周且个人教室按修改范围还原`() = runTest {
+        val first = monday.copy(sourceSessionId = null, weeks = WeekSet.range(1, 4), location = "B201")
+        val second = monday.copy(sourceSessionId = null, weeks = WeekSet.range(5, 7))
+        sync(first, second)
+        val id = db.sessions().getAll().single { it.location == "B201" }.id
+        repo.setOverride(SessionOverride(id, location = "C303"))
+        val parts = listOf(second.copy(weeks = WeekSet.range(1, 3)), second.copy(weeks = WeekSet.of(4)), second)
+        val incoming = remote(second.copy(weeks = WeekSet.range(1, 7), beforeWeekMerge = parts))
+        val result = writer.commit(incoming) as SyncOutcome.Applied
+        assertEquals(id, result.conflicts.single().sessionId)
+        assertEquals(first.weeks, db.sessions().byId(id)!!.toModel().weeks)
+        assertEquals(second.weeks, db.sessions().getAll().single { it.id != id }.toModel().weeks)
+        assertEquals(SyncOutcome.NoChanges, writer.commit(incoming))
+    }
+
+    @Test
     fun `学期中停课一周时保留其余周次的个人教室`() = runTest {
         val full = monday.copy(sourceSessionId = null)
         sync(full)

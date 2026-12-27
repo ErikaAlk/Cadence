@@ -206,9 +206,22 @@ object LzuScheduleParser {
             val parts = group.distinctBy { it.weeks }
             if (parts.size == 1) return@map first
             val weeks = parts.fold(WeekSet.EMPTY) { total, part -> total + part.weeks }
-            // 只保留互不重叠的周段，恢复个人修改时不能重复排课。
             val disjoint = parts.sumOf { it.weeks.count } == weeks.count
-            first.copy(weeks = weeks, beforeWeekMerge = if (disjoint) parts else emptyList())
+            val segments = if (disjoint) parts else {
+                // 按原记录的交集拆出互不重叠的周段，便于同步时还原个人修改。
+                val ranges = mutableListOf(weeks)
+                for (part in parts) {
+                    for (index in ranges.indices) {
+                        val range = ranges[index]
+                        val shared = range intersect part.weeks
+                        if (shared.isEmpty || shared == range) continue
+                        ranges[index] = shared
+                        ranges += range - shared
+                    }
+                }
+                ranges.sortedBy { it.firstWeek() }.map { first.copy(weeks = it) }
+            }
+            first.copy(weeks = weeks, beforeWeekMerge = segments)
         }
     }
 

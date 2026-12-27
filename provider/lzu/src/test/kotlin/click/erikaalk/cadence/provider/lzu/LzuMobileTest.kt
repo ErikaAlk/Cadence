@@ -264,6 +264,22 @@ class LzuMobileTest {
         }
     }
 
+    @Test fun `同一时段的周次部分重复时保留可区分的周段且每周只出现一次`() {
+        val rows = listOf("1,2,3,4", "4,5,6,7", "1,2,3,4,5,6,7").map { weeks ->
+            Json.parseToJsonElement("""{"kcmc":"通信原理","jc":"11000000000000","skxql":2,"week":"$weeks"}""").jsonObject
+        }
+        for (order in listOf(rows, rows.reversed())) {
+            val semester = LzuMobile.SemesterRows()
+            assertIs<ProviderResult.Success<Unit>>(semester.append(order))
+            val merged = semester.finish().value.courses.single().sessions.single()
+            assertEquals(WeekSet.range(1, 7), merged.weeks)
+            assertEquals(
+                listOf(WeekSet.range(1, 3), WeekSet.of(4), WeekSet.range(5, 7)),
+                merged.beforeWeekMerge.map { it.weeks },
+            )
+        }
+    }
+
     @Test fun `相同教室合并前后半学期时保留独立周段`() {
         val rows = listOf("1,2,3,4", "5,6,7,8").map { weeks ->
             Json.parseToJsonElement("""{"kcmc":"通信原理","jc":"11000000000000","skxql":2,"week":"$weeks","skjsl":"A101"}""").jsonObject
