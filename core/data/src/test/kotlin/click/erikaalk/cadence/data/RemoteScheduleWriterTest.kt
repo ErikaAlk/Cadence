@@ -114,6 +114,21 @@ class RemoteScheduleWriterTest {
     }
 
     @Test
+    fun `跨周重叠课程保留个人修改对应的原周次`() = runTest {
+        val full = monday.copy(sourceSessionId = null, startPeriod = 1)
+        val second = full.copy(startPeriod = 2, endPeriod = 2, weeks = WeekSet.of(2))
+        sync(full, second)
+        val id = db.sessions().getAll().single { it.startPeriod == 2 }.id
+        repo.setOverride(SessionOverride(id, location = "A101"))
+        val merged = remote(full.copy(beforeWeekMerge = listOf(full, second)))
+        assertEquals(SyncOutcome.NoChanges, writer.commit(merged))
+        assertEquals(overriddenAt503(id), override(id))
+        repo.clearOverride(id)
+        assertEquals(true, writer.commit(merged) is SyncOutcome.Applied)
+        assertEquals(1, db.sessions().getAll().single().startPeriod)
+    }
+
+    @Test
     fun `合并重叠课程时保留单独修改过的分段且清除覆盖后正常合并`() = runTest {
         val full = monday.copy(sourceSessionId = null, startPeriod = 1)
         val second = full.copy(startPeriod = 2, endPeriod = 2)

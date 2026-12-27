@@ -104,7 +104,38 @@ object LzuScheduleParser {
      * 地点或教师不一样就**不合**——那是真的两次不同安排。
      */
     internal fun normalizeSessions(sessions: List<NormalizedSession>): List<NormalizedSession> =
-        mergeAdjacent(mergeSameSlot(sessions))
+        mergeAdjacent(mergeSameSlot(sessions)).let(::mergeAcrossWeeks)
+
+    private fun mergeAcrossWeeks(sessions: List<NormalizedSession>): List<NormalizedSession> {
+        if (sessions.size < 2) return sessions
+        val groups = sessions.groupBy { Triple(it.dayOfWeek, it.teacher, it.location) }
+        val replacements = mutableMapOf<NormalizedSession, List<NormalizedSession>>()
+        for (group in groups.values) {
+            if (group.size < 2) continue
+            val occupied = mutableMapOf<Int, WeekSet>()
+            val overlaps = group.any { session ->
+                (session.startPeriod..session.endPeriod).any { period ->
+                    val weeks = occupied[period] ?: WeekSet.EMPTY
+                    occupied[period] = weeks + session.weeks
+                    (weeks intersect session.weeks).isNotEmpty
+                }
+            }
+            if (!overlaps) continue
+            // 只有发生交叠的组需要逐周处理，避免把某周多出的一节扩展到整个学期。
+            val byWeek = sortedMapOf<Int, MutableList<NormalizedSession>>()
+            for (session in group.sortedBy { it.startPeriod }) {
+                for (week in session.weeks.toList()) {
+                    byWeek.getOrPut(week) { mutableListOf() } += session.copy(weeks = WeekSet.of(week))
+                }
+            }
+            val merged = byWeek.values.flatMap { mergePeriods(it, combineOverlaps = true) }
+            group.forEach { replacements[it] = emptyList() }
+            replacements[group.first()] = mergeSameSlot(merged).map {
+                it.copy(originalPeriods = emptyList(), beforeWeekMerge = group)
+            }
+        }
+        return if (replacements.isEmpty()) sessions else sessions.flatMap { replacements[it] ?: listOf(it) }
+    }
 
     private fun mergeSameSlot(sessions: List<NormalizedSession>): List<NormalizedSession> {
         val bySlot = LinkedHashMap<List<Any?>, NormalizedSession>()

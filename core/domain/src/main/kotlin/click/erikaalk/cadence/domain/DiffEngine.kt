@@ -247,11 +247,25 @@ object DiffEngine {
         local: CourseWithSessions,
         overriddenIds: Set<String>,
     ): NormalizedCourse {
-        if (overriddenIds.isEmpty() || sessions.none { it.originalPeriods.isNotEmpty() }) return this
+        if (overriddenIds.isEmpty() || sessions.none { it.hasMergedPeriods }) return this
         val intact = sessions.mapTo(hashSetOf()) { it.key() }
         val edited = local.sessions.filter { it.id in overriddenIds && it.key() !in intact }
         if (edited.isEmpty()) return this
-        return copy(sessions = sessions.flatMap { remote ->
+        val restored = mutableSetOf<List<NormalizedSession>>()
+        val expanded = sessions.flatMap { remote ->
+            val group = remote.beforeWeekMerge
+            when {
+                group.isEmpty() -> listOf(remote)
+                group in restored -> emptyList()
+                group.any { part -> edited.any { old ->
+                    old.dayOfWeek == part.dayOfWeek && (old.weeks intersect part.weeks).isNotEmpty &&
+                        (old.startPeriod == part.startPeriod && old.endPeriod == part.endPeriod ||
+                            (old.startPeriod..old.endPeriod) in part.originalPeriods)
+                } } -> group.also { restored.add(it) }
+                else -> listOf(remote)
+            }
+        }
+        return copy(sessions = expanded.flatMap { remote ->
             val split = remote.originalPeriods.isNotEmpty() && edited.any { old ->
                 old.dayOfWeek == remote.dayOfWeek && (old.weeks intersect remote.weeks).isNotEmpty &&
                     (old.startPeriod != remote.startPeriod || old.endPeriod != remote.endPeriod) &&

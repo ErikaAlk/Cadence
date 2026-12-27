@@ -228,6 +228,23 @@ class LzuMobileTest {
         }
     }
 
+    @Test fun `部分周次重叠的课时只保留一次且区分教室`() {
+        fun read(room: String, mask: String) = LzuMobile.SemesterRows().apply {
+            val rows = listOf(
+                """{"kcmc":"通信原理","jc":"11000000000000","skjsl":"A101","skxql":2,"week":"1,2"}""",
+                """{"kcmc":"通信原理","jc":"$mask","skjsl":"$room","skxql":2,"week":"2"}""",
+            ).map { Json.parseToJsonElement(it).jsonObject }
+            assertIs<ProviderResult.Success<Unit>>(append(rows))
+        }.finish().value.courses.single().sessions
+        val full = read("A101", "01000000000000").single()
+        assertEquals(WeekSet.of(1, 2), full.weeks)
+        assertEquals(1..2, full.startPeriod..full.endPeriod)
+        assertEquals(2, read("B202", "01000000000000").size)
+        val extended = read("A101", "01100000000000").associateBy { it.weeks }
+        assertEquals(1..2, extended.getValue(WeekSet.of(1)).let { it.startPeriod..it.endPeriod })
+        assertEquals(1..3, extended.getValue(WeekSet.of(2)).let { it.startPeriod..it.endPeriod })
+    }
+
     @Test fun `同一教学安排的多条记录重叠时合并为完整时段`() {
         val rows = listOf("11100000000000", "00110000000000", "01000000000000").map { mask ->
             Json.parseToJsonElement("""{"kcmc":"通信原理","jc":"$mask","skxql":2,"week":"1,3"}""").jsonObject
