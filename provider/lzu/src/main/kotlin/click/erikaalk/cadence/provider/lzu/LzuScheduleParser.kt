@@ -604,17 +604,21 @@ object LzuScheduleParser {
             if (':' in line || '：' in line) {
                 val label = COURSE_FIELD.find(line)
                 if (label != null) {
-                    val value = line.drop(label.value.length).trim()
-                    when (label.groupValues[1]) {
+                    val field = label.groupValues[1]
+                    val value = line.drop(label.value.length).trim().ifEmpty {
+                        val next = lines.getOrNull(index)
+                        if (next != null && isFieldValue(field, next) &&
+                            !(field.endsWith("教师") && weeks != null && location != null &&
+                                followedBySchedule(lines, index + 1))
+                        ) {
+                            index++
+                            next
+                        } else ""
+                    }
+                    when (field) {
                         "课程名称", "课名" -> {
                             if (name != null) flush()
-                            name = value.ifEmpty {
-                                val next = lines.getOrNull(index)
-                                if (next != null && isCourseNameValue(next)) {
-                                    index++
-                                    next
-                                } else ""
-                            }
+                            name = value
                         }
                         "教师", "任课教师", "授课教师" -> teacher = value
                         else -> location = value
@@ -676,9 +680,18 @@ object LzuScheduleParser {
         return entries
     }
 
-    private fun isCourseNameValue(line: String): Boolean =
-        COURSE_TITLE.matches(line) || (!COURSE_FIELD.containsMatchIn(line) && !WEEK_FIELD.containsMatchIn(line) &&
-            !isWeeks(line) && !isWeekRange(line) && !isNoise(line) && !isLocation(line))
+    private fun isFieldValue(field: String, line: String): Boolean {
+        val title = field == "课程名称" || field == "课名"
+        if (COURSE_TITLE.matches(line)) return title
+        if (COURSE_FIELD.containsMatchIn(line) || WEEK_FIELD.containsMatchIn(line) ||
+            isWeeks(line) || isWeekRange(line) || isNoise(line)
+        ) return false
+        return when {
+            title -> !isLocation(line)
+            field.endsWith("教师") -> isTeacher(line)
+            else -> isLocation(line) || line.equals("null", ignoreCase = true)
+        }
+    }
 
     private fun afterExclusions(lines: List<String>, start: Int): Int {
         var index = start

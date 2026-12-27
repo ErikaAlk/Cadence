@@ -513,6 +513,8 @@ class LzuScheduleParserTest {
             "任课教师：李四<br>1-16周<br>上课地点：C102",
             "教室: C102<br>1-16周<br>授课教师: 李四",
             "1-16周<br>教师：李四<br>地点：C102",
+            "任课教师：<br>李四<br>1-16周<br>上课地点：<br>C102",
+            "教室:<br>C102<br>1-16周<br>授课教师:<br>李四",
         )) {
             val html = gridHtml.replace("李四<br>1-16周<br>天山堂C102", lines)
             val courses = parsed(html)
@@ -606,6 +608,8 @@ class LzuScheduleParserTest {
             val courses = parsed(html).associateBy { it.officialName }
             val drawing = courses.getValue("制图").sessions.single()
             val english = courses.getValue("英语").sessions.single()
+            val blankTeacher = html.replace("齐云楼302<br>英语", "齐云楼302<br>教师：<br>英语")
+            assertEquals(courses, parsed(blankTeacher).associateBy { it.officialName })
             assertEquals(null, drawing.teacher)
             assertEquals(WeekSet.odd(1, 16), drawing.weeks)
             assertEquals(WeekSet.even(1, 16), english.weeks)
