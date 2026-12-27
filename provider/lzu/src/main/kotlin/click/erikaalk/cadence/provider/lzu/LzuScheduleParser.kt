@@ -521,9 +521,12 @@ object LzuScheduleParser {
             val hasRange = WEEK_RANGE_SEPARATOR.containsMatchIn(content)
             if (WEEK_EXPRESSION.matches(content) && ('周' in content || hasRange)) content else ""
         }.replace(WEEK_RANGE_SEPARATOR, "-")
-        val tokens = WEEK_TOKEN.findAll(ranges)
-            .map { it.value }
-            .toList()
+        val tokens = mutableListOf<String>()
+        val remainder = WEEK_TOKEN.replace(ranges) {
+            tokens += it.value
+            ""
+        }
+        if (RANGE_SIGN.containsMatchIn(remainder)) return WeekSet.EMPTY
         val set = if (tokens.isEmpty() && (odd || even)) WeekSet.range(1, DEFAULT_TOTAL_WEEKS)
             else WeekSet.parseInput(tokens.joinToString(","))
         return when {
@@ -548,8 +551,10 @@ object LzuScheduleParser {
     private val PERIOD_NUMBER = Regex("""$CHINESE_PERIOD|\d+""")
     private val PERIOD_TOKEN = Regex("""第?(?:$PERIOD_NUMBER)(?:\s*节?\s*[-–—－~～至、,，]\s*第?(?:$PERIOD_NUMBER))*\s*节""")
     private val PERIOD_RANGE = Regex("""($PERIOD_NUMBER)(?:\s*节?\s*[-–—－~～至]\s*第?($PERIOD_NUMBER))?""")
-    private val WEEK_RANGE_SEPARATOR = Regex("""(?<=\d)\s*周?\s*[-–—－~～至]\s*第?\s*(?=\d)""")
-    private val WEEK_MARKER = Regex("""\d\s*周|[）)]\s*周|周次|周\s*[:：]?\s*第?\s*\d|全周""")
+    private const val RANGE_SIGN_PATTERN = "[-–—－~～至]"
+    private val RANGE_SIGN = Regex(RANGE_SIGN_PATTERN)
+    private val WEEK_RANGE_SEPARATOR = Regex("""(?<=\d)\s*周?\s*$RANGE_SIGN_PATTERN\s*第?\s*(?=\d)""")
+    private val WEEK_MARKER = Regex("""\d\s*(?:$RANGE_SIGN_PATTERN\s*)?周|[）)]\s*周|周次|周\s*[:：]?\s*第?\s*\d|全周""")
     private val WEEK_TOKEN = Regex("""\d+(?:-\d+)?""")
     private val WEEK_EXPRESSION = Regex("""[\d\s第周单双全至,，、;；–—－~～-]+""")
     private val CANCELLATION = Regex("停课|除外")

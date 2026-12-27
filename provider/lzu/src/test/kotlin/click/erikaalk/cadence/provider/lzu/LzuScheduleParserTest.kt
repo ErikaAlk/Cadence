@@ -85,6 +85,13 @@ class LzuScheduleParserTest {
         assertTrue(!menu.tableFound)
     }
 
+    @Test fun `周次范围缺少端点或重复分隔符时不导入`() {
+        for (weeks in listOf("1--16周", "1-3-5周", "第1-周", "第1周至", "第～8周", "单周（第1至周）")) {
+            val outcome = LzuScheduleParser.parse(gridHtml.replaceFirst("1-16周", weeks))
+            assertTrue(weeks, outcome is LzuScheduleParser.Outcome.NotASchedule && outcome.tableFound)
+        }
+    }
+
     @Test fun `显式周次超界时拒绝整份课表`() {
         for (weeks in listOf("第0周", "第61周", "1,61周", "1-61周", "第9周<br>第61周")) {
             assertTrue(weeks, LzuScheduleParser.parse(gridHtml.replaceFirst("1-16周", weeks)) is LzuScheduleParser.Outcome.NotASchedule)
