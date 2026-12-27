@@ -200,6 +200,10 @@ class LzuScheduleParserTest {
             "（第3周至第5周）" to "3-5",
             "第9周（2学时）" to "9",
             "第9周（2）" to "9",
+            "1-8周（双语教学）" to "1-8",
+            "1-8周（第2单元）" to "1-8",
+            "1-8周（单）（双语教学）" to "1,3,5,7",
+            "1-8周（双周）（单元实践）" to "2,4,6,8",
         )) {
             val course = parsed(gridHtml.replaceFirst("1-16周", text)).single { it.officialName.startsWith("高等数学") }
             assertEquals(text, WeekSet.parse(expected), course.sessions.single().weeks)

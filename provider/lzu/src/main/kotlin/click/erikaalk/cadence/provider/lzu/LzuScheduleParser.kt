@@ -650,15 +650,17 @@ object LzuScheduleParser {
     }
 
     private fun parseWeekGroup(text: String): WeekSet {
-        val odd = text.contains('单')
-        val even = text.contains('双')
         // 只把数字和范围挑出来。别走"逐个删修饰词"那条路：「4-19周全周」删完剩
         // 「4-19全」，WeekSet.parse 整串匹配不上，会静默退化成默认的 1-16 周。
         val ranges = text.replace(PAREN_GROUP) { match ->
-            val content = match.value.drop(1).dropLast(1)
+            val content = match.value.drop(1).dropLast(1).trim()
             val hasRange = WEEK_RANGE_SEPARATOR.containsMatchIn(content)
-            if (WEEK_EXPRESSION.matches(content) && ('周' in content || hasRange)) content else ""
+            if (content == "单" || content == "双" ||
+                WEEK_EXPRESSION.matches(content) && ('周' in content || hasRange)
+            ) content else ""
         }.replace(WEEK_RANGE_SEPARATOR, "-")
+        val odd = '单' in ranges
+        val even = '双' in ranges
         val tokens = mutableListOf<String>()
         val remainder = WEEK_TOKEN.replace(ranges) {
             tokens += it.value
