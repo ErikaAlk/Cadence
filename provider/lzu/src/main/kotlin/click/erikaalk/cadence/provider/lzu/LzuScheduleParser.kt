@@ -422,7 +422,7 @@ object LzuScheduleParser {
                         ?: return null
                 } else 1
                 if (day == null) {
-                    if (width != 1) return null
+                    if (width != 1 || cell.hasMergedSpan("rowspan")) return null
                     // 非星期列：多半是节次表头，从里面取节次号
                     val label = cell.text()
                     if (label.contains("中午")) noon = true
