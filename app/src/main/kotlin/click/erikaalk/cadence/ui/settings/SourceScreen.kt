@@ -1,6 +1,7 @@
 package click.erikaalk.cadence.ui.settings
 
 import android.app.Activity
+import click.erikaalk.cadence.ui.schoolServiceMessage
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Column
@@ -231,15 +232,8 @@ internal fun ProviderError.Network.scheduleMessage(): String =
 
 private fun scheduleWeekPrefix(week: Int?) = week?.let { "读取第 $it 周时，" }.orEmpty()
 
-internal fun ProviderError.Server.scheduleMessage(): String {
-    val reason = when (code) {
-        408, 504 -> "学校服务响应超时"
-        429 -> "请求过于频繁"
-        502, 503 -> "学校服务暂时不可用"
-        else -> "学校服务异常"
-    }
-    return scheduleWeekPrefix(scheduleWeek) + "$reason（$code），请稍后重试"
-}
+internal fun ProviderError.Server.scheduleMessage(): String =
+    scheduleWeekPrefix(scheduleWeek) + schoolServiceMessage()
 
 private fun describe(outcome: SyncOutcome): String = when (outcome) {
     SyncOutcome.NoChanges -> "课表没有变化"

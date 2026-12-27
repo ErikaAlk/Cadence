@@ -15,6 +15,7 @@ import click.erikaalk.cadence.provider.ProviderResult
 import click.erikaalk.cadence.provider.ProviderError
 import click.erikaalk.cadence.NavigationViewModel
 import click.erikaalk.cadence.ui.SubPage
+import click.erikaalk.cadence.ui.login.loginMessage
 import click.erikaalk.cadence.data.SyncOutcome
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
@@ -69,6 +70,10 @@ class DiagnosticPageTest {
             assertTrue(message.contains("第 12 周"))
             assertTrue(message.contains(code.toString()))
             assertTrue(message.contains(reason))
+            val login = ProviderError.Server(code).loginMessage()
+            assertTrue(login.contains(reason))
+            assertTrue(login.contains(code.toString()))
+            assertFalse(login.contains("周"))
         }
     }
 

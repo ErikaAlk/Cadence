@@ -21,6 +21,7 @@ import click.erikaalk.cadence.designsystem.component.CardGroup
 import click.erikaalk.cadence.graph
 import click.erikaalk.cadence.provider.ProviderResult
 import click.erikaalk.cadence.provider.ProviderError
+import click.erikaalk.cadence.ui.schoolServiceMessage
 import click.erikaalk.coloroskit.components.*
 import click.erikaalk.coloroskit.tokens.CoTokens
 import kotlinx.coroutines.launch
@@ -48,18 +49,20 @@ internal class AccountLoginViewModel : ViewModel() {
                     password = ""
                     connected = true
                 }
-                is ProviderResult.Failure -> error = when (val reason = result.error) {
-                    ProviderError.AuthExpired -> "学校未通过登录验证，请核对账号和密码"
-                    is ProviderError.Network -> if (reason.timedOut) "学校登录请求超时，请稍后重试"
-                        else "无法连接学校，请检查网络后重试"
-                    is ProviderError.Server -> "学校服务暂时无法使用（${reason.code}），请稍后重试"
-                    is ProviderError.ParseFailed -> reason.detail
-                    is ProviderError.Unknown -> "未能完成登录，请稍后重试"
-                }
+                is ProviderResult.Failure -> error = result.error.loginMessage()
             }
             busy = false
         }
     }
+}
+
+internal fun ProviderError.loginMessage(): String = when (this) {
+    ProviderError.AuthExpired -> "学校未通过登录验证，请核对账号和密码"
+    is ProviderError.Network -> if (timedOut) "学校登录请求超时，请稍后重试"
+        else "无法连接学校，请检查网络后重试"
+    is ProviderError.Server -> schoolServiceMessage()
+    is ProviderError.ParseFailed -> detail
+    is ProviderError.Unknown -> "未能完成登录，请稍后重试"
 }
 
 @Composable
