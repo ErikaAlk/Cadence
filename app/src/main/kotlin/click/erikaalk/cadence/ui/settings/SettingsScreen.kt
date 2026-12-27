@@ -116,7 +116,7 @@ fun SettingsScreen(
         val app = context.applicationContext
         graph.scope.launch(Dispatchers.Main.immediate) {
             val ok = runCatching {
-                app.contentResolver.exportDocument(uri) { IcsExport.build(graph.repository.currentSchedule()) }
+                app.contentResolver.exportDocument(uri) { IcsExport.build(graph.sync.scheduleForSharing()) }
             }.isSuccess
             snackBar.show(if (ok) "已导出日历文件" else "导出失败，请稍后重试")
         }
