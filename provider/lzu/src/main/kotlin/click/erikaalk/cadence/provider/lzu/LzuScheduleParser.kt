@@ -81,27 +81,30 @@ object LzuScheduleParser {
 
         val byName = LinkedHashMap<String, MutableList<NormalizedSession>>()
         for (cell in cells) {
-            val groups = cell.groups.filterNot { it.all(::isNoise) }
-            if (groups.isEmpty()) return Outcome.NotASchedule("${cell.label()}缺少课程信息", tableFound = true)
-            val entries = groups.flatMap { lines ->
-                val parsed = splitEntries(lines)
+            var hasCourse = false
+            for (lines in cell.groups) {
+                if (lines.all(::isNoise)) continue
+                val entries = splitEntries(lines)
                     ?: return Outcome.NotASchedule("${cell.label()}的课程周次无效", tableFound = true)
-                if (parsed.any { it.name.isBlank() || it.name.equals("null", ignoreCase = true) }) {
-                    return Outcome.NotASchedule("${cell.label()}缺少课程名称", tableFound = true)
+                if (entries.isEmpty()) return Outcome.NotASchedule("${cell.label()}的课程无法识别", tableFound = true)
+                for (entry in entries) {
+                    if (entry.name.isBlank() || entry.name.equals("null", ignoreCase = true)) {
+                        return Outcome.NotASchedule("${cell.label()}缺少课程名称", tableFound = true)
+                    }
+                    val sessions = byName.getOrPut(entry.name) { mutableListOf() }
+                    for (range in cell.periods) sessions += NormalizedSession(
+                        sourceSessionId = null,
+                        dayOfWeek = cell.day,
+                        startPeriod = range.first,
+                        endPeriod = range.last,
+                        weeks = entry.weeks,
+                        teacher = entry.teacher,
+                        location = entry.location,
+                    )
                 }
-                parsed.ifEmpty { return Outcome.NotASchedule("${cell.label()}的课程无法识别", tableFound = true) }
+                hasCourse = true
             }
-            for (entry in entries) for (range in cell.periods) {
-                byName.getOrPut(entry.name) { mutableListOf() } += NormalizedSession(
-                    sourceSessionId = null,
-                    dayOfWeek = cell.day,
-                    startPeriod = range.first,
-                    endPeriod = range.last,
-                    weeks = entry.weeks,
-                    teacher = entry.teacher,
-                    location = entry.location,
-                )
-            }
+            if (!hasCourse) return Outcome.NotASchedule("${cell.label()}缺少课程信息", tableFound = true)
         }
 
         return Outcome.Parsed(
