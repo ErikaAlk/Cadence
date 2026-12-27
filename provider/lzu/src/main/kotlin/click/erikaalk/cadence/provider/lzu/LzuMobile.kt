@@ -166,10 +166,17 @@ class LzuMobile : AccountAdapter {
             for ((name, sessions) in other.byName) byName.getOrPut(name) { linkedSetOf() }.addAll(sessions)
         }
 
+        private fun JsonElement?.isOptionalText() = this == null || this is JsonNull || this is JsonPrimitive && isString
+
+        private fun JsonObject.courseText(key: String) =
+            requiredText(key)?.trim()?.takeUnless { it.equals("null", ignoreCase = true) }
+
         fun append(rows: List<JsonObject>): ProviderResult<Unit> {
             for (row in rows) {
-                val name = row.requiredText("kcmc")?.trim()?.takeUnless { it.equals("null", ignoreCase = true) }
+                val name = row.courseText("kcmc")
                     ?: return mobileParseFailure("课程名称为空或格式无效")
+                if (!row["jsxm"].isOptionalText()) return mobileParseFailure("课程教师格式无效")
+                if (!row["skjsl"].isOptionalText()) return mobileParseFailure("课程教室格式无效")
                 val mask = row.nonBlankText("jc") ?: return mobileParseFailure("课程节次为空")
                 if (mask.length != 14 || mask.any { it != '0' && it != '1' }) return mobileParseFailure("课程节次格式无效")
                 if (mask[4] != '0' || mask[5] != '0') return mobileParseFailure("课表包含尚未配置作息的中午课程")
@@ -188,7 +195,7 @@ class LzuMobile : AccountAdapter {
                 if (day !in 1..7) return mobileParseFailure("课程星期超出支持范围")
                 byName.getOrPut(name) { linkedSetOf() } += NormalizedSession(null, DayOfWeek.of(day),
                     periods.first(), periods.last(), WeekSet.of(weeks),
-                    row.nonBlankText("jsxm")?.trim(), row.nonBlankText("skjsl")?.trim())
+                    row.courseText("jsxm"), row.courseText("skjsl"))
             }
             return ProviderResult.Success(Unit)
         }

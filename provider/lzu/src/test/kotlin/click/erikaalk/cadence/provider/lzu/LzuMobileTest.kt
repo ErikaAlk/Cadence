@@ -35,6 +35,25 @@ class LzuMobileTest {
         }
     }
 
+    @Test fun `教师教室允许空值且拒绝错误类型`() {
+        val row = Json.parseToJsonElement("""{"kcmc":"通信原理","jc":"11000000000000","skxql":2,"week":"1"}""").jsonObject
+        for (key in listOf("jsxm", "skjsl")) {
+            for (value in listOf("false", "123", "{}", "[]", "null", "\" NULL \"", "\"  \"")) {
+                val input = kotlinx.serialization.json.JsonObject(row + (key to Json.parseToJsonElement(value)))
+                val semester = LzuMobile.SemesterRows()
+                val result = semester.append(listOf(input))
+                if (value == "null" || value.startsWith('"')) {
+                    assertIs<ProviderResult.Success<Unit>>(result)
+                    val session = semester.finish().value.courses.single().sessions.single()
+                    assertEquals(null, session.teacher)
+                    assertEquals(null, session.location)
+                } else {
+                    assertIs<ProviderError.ParseFailed>(assertIs<ProviderResult.Failure>(result).error)
+                }
+            }
+        }
+    }
+
     @Test fun `课程名称无效时拒绝整批课表`() {
         val valid = Json.parseToJsonElement("""{"kcmc":"通信原理","jc":"11000000000000","skxql":"2","week":"1"}""").jsonObject
         for (name in listOf("false", "123", "\" null \"", "null", "\"  \"")) {
