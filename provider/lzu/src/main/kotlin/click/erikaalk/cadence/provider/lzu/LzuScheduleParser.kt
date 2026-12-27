@@ -609,7 +609,7 @@ object LzuScheduleParser {
 
     private fun afterExclusions(lines: List<String>, start: Int): Int {
         var index = start
-        while (index < lines.size && EXCLUDED_WEEKS.matches(lines[index])) index++
+        while (index < lines.size && EXCLUDED_WEEKS.matches(lines[index].weekSpacing())) index++
         return index
     }
 
@@ -636,14 +636,18 @@ object LzuScheduleParser {
         next != null && ((line in WEEK_MODIFIERS && isWeekRange(next)) ||
             (next in WEEK_MODIFIERS && isWeekRange(line)))
 
-    private fun isWeekRange(line: String): Boolean =
-        ('周' in line || WEEK_RANGE_SEPARATOR.containsMatchIn(line)) &&
+    private fun String.weekSpacing(): String = replace('\u3000', ' ')
+
+    private fun isWeekRange(raw: String): Boolean {
+        val line = raw.weekSpacing()
+        return ('周' in line || WEEK_RANGE_SEPARATOR.containsMatchIn(line)) &&
             WEEK_EXPRESSION.matches(line) && NUMBER.containsMatchIn(line) &&
             '单' !in line && '双' !in line && '全' !in line
+    }
 
     private fun isWeeks(line: String): Boolean =
         (line.startsWith("全周") && line.replace(PAREN_GROUP, "").trim() == "全周") ||
-        (WEEK_MARKER.containsMatchIn(line) && NUMBER.containsMatchIn(line)) ||
+        (WEEK_MARKER.containsMatchIn(line.weekSpacing()) && NUMBER.containsMatchIn(line)) ||
             line.contains("单周") || line.contains("双周")
 
     private fun isLocation(line: String): Boolean =
@@ -663,7 +667,7 @@ object LzuScheduleParser {
     /** 「讲课学时」「实验学时」这类是学时类型，不是内容。 */
     private fun isNoise(line: String): Boolean {
         if ("学时" !in line) return false
-        return HOURS_NOTE.matches(line) || (NOISE.matches(line) && !isWeeks(line))
+        return HOURS_NOTE.matches(line.weekSpacing()) || (NOISE.matches(line) && !isWeeks(line))
     }
 
     /** 课名在页面上带着尖括号和学分：`<<线性代数 I>>;3` → `线性代数 I`。 */
@@ -681,8 +685,9 @@ object LzuScheduleParser {
      * 「第9周」这几种写法。
      */
     fun parseWeeks(text: String): WeekSet {
-        if (EMPTY_WEEK_ITEM.containsMatchIn(text)) return WeekSet.EMPTY
-        val schedule = if ("学时" in text) text.replace(TEACHING_HOURS, "") else text
+        val normalized = text.weekSpacing()
+        if (EMPTY_WEEK_ITEM.containsMatchIn(normalized)) return WeekSet.EMPTY
+        val schedule = if ("学时" in normalized) normalized.replace(TEACHING_HOURS, "") else normalized
         return scheduledWeeks(schedule)
     }
 

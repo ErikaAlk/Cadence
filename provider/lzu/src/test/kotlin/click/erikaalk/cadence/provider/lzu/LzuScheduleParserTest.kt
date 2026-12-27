@@ -164,6 +164,13 @@ class LzuScheduleParserTest {
     }
 
     @Test fun `中文范围符号和两端带周字的课表保留中间周次`() {
+        for (weeks in listOf(
+            "第１　周　至　第５　周", "１　～　５周", "１　～　５<br>全周",
+            "1-6周（第　6　周　停课）", "1-6周<br>（第　6　周　停课）", "1-5周 共　10　学时",
+        )) {
+            val course = parsed(gridHtml.replaceFirst("1-16周", weeks)).single { it.officialName.startsWith("高等数学") }
+            assertEquals(weeks, WeekSet.range(1, 5), course.sessions.single().weeks)
+        }
         for (text in listOf("1～16周", "1—16周", "第1周至第16周", "第 1 周 至 第 16 周", "1－16周")) {
             val math = parsed(gridHtml.replaceFirst("1-16周", text + "双周"))
                 .single { it.officialName.startsWith("高等数学") }.sessions.single()
