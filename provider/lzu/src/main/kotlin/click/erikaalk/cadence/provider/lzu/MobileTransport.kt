@@ -55,7 +55,7 @@ internal class MobileTransport(client: OkHttpClient, encrypted: Boolean = false)
 
     suspend fun execute(request: Request): ProviderResult<MobileBody> = suspendCancellableCoroutine { continuation ->
         val started = System.nanoTime()
-        val log = ProviderLog.requestLogger("SchoolRequest")
+        val log = ProviderLog.requestLogger("SchoolRequest") { (System.nanoTime() - started) / 1_000_000 }
         val stage = when (val operation = request.url.pathSegments.last()) {
             "login" -> "学校登录"
             "getXlxx" -> "读取校历"
@@ -63,7 +63,7 @@ internal class MobileTransport(client: OkHttpClient, encrypted: Boolean = false)
                 ?.takeIf { it in 1..WeekSet.MAX_WEEK }?.let { "第 $it 周课表" } ?: "读取课表"
             else -> operation
         }
-        fun record(status: String) = log("$stage $status ${(System.nanoTime() - started) / 1_000_000} 毫秒")
+        fun record(status: String) = log("$stage $status")
         val headers = request.headers.toMap()
         val call = if (request.method == "POST") endpoint.post(request.url.toString(), headers, checkNotNull(request.body))
             else endpoint.get(request.url.toString(), headers)

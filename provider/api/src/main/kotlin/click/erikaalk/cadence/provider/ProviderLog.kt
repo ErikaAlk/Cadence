@@ -26,36 +26,51 @@ object ProviderLog {
     fun w(tag: String, message: String) = write(tag, message, warning = true, active.get())
 
     /** Retrofit 回调不在请求协程中，发起请求时绑定本次诊断。 */
-    fun requestLogger(tag: String): (String) -> Unit {
+    fun requestLogger(tag: String, elapsedMillis: (() -> Long)? = null): (String) -> Unit {
         val trace = active.get()
-        return { message -> write(tag, message, warning = false, trace) }
+        return { message ->
+            val elapsed = elapsedMillis?.invoke()
+            val line = if (elapsed == null) message else "$message $elapsed 毫秒"
+            write(tag, line, warning = false, trace, elapsed)
+        }
     }
 
-    private fun write(tag: String, message: String, warning: Boolean, trace: Trace?) {
+    private fun write(tag: String, message: String, warning: Boolean, trace: Trace?, elapsed: Long? = null) {
         val clean = sanitize(message)
-        trace?.record(if (warning) "$tag  警告 · $clean" else "$tag  $clean")
+        trace?.record(if (warning) "$tag  警告 · $clean" else "$tag  $clean", elapsed)
         sink?.log(tag, clean, warning)
     }
 
     private val active = ThreadLocal<Trace?>()
 
-    suspend fun <T> capture(block: suspend () -> T): Pair<T, List<String>> {
+    data class Report<T>(val result: T, val lines: List<String>, val slowest: String?)
+
+    suspend fun <T> capture(block: suspend () -> T): Pair<T, List<String>> =
+        captureReport(block).let { it.result to it.lines }
+
+    suspend fun <T> captureReport(block: suspend () -> T): Report<T> {
         val trace = Trace()
         val result = withContext(active.asContextElement(trace)) { block() }
-        return result to trace.lines()
+        return trace.report(result)
     }
 
     private class Trace {
         private val recent = ArrayDeque<String>()
+        private var longest = -1L
+        private var slowest: String? = null
 
         @Synchronized
-        fun record(message: String) {
+        fun record(message: String, elapsed: Long?) {
+            if (elapsed != null && elapsed > longest) {
+                longest = elapsed
+                slowest = message
+            }
             recent.addLast(message)
             while (recent.size > MAX_RECENT) recent.removeFirst()
         }
 
         @Synchronized
-        fun lines(): List<String> = recent.toList()
+        fun <T> report(result: T) = Report(result, recent.toList(), slowest)
     }
 
     private const val MAX_RECENT = 60

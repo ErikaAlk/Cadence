@@ -12,6 +12,19 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class ProviderLogTest {
+    @Test fun `最慢请求独立于最近记录且只保留脱敏文本`() = runBlocking {
+        val report = ProviderLog.captureReport {
+            val log = ProviderLog.requestLogger("教务") { 100L }
+            withContext(Dispatchers.IO) { log("读取校历 Cookie=private") }
+            val weekly = ProviderLog.requestLogger("教务") { 20L }
+            repeat(60) { weekly("第 ${it + 1} 周") }
+        }
+        assertEquals(60, report.lines.size)
+        assertEquals("教务  第 1 周 20 毫秒", report.lines.first())
+        assertEquals("教务  读取校历 Cookie=<redacted>", report.slowest)
+        assertEquals(null, ProviderLog.captureReport { ProviderLog.d("教务", "开始") }.slowest)
+    }
+
     @Test
     fun `诊断标出警告并脱敏`() = runBlocking {
         val (_, lines) = ProviderLog.capture {

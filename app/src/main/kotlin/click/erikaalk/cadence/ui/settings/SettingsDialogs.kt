@@ -305,7 +305,7 @@ internal suspend fun buildReport(
     var pageInfo = ""
     val requested = TimeSource.Monotonic.markNow()
     var waiting: Duration? = null
-    val (result, lines) = ProviderLog.capture {
+    val (result, lines, slowest) = ProviderLog.captureReport {
         graph.accounts.fetchSchedule(sourceId,
             onDiagnosticStart = {
                 waiting = requested.elapsedNow()
@@ -320,7 +320,10 @@ internal suspend fun buildReport(
     }
     val queued = waiting ?: return describeSchedule(result)
     val reading = requested.elapsedNow() - queued
-    val timing = "等待 ${queued.inWholeMilliseconds} 毫秒 · 读取与解析 ${reading.inWholeMilliseconds} 毫秒"
+    val timing = buildString {
+        append("等待 ${queued.inWholeMilliseconds} 毫秒 · 读取与解析 ${reading.inWholeMilliseconds} 毫秒")
+        if (slowest != null) append("\n最慢请求：$slowest")
+    }
     return describeSchedule(result, timing) + trace(lines) + pageInfo
 }
 

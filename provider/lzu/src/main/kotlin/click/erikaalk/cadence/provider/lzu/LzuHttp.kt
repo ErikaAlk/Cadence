@@ -66,8 +66,7 @@ class LzuHttp(client: OkHttpClient = defaultClient()) {
     internal suspend fun readPage(request: Request): ProviderResult<WebResponse> =
         suspendCancellableCoroutine { continuation ->
             val started = System.nanoTime()
-            fun elapsed() = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
-            val log = ProviderLog.requestLogger(TAG)
+            val log = ProviderLog.requestLogger(TAG) { TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started) }
             val call = endpoint.get(request.url.toString(), request.headers.toMap())
             continuation.invokeOnCancellation { call.cancel() }
             call.enqueue(object : Callback<ByteArray> {
@@ -76,7 +75,7 @@ class LzuHttp(client: OkHttpClient = defaultClient()) {
                     if (continuation.isActive) {
                         val page = WebResponse(response.raw(), response.body())
                         val destination = page.redirect?.let { " → " + brief(it) }.orEmpty()
-                        log("GET ${brief(request.url)} → ${response.code()}$destination · ${elapsed()} 毫秒")
+                        log("GET ${brief(request.url)} → ${response.code()}$destination ·")
                         continuation.resume(ProviderResult.Success(page))
                     }
                 }
@@ -85,7 +84,7 @@ class LzuHttp(client: OkHttpClient = defaultClient()) {
                     if (!continuation.isActive) return
                     if (error !is IOException) return continuation.resumeWithException(error)
                     val type = error.javaClass.simpleName
-                    log("读取教务网页 $type ${elapsed()} 毫秒")
+                    log("读取教务网页 $type")
                     continuation.resume(ProviderResult.Failure(ProviderError.Network(error)))
                 }
             })
