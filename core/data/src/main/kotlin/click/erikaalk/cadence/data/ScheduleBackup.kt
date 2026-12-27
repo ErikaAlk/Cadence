@@ -282,7 +282,8 @@ class ScheduleBackup(
                 val id = row.id("sessionId")
                 val session = db.sessions().byId(id)?.toModel() ?: throw NoSuchElementException("找不到覆盖对应的课程安排")
                 val local = row.overrideFor(session)
-                checkPeriods(session, local)
+                // 原排课已在同一事务内核对过作息，只有修改节次时才需要再次查课程来源。
+                if (local.startPeriod != null || local.endPeriod != null) checkPeriods(session, local)
                 lastWeek = maxOf(lastWeek, local.weeks?.lastWeek() ?: 0)
                 val entity = local.toEntity()
                 if (db.overrides().insertRestored(entity) == -1L) duplicate()
