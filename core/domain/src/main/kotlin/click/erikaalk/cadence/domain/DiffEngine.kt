@@ -182,6 +182,7 @@ object DiffEngine {
         used: BooleanArray,
     ): Array<CourseWithSessions?> {
         val matches = arrayOfNulls<CourseWithSessions>(remote.size)
+        if (local.isEmpty() || remote.isEmpty()) return matches
         fun take(li: Int, ri: Int) {
             used[li] = true
             matches[ri] = local[li]
@@ -245,7 +246,10 @@ object DiffEngine {
                 matchGroup(available[key] ?: continue, group)
             }
         }
-        matchBy({ it.course.sourceCourseId?.takeIf(String::isNotBlank) }, { it.sourceCourseId?.takeIf(String::isNotBlank) })
+        if (remote.any { !it.sourceCourseId.isNullOrBlank() } && local.any { !it.course.sourceCourseId.isNullOrBlank() }) {
+            matchBy({ it.course.sourceCourseId?.takeIf(String::isNotBlank) }, { it.sourceCourseId?.takeIf(String::isNotBlank) })
+            if (matches.none { it == null } || used.all { it }) return matches
+        }
         matchBy({ it.course.officialName.trim() }, { it.officialName.trim() })
         return matches
     }
