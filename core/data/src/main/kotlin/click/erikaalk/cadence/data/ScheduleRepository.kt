@@ -449,7 +449,8 @@ class ScheduleRepository(
                 // 面板显示第一周的周一，数据库里的原始日期也可能是这周的其他日期。
                 startDate = if (startDate == original.firstMonday) latest.startDate else startDate,
                 totalWeeks = when {
-                    totalWeeks == original.totalWeeks -> latest.totalWeeks
+                    totalWeeks == original.totalWeeks || totalWeeks == latest.totalWeeks -> latest.totalWeeks
+                    latest.totalWeeks < original.totalWeeks -> return@editSemester null
                     latest.totalWeeks > original.totalWeeks && totalWeeks < latest.totalWeeks -> return@editSemester null
                     else -> totalWeeks
                 },
