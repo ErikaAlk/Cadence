@@ -270,6 +270,23 @@ class TimetableUrlsTest {
     }
 
     @Test
+    fun `表单指定教师或教室课表时不访问该表单地址`() {
+        val links = LzuProvider().ScheduleLinks()
+        val home = checkNotNull(links.next())
+        val path = LzuEndpoints.TIMETABLE_PATH
+        val html = """
+            <form action="$path?id=1"><input type="hidden" name="timetableType" value="TEACHER"></form>
+            <form action="$path?id=2"><input type="submit" value="教室课表"></form>
+            <form action="$path?id=3"><input type="image" alt="班级课表"></form>
+            <form action="$path?id=4"><input type="hidden" name="timetableType" value="STUDENT"></form>
+        """
+        links.follow(LzuHttp.Page(home, html), Jsoup.parse(html, home))
+        assertEquals(LzuEndpoints.BASE + path + "?id=4", links.next())
+        assertEquals(LzuEndpoints.SCHEDULE_CANDIDATES.single(), links.next())
+        assertEquals(null, links.next())
+    }
+
+    @Test
     fun `个人课表查找跳过明确指定其他类型的课表`() {
         val links = LzuProvider().ScheduleLinks()
         val home = checkNotNull(links.next())

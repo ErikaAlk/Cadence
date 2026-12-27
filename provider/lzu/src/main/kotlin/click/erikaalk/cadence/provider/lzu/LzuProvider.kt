@@ -19,6 +19,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
+import org.jsoup.nodes.FormElement
 import org.jsoup.parser.Parser
 
 /**
@@ -217,14 +218,24 @@ class LzuProvider(
             val anchor = link.normalName() == "a" || link.normalName() == "area"
             if (!frame && !anchor && targets.isEmpty()) continue
             // 页面加载脚本只使用所在元素的属性，整页正文和菜单图片属于各自的入口。
-            val attributes = sequenceOf(link.attr("title"), link.attr("aria-label"), link.attr("alt"), link.attr("value"))
+            val attributes = link.entryLabels()
             val labels = if (link.normalName() == "body" || link.normalName() == "html") attributes
                 else attributes + link.text() + link.getElementsByTag("img").asSequence().flatMap { image ->
                     sequenceOf(image.attr("alt"), image.attr("title"), image.attr("aria-label"))
                 }
-            val names = labels.filter { it.isNotBlank() }.map { it.filterNot(Char::isWhitespace) }.toList()
+            val controls = (link as? FormElement)?.elements()
+            val otherType = controls?.any {
+                it.attr("type").equals("hidden", ignoreCase = true) &&
+                    it.attr("name").equals("timetableType", ignoreCase = true) &&
+                    !it.attr("value").trim().equals("STUDENT", ignoreCase = true)
+            } == true
+            val allLabels = if (controls == null) labels else labels + controls.asSequence()
+                .filter { it.attr("type").equals("submit", true) || it.attr("type").equals("image", true) }
+                .flatMap { it.entryLabels() }
+            val names = allLabels
+                .filter { it.isNotBlank() }.map { it.filterNot(Char::isWhitespace) }.toList()
             val attribute = if (frame) "src" else "href"
-            if (names.any(ScheduleLabels::isOtherSchedule)) {
+            if (otherType || names.any(ScheduleLabels::isOtherSchedule)) {
                 // 页面源码也会列出这些地址，先排除明确属于其他类型的入口。
                 link.absUrl(attribute).academicRequestUrl()?.let(seen::add)
                 for (url in targets) url.academicRequestUrl()?.let(seen::add)
@@ -256,6 +267,8 @@ class LzuProvider(
         }
         return found
     }
+
+    private fun Element.entryLabels() = sequenceOf(attr("title"), attr("aria-label"), attr("alt"), attr("value"))
 
     private fun pathOf(url: String): String = url.toHttpUrlOrNull()?.diagnosticPath() ?: "?"
 
