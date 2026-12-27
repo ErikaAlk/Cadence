@@ -65,7 +65,9 @@ class AuthStore(context: Context) {
     }
 
     fun clear(sourceId: String) {
-        prefs.edit().remove(key(sourceId)).remove(credentialsKey(sourceId)).apply()
+        check(prefs.edit().remove(key(sourceId)).remove(credentialsKey(sourceId)).commit()) {
+            "清除学校登录信息失败"
+        }
     }
 
     class RechargeAttempt(

@@ -26,6 +26,7 @@ import java.io.File
 import java.time.Instant
 import java.time.ZonedDateTime
 import java.util.UUID
+import javax.xml.xpath.XPathFactory
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -37,6 +38,25 @@ import org.junit.Test
 class DeviceAcceptanceTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
     private val graph get() = context.graph
+
+    @Test
+    fun schoolLogoutIsDurableOnReturn() {
+        val id = UUID.randomUUID().toString()
+        val store = graph.authStore
+        val file = File(context.applicationInfo.dataDir, "shared_prefs/cadence_auth.xml")
+        val query = XPathFactory.newInstance().newXPath()
+            .compile("count(/map/string[@name='credentials_$id' or @name='session_$id'])")
+        fun savedFields() = file.inputStream().use { query.evaluate(org.xml.sax.InputSource(it)) }
+        try {
+            val session = ProviderSession(mapOf("session" to UUID.randomUUID().toString()))
+            store.saveLogin(id, session, id to UUID.randomUUID().toString())
+            assertEquals("2", savedFields())
+            store.clear(id)
+            assertEquals("0", savedFields())
+        } finally {
+            store.clear(id)
+        }
+    }
 
     @Test
     fun schoolLoginIsPublishedTogether() {
