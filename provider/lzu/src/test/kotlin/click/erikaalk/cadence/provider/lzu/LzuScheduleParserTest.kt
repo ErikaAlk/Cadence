@@ -140,6 +140,13 @@ class LzuScheduleParserTest {
         }
     }
 
+    @Test fun `有空项或小数的周次列表不能拆成有效周次`() {
+        for (weeks in listOf("1,,3周", "第1周、 ，第3周", "1.5周", "单周（１．５）", "双周（2、、6）")) {
+            val outcome = LzuScheduleParser.parse(gridHtml.replaceFirst("1-16周", weeks))
+            assertTrue(weeks, outcome is LzuScheduleParser.Outcome.NotASchedule && outcome.tableFound)
+        }
+    }
+
     @Test fun `显式周次超界时拒绝整份课表`() {
         for (weeks in listOf("第0周", "第61周", "1,61周", "1-61周", "第9周<br>第61周")) {
             assertTrue(weeks, LzuScheduleParser.parse(gridHtml.replaceFirst("1-16周", weeks)) is LzuScheduleParser.Outcome.NotASchedule)
@@ -189,6 +196,7 @@ class LzuScheduleParserTest {
             "1-16周 32学时" to "1-16",
             "第9周2学时" to "9",
             "第9周 共 2 学时" to "9",
+            "第9周 共 2.5 学时" to "9",
             "第9周，学时：2" to "9",
             "1-7周单周 8学时，8-12周双周 6学时" to "1,3,5,7,8,10,12",
         )) {
@@ -210,6 +218,7 @@ class LzuScheduleParserTest {
             "（第3周至第5周）" to "3-5",
             "第9周（2学时）" to "9",
             "第9周（2）" to "9",
+            "第9周（10.15 上课）" to "9",
             "1-8周（双语教学）" to "1-8",
             "1-8周（第2单元）" to "1-8",
             "1-8周（单）（双语教学）" to "1,3,5,7",

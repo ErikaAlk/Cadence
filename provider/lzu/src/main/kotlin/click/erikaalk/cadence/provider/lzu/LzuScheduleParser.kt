@@ -648,6 +648,7 @@ object LzuScheduleParser {
      * 「第9周」这几种写法。
      */
     fun parseWeeks(text: String): WeekSet {
+        if (EMPTY_WEEK_ITEM.containsMatchIn(text)) return WeekSet.EMPTY
         val schedule = if ("学时" in text) text.replace(TEACHING_HOURS, "") else text
         return scheduledWeeks(schedule)
     }
@@ -685,13 +686,13 @@ object LzuScheduleParser {
         val ranges = text.replace(PAREN_GROUP) { match ->
             val content = match.value.drop(1).dropLast(1).trim()
             val hasRange = WEEK_RANGE_SEPARATOR.containsMatchIn(content)
-            val explicitList = text.take(match.range.first).trim() in WEEK_MODIFIERS &&
-                WEEK_LIST.matches(content)
+            val explicitList = NUMBER.containsMatchIn(content) &&
+                text.take(match.range.first).trim() in WEEK_MODIFIERS
             if (content == "单" || content == "双" ||
-                explicitList ||
-                WEEK_EXPRESSION.matches(content) && ('周' in content || hasRange)
+                WEEK_EXPRESSION.matches(content) && (explicitList || '周' in content || hasRange)
             ) content else ""
         }.replace(WEEK_RANGE_SEPARATOR, "-")
+        if (DECIMAL_WEEK.containsMatchIn(ranges)) return WeekSet.EMPTY
         val odd = '单' in ranges
         val even = '双' in ranges
         val tokens = mutableListOf<String>()
@@ -731,8 +732,9 @@ object LzuScheduleParser {
     private val WEEK_RANGE_SEPARATOR = Regex("""(?<=$DIGIT)\s*周?\s*$RANGE_SIGN_PATTERN\s*第?\s*(?=$DIGIT)""")
     private val WEEK_MARKER = Regex("""$DIGIT\s*(?:$RANGE_SIGN_PATTERN\s*)?周|[）)]\s*周|周次|周\s*[:：]?\s*第?\s*$DIGIT|全周""")
     private val WEEK_TOKEN = Regex("""$NUMBER(?:-$NUMBER)?""")
-    private val WEEK_LIST = Regex("""第?\s*$NUMBER(?:\s*[,，、;；]\s*第?\s*$NUMBER)*""")
-    private val WEEK_EXPRESSION = Regex("""[0-9０-９\s第周单双全至,，、;；–—－~～-]+""")
+    private val EMPTY_WEEK_ITEM = Regex("""[,，、;；]\s*[,，、;；]""")
+    private val DECIMAL_WEEK = Regex("""$DIGIT\s*[.．]\s*$DIGIT""")
+    private val WEEK_EXPRESSION = Regex("""[0-9０-９\s第周单双全至,，、;；.．–—－~～-]+""")
     private val CANCELLATION = Regex("停课|除外")
     private val EXCLUDED_WEEKS = Regex(
         """[（(]\s*(第?\s*$NUMBER(?:\s*周?\s*[,，、;；至–—－~～-]\s*第?\s*$NUMBER)*\s*周)\s*(?:停课|除外)\s*[）)]""",
