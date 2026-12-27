@@ -89,6 +89,10 @@ class ProviderLogTest {
             """{"mobile_gateway_token":"$secret"}""",
             """{"pwd":"$secret"}""",
             "password=$secret",
+            "教务Cookie：$secret",
+            "学校登录　Authorization　： Bearer $secret",
+            "mobile_gateway_token＝$secret",
+            "学校账号密码：$secret",
             "会话;jsessionid=$secret",
         )
         for (message in messages) {
