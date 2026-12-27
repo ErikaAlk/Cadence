@@ -286,6 +286,24 @@ class RemoteScheduleWriterTest {
     }
 
     @Test
+    fun `导入前发出的同步不能覆盖刚恢复的课程与个人修改`() = runTest {
+        val source = ScheduleSource("school", "school", "教务", SourceType.SCHOOL)
+        repo.upsertSource(source)
+        val id = importWithOverride()
+        val backup = ScheduleBackup(db, repo, ApplicationProvider.getApplicationContext<android.content.Context>().cacheDir)
+        val output = java.io.StringWriter()
+        backup.exportTo(output)
+        val before = repo.restoreRevision
+        backup.prepareImport(output.toString().reader()).use { backup.restore(it) }
+        writer.commitSync(source.id, remote().copy(courses = emptyList()), before)
+        assertEquals(overriddenAt503(id), override(id))
+        assertNull(repo.source(source.id)?.lastSyncTime)
+        writer.commitSync(source.id, remote(monday.copy(location = "B201")), repo.restoreRevision)
+        assertNotNull(repo.source(source.id)?.lastSyncTime)
+        assertEquals("B201", db.sessions().getAll().single().location)
+    }
+
+    @Test
     fun `登录代次未变但会话已清除时拒绝旧教务响应`() = runTest {
         val accounts = SchoolAccounts(ProviderRegistry(emptyList()), AuthStore(ApplicationProvider.getApplicationContext()), repo)
         val access = SchoolAccounts.Access(ProviderSession(mapOf("session" to "previous")), accounts.revision("school"))

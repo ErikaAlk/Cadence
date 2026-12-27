@@ -30,8 +30,15 @@ class RemoteScheduleWriter(private val db: CadenceDatabase, private val repo: Sc
     internal data class SyncCommit(val outcome: SyncOutcome, val weeksGrown: Boolean)
 
     /** 来源状态、学期和课表一起提交，保证失败的同步不会推迟下一次自动同步。 */
-    internal suspend fun commitSync(sourceId: String, remote: NormalizedSchedule): SyncCommit = db.withTransaction {
+    internal suspend fun commitSync(
+        sourceId: String,
+        remote: NormalizedSchedule,
+        restoreRevision: Long = repo.restoreRevision,
+    ): SyncCommit = db.withTransaction {
         require(remote.sourceId == sourceId) { "返回的课表来源与同步来源不一致" }
+        if (restoreRevision != repo.restoreRevision) {
+            return@withTransaction SyncCommit(SyncOutcome.ScheduleRestored, weeksGrown = false)
+        }
         db.sources().updateAuthState(sourceId, AuthState.CONNECTED.name)
         db.sources().updateLastSync(sourceId, System.currentTimeMillis())
         val weeksGrown = growTotalWeeks(remote)

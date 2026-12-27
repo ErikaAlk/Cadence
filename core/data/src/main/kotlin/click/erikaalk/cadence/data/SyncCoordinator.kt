@@ -44,16 +44,18 @@ sealed interface SyncOutcome {
     data object AuthExpired : SyncOutcome
     data object NotConnected : SyncOutcome
     data object SessionChanged : SyncOutcome
+    data object ScheduleRestored : SyncOutcome
     data class Failed(val error: ProviderError) : SyncOutcome
 }
 
 internal class ScheduleRequests(private val scope: CoroutineScope) {
-    private val tasks = mutableMapOf<Pair<String, Long>, Deferred<SyncOutcome?>>()
+    private data class Key(val source: String, val revision: Long, val restoreRevision: Long)
+    private val tasks = mutableMapOf<Key, Deferred<SyncOutcome?>>()
     private val sources = MutableStateFlow<Set<String>>(emptySet())
     val running = sources.asStateFlow()
 
-    fun start(source: String, revision: Long, read: suspend () -> SyncOutcome?): Deferred<SyncOutcome?> {
-        val key = source to revision
+    fun start(source: String, revision: Long, restoreRevision: Long, read: suspend () -> SyncOutcome?): Deferred<SyncOutcome?> {
+        val key = Key(source, revision, restoreRevision)
         val task = synchronized(tasks) {
             tasks[key]?.takeUnless { it.isCompleted }?.let { return it }
             val next = scope.async(start = CoroutineStart.LAZY) { read() }
@@ -62,7 +64,7 @@ internal class ScheduleRequests(private val scope: CoroutineScope) {
             next.invokeOnCompletion {
                 synchronized(tasks) {
                     if (tasks[key] === next) tasks.remove(key)
-                    if (tasks.keys.none { it.first == source }) sources.value = sources.value - source
+                    if (tasks.keys.none { it.source == source }) sources.value = sources.value - source
                 }
             }
             next
@@ -93,22 +95,23 @@ class SyncCoordinator(
     private val requests = ScheduleRequests(scope)
     val running = requests.running
 
-    private fun request(sourceId: String, revision: Long, automatic: Boolean) =
-        requests.start(sourceId, revision) {
-            accounts.withSyncLock(sourceId) { syncLocked(sourceId, revision, automatic) }
+    private fun request(sourceId: String, revision: Long, restoreRevision: Long, automatic: Boolean) =
+        requests.start(sourceId, revision, restoreRevision) {
+            accounts.withSyncLock(sourceId) { syncLocked(sourceId, revision, restoreRevision, automatic) }
         }
 
     suspend fun sync(sourceId: String): SyncOutcome {
         val revision = accounts.revision(sourceId)
+        val restoreRevision = repo.restoreRevision
         // 共享的自动请求可能在排队后发现未到同步时间，手动操作仍应执行。
         while (true) {
-            request(sourceId, revision, automatic = false).await()?.let { return it }
+            request(sourceId, revision, restoreRevision, automatic = false).await()?.let { return it }
         }
     }
 
     suspend fun syncOnOpen(source: ScheduleSource): SyncOutcome {
         if (!source.shouldSyncOnOpen()) return SyncOutcome.NoChanges
-        return request(source.id, accounts.revision(source.id), automatic = true).await() ?: SyncOutcome.NoChanges
+        return request(source.id, accounts.revision(source.id), repo.restoreRevision, automatic = true).await() ?: SyncOutcome.NoChanges
     }
 
     private fun ScheduleSource.shouldSyncOnOpen(): Boolean {
@@ -117,7 +120,8 @@ class SyncCoordinator(
         return Duration.between(last, Instant.now()) >= MIN_INTERVAL
     }
 
-    private suspend fun syncLocked(sourceId: String, revision: Long, automatic: Boolean): SyncOutcome? {
+    private suspend fun syncLocked(sourceId: String, revision: Long, restoreRevision: Long, automatic: Boolean): SyncOutcome? {
+        if (repo.restoreRevision != restoreRevision) return SyncOutcome.ScheduleRestored
         val source = repo.source(sourceId) ?: return SyncOutcome.NotConnected
         // 排队期间手动同步可能已经完成，用户也可能关闭了同步或退出账号。
         if (automatic && !source.shouldSyncOnOpen()) return null
@@ -155,7 +159,7 @@ class SyncCoordinator(
             // 拉到课表之后的这一段不许被取消（不变量 10）：在设置里点了同步就离开，页面的协程会被取消，
             // 课表或总周数写进去了，提醒和小组件却还是旧的，下次同步没有变化也补不回来。
             withContext(NonCancellable) {
-                val (outcome, weeksGrown) = writer.commitSync(sourceId, remote)
+                val (outcome, weeksGrown) = writer.commitSync(sourceId, remote, restoreRevision)
                 if (outcome is SyncOutcome.Applied || weeksGrown) postCommit.onScheduleChanged()
                 outcome
             }

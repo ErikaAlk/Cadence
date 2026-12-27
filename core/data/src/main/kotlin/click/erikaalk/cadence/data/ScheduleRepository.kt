@@ -43,6 +43,13 @@ class ScheduleRepository(
     private val adjustments: List<DayAdjustment> = emptyList(),
 ) {
 
+    @Volatile internal var restoreRevision = 0L
+        private set
+
+    internal fun markRestored() {
+        restoreRevision++
+    }
+
     // 一次提交可能同时修改四张表。每次从同一个事务读取，避免拼出新旧混合的课表。
     private val schedules = db.invalidationTracker
         .createFlow("course", "session", "session_override", "semester")

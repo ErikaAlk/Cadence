@@ -312,6 +312,8 @@ class ScheduleBackup(
                 }
             }
             repo.mergeExternalEvents(rejectConflicts = true)
+            // 与教务写入共用 Room 事务顺序，阻止导入前的网络响应覆盖恢复结果。
+            repo.markRestored()
         }
     }
 

@@ -14,12 +14,14 @@ class ScheduleRequestsTest {
     @Test fun `同账号共享正在执行的任务且离开页面不取消读取`() = runTest {
         val requests = ScheduleRequests(this)
         val gate = CompletableDeferred<SyncOutcome>()
-        val first = requests.start("school", 1, gate::await)
+        val first = requests.start("school", 1, 0, gate::await)
         val page = async(start = CoroutineStart.UNDISPATCHED) { first.await() }
         page.cancelAndJoin()
-        val second = requests.start("school", 1, gate::await)
-        val another = requests.start("school", 2, gate::await)
-        val other = requests.start("other", 1, gate::await)
+        val second = requests.start("school", 1, 0, gate::await)
+        val another = requests.start("school", 2, 0, gate::await)
+        val other = requests.start("other", 1, 0, gate::await)
+        val restored = requests.start("school", 1, 1, gate::await)
+        assertNotSame(first, restored)
         assertEquals(setOf("school", "other"), requests.running.value)
         gate.complete(SyncOutcome.NoChanges)
         assertSame(first, second)
@@ -28,7 +30,8 @@ class ScheduleRequestsTest {
         assertSame(SyncOutcome.NoChanges, first.await())
         another.await()
         other.await()
+        restored.await()
         assertEquals(emptySet(), requests.running.value)
-        assertNotSame(first, requests.start("school", 1, gate::await))
+        assertNotSame(first, requests.start("school", 1, 0, gate::await))
     }
 }

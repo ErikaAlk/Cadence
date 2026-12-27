@@ -54,7 +54,7 @@ object ForegroundSync {
                     )
                     SyncOutcome.AuthExpired -> ProviderLog.d(TAG, "打开同步：会话已失效")
                     is SyncOutcome.Failed -> ProviderLog.d(TAG, "打开同步失败：" + outcome.error)
-                    SyncOutcome.NoChanges, SyncOutcome.NotConnected, SyncOutcome.SessionChanged -> Unit
+                    SyncOutcome.NoChanges, SyncOutcome.NotConnected, SyncOutcome.SessionChanged, SyncOutcome.ScheduleRestored -> Unit
                 }
             }
             syncCouple(app)
