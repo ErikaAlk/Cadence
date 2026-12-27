@@ -184,9 +184,8 @@ fun SettingsScreen(
                         CoListItem(
                             source.displayName,
                             p,
-                            summary = if (source.authState == AuthState.CONNECTED && source.id in running) {
-                                syncStatus(running[source.id])
-                            } else sourceSummary(source),
+                            summary = running[source.id]?.takeIf { source.authState == AuthState.CONNECTED }
+                                ?.let(::syncStatus) ?: sourceSummary(source),
                             trailing = CoTrailing.Arrow,
                             onClick = {
                                 // 从没登录过就直接去登录，没有别的可看

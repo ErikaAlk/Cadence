@@ -69,7 +69,8 @@ fun SourceScreen(page: SubPage.Source, onBack: () -> Unit) {
     val settings by graph.settings.settings.collectAsStateWithLifecycle(initialValue = CadenceSettings())
     val timetable by graph.uiTimetable.collectAsStateWithLifecycle()
     val running by graph.sync.running.collectAsStateWithLifecycle()
-    val syncing = sourceId in running
+    val progress = running[sourceId]
+    val syncing = progress != null
     var confirmLogout by remember { mutableStateOf(false) }
     val diagnosticScope = viewModel<NavigationViewModel>().viewModelScope
     var showConflicts by remember { mutableStateOf(false) }
@@ -108,7 +109,7 @@ fun SourceScreen(page: SubPage.Source, onBack: () -> Unit) {
                 item(
                     "立即同步",
                     summary = status,
-                    trailing = if (connected && syncing) CoTrailing.Status(syncStatus(running[sourceId]), arrow = false)
+                    trailing = if (connected && progress != null) CoTrailing.Status(syncStatus(progress), arrow = false)
                         else CoTrailing.None,
                     enabled = connected && !syncing,
                     onClick = {
@@ -211,10 +212,13 @@ fun SourceScreen(page: SubPage.Source, onBack: () -> Unit) {
     }
 }
 
-internal fun syncStatus(progress: ScheduleProgress?): String = when {
-    progress == null -> "正在同步…"
-    progress.completed == progress.total -> "正在更新课表…"
-    else -> "已读取 ${progress.completed}/${progress.total} 周"
+internal fun syncStatus(progress: ScheduleProgress): String = when (progress) {
+    ScheduleProgress.Waiting -> "等待同步…"
+    ScheduleProgress.Authenticating -> "正在验证登录…"
+    ScheduleProgress.Reading -> "正在读取课表…"
+    is ScheduleProgress.Weeks -> "已读取 ${progress.completed}/${progress.total} 周"
+    ScheduleProgress.Updating -> "正在更新课表…"
+    ScheduleProgress.Refreshing -> "正在刷新提醒和小组件…"
 }
 
 internal fun showKeepAlive(accountLogin: Boolean, enabled: Boolean) = enabled || !accountLogin

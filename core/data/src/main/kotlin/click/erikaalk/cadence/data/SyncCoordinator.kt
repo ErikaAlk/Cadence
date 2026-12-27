@@ -48,12 +48,19 @@ sealed interface SyncOutcome {
     data class Failed(val error: ProviderError) : SyncOutcome
 }
 
-data class ScheduleProgress(val completed: Int, val total: Int)
+sealed interface ScheduleProgress {
+    data object Waiting : ScheduleProgress
+    data object Authenticating : ScheduleProgress
+    data object Reading : ScheduleProgress
+    data class Weeks(val completed: Int, val total: Int) : ScheduleProgress
+    data object Updating : ScheduleProgress
+    data object Refreshing : ScheduleProgress
+}
 
 internal class ScheduleRequests(private val scope: CoroutineScope) {
     private data class Key(val source: String, val revision: Long, val restoreRevision: Long)
     private val tasks = mutableMapOf<Key, Deferred<SyncOutcome?>>()
-    private val sources = MutableStateFlow<Map<String, ScheduleProgress?>>(emptyMap())
+    private val sources = MutableStateFlow<Map<String, ScheduleProgress>>(emptyMap())
     val running = sources.asStateFlow()
 
     fun progress(source: String, revision: Long, restoreRevision: Long, value: ScheduleProgress) {
@@ -71,7 +78,7 @@ internal class ScheduleRequests(private val scope: CoroutineScope) {
             tasks[key]?.takeUnless { it.isCompleted }?.let { return it }
             val next = scope.async(start = CoroutineStart.LAZY) { read() }
             tasks[key] = next
-            sources.value = sources.value + (source to null)
+            sources.value = sources.value + (source to ScheduleProgress.Waiting)
             next.invokeOnCompletion {
                 synchronized(tasks) {
                     if (tasks[key] === next) tasks.remove(key)
@@ -141,6 +148,8 @@ class SyncCoordinator(
         // 排队期间手动同步可能已经完成，用户也可能关闭了同步或退出账号。
         if (automatic && !source.shouldSyncOnOpen()) return null
         val provider = registry[source.providerId] ?: return SyncOutcome.NotConnected
+        fun report(stage: ScheduleProgress) = requests.progress(sourceId, revision, restoreRevision, stage)
+        report(ScheduleProgress.Authenticating)
         val authentication = accounts.scheduleAccess(sourceId, revision) ?: return SyncOutcome.SessionChanged
         if (accounts.revision(sourceId) != revision) return SyncOutcome.SessionChanged
         if (authentication is ProviderResult.Failure) return when (authentication.error) {
@@ -152,10 +161,12 @@ class SyncCoordinator(
         // 服务端中途换会话时把新的存回去，否则下次同步还拿着作废的那个
         var refreshed: click.erikaalk.cadence.provider.ProviderSession? = null
         val fetched = accounts.readSchedule(sourceId, revision) {
+            report(ScheduleProgress.Reading)
             provider.fetchSchedule(access.session, onWeekProgress = { completed, total ->
-                requests.progress(sourceId, revision, restoreRevision, ScheduleProgress(completed, total))
+                report(ScheduleProgress.Weeks(completed, total))
             }) { refreshed = it }
         } ?: return SyncOutcome.SessionChanged
+        if (fetched is ProviderResult.Success) report(ScheduleProgress.Updating)
         // 写库与刷新不可被页面关闭打断。课表提交后即可释放账号锁，供退出和校园卡查询使用。
         return withContext(NonCancellable) {
             val (outcome, weeksGrown) = accounts.withSourceLock(sourceId) {
@@ -175,7 +186,10 @@ class SyncCoordinator(
                 }
                 writer.commitSync(sourceId, (fetched as ProviderResult.Success).value, restoreRevision)
             }
-            if (outcome is SyncOutcome.Applied || weeksGrown) postCommit.onScheduleChanged()
+            if (outcome is SyncOutcome.Applied || weeksGrown) {
+                report(ScheduleProgress.Refreshing)
+                postCommit.onScheduleChanged()
+            }
             if (accounts.revision(sourceId) == revision) outcome else SyncOutcome.SessionChanged
         }
     }
