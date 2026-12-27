@@ -485,7 +485,7 @@ class ScheduleRepository(
         }
         if (maxWeek <= semester.totalWeeks) return false
         require(Semester.supports(semester.startDate, maxWeek)) { "延长后的学期超出日期范围" }
-        setActiveSemester(semester.copy(totalWeeks = maxWeek))
+        check(db.semesters().extendActive(semester.id, maxWeek) == 1)
         return true
     }
 

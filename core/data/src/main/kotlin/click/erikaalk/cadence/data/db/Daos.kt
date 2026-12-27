@@ -157,6 +157,9 @@ interface SemesterDao {
     @Query("SELECT * FROM semester WHERE active = 1 LIMIT 1")
     suspend fun activeNow(): SemesterEntity?
 
+    @Query("UPDATE semester SET totalWeeks = :weeks WHERE id = :id AND active = 1 AND totalWeeks < :weeks")
+    suspend fun extendActive(id: String, weeks: Int): Int
+
     @Query("SELECT * FROM semester")
     fun observeAll(): Flow<List<SemesterEntity>>
 
