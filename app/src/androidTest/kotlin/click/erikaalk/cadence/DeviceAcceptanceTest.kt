@@ -107,6 +107,12 @@ class DeviceAcceptanceTest {
             assertEquals(SyncOutcome.NoChanges, sync.syncOnOpen(opened))
             repo.upsertSource(school.copy(lastSyncTime = Instant.now().minusSeconds(6 * 3600L)))
             assertEquals(SyncOutcome.NotConnected, sync.syncOnOpen(opened))
+            val future = school.copy(lastSyncTime = Instant.now().plusSeconds(24 * 3600L))
+            repo.upsertSource(future)
+            assertEquals(SyncOutcome.NotConnected, sync.syncOnOpen(future))
+            assertEquals(SyncOutcome.NotConnected, sync.syncOnOpen(opened))
+            repo.upsertSource(future.copy(syncEnabled = false))
+            assertEquals(SyncOutcome.NoChanges, sync.syncOnOpen(future))
         } finally {
             db.close()
         }

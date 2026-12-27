@@ -130,7 +130,9 @@ class SyncCoordinator(
     private fun ScheduleSource.shouldSyncOnOpen(): Boolean {
         if (sourceType != SourceType.SCHOOL || !enabled || !syncEnabled || authState != AuthState.CONNECTED) return false
         val last = lastSyncTime ?: return true
-        return Duration.between(last, Instant.now()) >= MIN_INTERVAL
+        // 系统时间被调回后，未来的同步记录不能让课表一直停止更新。
+        val elapsed = Duration.between(last, Instant.now())
+        return elapsed.isNegative || elapsed >= MIN_INTERVAL
     }
 
     private suspend fun syncLocked(sourceId: String, revision: Long, restoreRevision: Long, automatic: Boolean): SyncOutcome? {
