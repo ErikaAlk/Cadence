@@ -46,7 +46,8 @@ object ReminderPlanner {
             val current = candidate.lesson.session
             if (candidate.lesson.date == target.lesson.date &&
                 current.course.id == next.course.id && current.endPeriod + 1 == next.startPeriod &&
-                current.location == next.location && current.teacher == next.teacher
+                current.location.orEmpty().trim() == next.location.orEmpty().trim() &&
+                current.teacher.orEmpty().trim() == next.teacher.orEmpty().trim()
             ) return null
             if (blocking == null || candidate.end > blocking.end) blocking = candidate
         }

@@ -63,6 +63,18 @@ class ReminderPlannerTest {
     }
 
     @Test
+    fun `连排课教室与教师只有首尾空白差异时只提醒一次`() {
+        val day = DayOfWeek.MONDAY
+        val resolver = TestSchedule.resolver(
+            TestSchedule.session("first", theory, day, 1, 1, location = " A101　", teacher = null),
+            TestSchedule.session("second", theory, day, 2, 2, location = "A101", teacher = "　"),
+            TestSchedule.session("third", theory, day, 3, 3, location = "A101", teacher = "王老师"),
+        )
+        val plans = ReminderPlanner.plan(resolver, at(1, day, 0, 0), 1)
+        assertEquals(listOf("first", "third"), plans.map { it.target.session.id })
+    }
+
+    @Test
     fun `同课中途换教室或隔午休仍分别提醒`() {
         val day = DayOfWeek.MONDAY
         val resolver = TestSchedule.resolver(
