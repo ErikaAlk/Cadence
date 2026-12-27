@@ -600,7 +600,7 @@ object LzuScheduleParser {
             '单' !in line && '双' !in line && '全' !in line
 
     private fun isWeeks(line: String): Boolean =
-        line == "全周" ||
+        (line.startsWith("全周") && line.replace(PAREN_GROUP, "").trim() == "全周") ||
         (WEEK_MARKER.containsMatchIn(line) && NUMBER.containsMatchIn(line)) ||
             line.contains("单周") || line.contains("双周")
 
@@ -688,7 +688,7 @@ object LzuScheduleParser {
             ""
         }
         if (RANGE_SIGN.containsMatchIn(remainder)) return WeekSet.EMPTY
-        val set = if (tokens.isEmpty() && (odd || even || text == "全周")) WeekSet.range(1, DEFAULT_TOTAL_WEEKS)
+        val set = if (tokens.isEmpty() && (odd || even || ranges.trim() == "全周")) WeekSet.range(1, DEFAULT_TOTAL_WEEKS)
             else WeekSet.parseInput(tokens.joinToString(","))
         return when {
             odd && !even -> set intersect WeekSet.odd(1, WeekSet.MAX_WEEK)
