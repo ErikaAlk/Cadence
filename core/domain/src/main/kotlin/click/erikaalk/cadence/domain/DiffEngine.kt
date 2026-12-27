@@ -214,14 +214,21 @@ object DiffEngine {
                 added += rc
                 continue
             }
-            if (match.sameSchedule(rc)) {
-                unchanged++
-                continue
+            val adjusted = if (match.sameSessions(rc)) {
+                // 课程改名或补发课程编号不改变分段，无需读取个人覆盖。
+                if (match.course.officialName.trim() == rc.officialName.trim() &&
+                    (rc.sourceCourseId.isNullOrBlank() || match.course.sourceCourseId == rc.sourceCourseId)
+                ) {
+                    unchanged++
+                    continue
+                }
+                rc
+            } else {
+                val overriddenSessionIds = overrides(match, rc)
+                rc.preserveLocalPeriods(match, overriddenSessionIds)
+                    .preserveLocalWeeks(match, overriddenSessionIds)
+                    .preserveOverriddenPeriods(match, overriddenSessionIds)
             }
-            val overriddenSessionIds = overrides(match, rc)
-            val adjusted = rc.preserveLocalPeriods(match, overriddenSessionIds)
-                .preserveLocalWeeks(match, overriddenSessionIds)
-                .preserveOverriddenPeriods(match, overriddenSessionIds)
             val d = diffCourse(match, adjusted)
             if (d.hasChanges) changed += d else {
                 unchanged++
@@ -234,11 +241,9 @@ object DiffEngine {
         return ScheduleDiff(sourceId, added, removed, changed, unchanged, identityUpdates)
     }
 
-    /** 编号也要相同。只补录编号的同步仍需进入正常匹配流程。 */
-    private fun CourseWithSessions.sameSchedule(remote: NormalizedCourse): Boolean {
-        if (course.sourceCourseId != remote.sourceCourseId || course.officialName != remote.officialName ||
-            sessions.size != remote.sessions.size
-        ) return false
+    /** 排课编号也要相同。只补录排课编号的同步仍需进入正常匹配流程。 */
+    private fun CourseWithSessions.sameSessions(remote: NormalizedCourse): Boolean {
+        if (sessions.size != remote.sessions.size) return false
         val firstDifference = sessions.indices.firstOrNull { i ->
             val old = sessions[i]
             val incoming = remote.sessions[i]

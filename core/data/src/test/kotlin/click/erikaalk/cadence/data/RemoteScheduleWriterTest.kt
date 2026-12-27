@@ -454,6 +454,27 @@ class RemoteScheduleWriterTest {
     }
 
     @Test
+    fun `教务只改课名时直接保留连排和个人设置`() = runTest {
+        val slot = monday.copy(originalPeriods = listOf(3..3, 4..4))
+        sync(slot)
+        val local = repo.coursesWithSessions("school")
+        val id = local.single().sessions.single().id
+        repo.setOverride(SessionOverride(id, location = "C303"))
+        val renamed = remote(slot, name = "数据结构实验")
+        var queries = 0
+        val diff = DiffEngine.diffWithOverrides(local, renamed) {
+            queries++
+            db.overrides().bySource("school").mapTo(hashSetOf()) { it.sessionId }
+        }
+        assertEquals(0, queries)
+        assertEquals(1, diff.changeCount)
+        assertEquals("数据结构实验", diff.changedCourses.single().nameChange?.to)
+        writer.commit(renamed)
+        assertEquals("C303", override(id)?.location)
+        assertEquals("数据结构实验", db.courses().getAll().single().officialName)
+    }
+
+    @Test
     fun `连排课只改变返回顺序时不查询个人修改且保留重复次数`() = runTest {
         val first = monday.copy(originalPeriods = listOf(3..3, 4..4))
         val second = first.copy(dayOfWeek = DayOfWeek.FRIDAY)
