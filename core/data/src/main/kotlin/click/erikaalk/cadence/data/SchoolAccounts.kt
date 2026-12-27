@@ -349,11 +349,12 @@ class SchoolAccounts(
         sourceId: String,
         onDiagnosticPage: ((String) -> Unit)? = null,
         onWeekProgress: ((Int, Int) -> Unit)? = null,
+        onScheduleRead: () -> Unit = {},
         onDiagnosticStart: () -> Unit = {},
     ): ProviderResult<NormalizedSchedule> {
         val expected = revision(sourceId)
         return withSyncLock(sourceId) {
-            diagnose(sourceId, expected, onDiagnosticPage, onWeekProgress, onDiagnosticStart)
+            diagnose(sourceId, expected, onDiagnosticPage, onWeekProgress, onDiagnosticStart, onScheduleRead)
         }
     }
 
@@ -363,6 +364,7 @@ class SchoolAccounts(
         onDiagnosticPage: ((String) -> Unit)?,
         onWeekProgress: ((Int, Int) -> Unit)?,
         onDiagnosticStart: () -> Unit,
+        onScheduleRead: () -> Unit,
     ): ProviderResult<NormalizedSchedule> {
         val changed = ProviderResult.Failure(ProviderError.Unknown("登录状态已变更，请重新诊断"))
         if (revision(sourceId) != expected) return changed
@@ -374,6 +376,7 @@ class SchoolAccounts(
         var refreshed: ProviderSession? = null
         var page: String? = null
         val result = readSchedule(sourceId, access.revision) {
+            onScheduleRead()
             checkNotNull(registry[sourceId]).fetchSchedule(
                 access.session,
                 onWeekProgress = onWeekProgress,
