@@ -43,7 +43,13 @@ object ProviderLog {
 
     private val active = ThreadLocal<Trace?>()
 
-    data class Report<T>(val result: T, val lines: List<String>, val slowest: String?, val omitted: Int)
+    data class Report<T>(
+        val result: T,
+        val lines: List<String>,
+        val slowest: String?,
+        val omitted: Int,
+        val timedRequests: Int,
+    )
 
     suspend fun <T> capture(block: suspend () -> T): Pair<T, List<String>> =
         captureReport(block).let { it.result to it.lines }
@@ -58,10 +64,12 @@ object ProviderLog {
         private val recent = ArrayDeque<String>()
         private var omitted = 0
         private var longest = -1L
+        private var timedRequests = 0
         private var slowest: String? = null
 
         @Synchronized
         fun record(message: String, elapsed: Long?) {
+            if (elapsed != null) timedRequests++
             if (elapsed != null && elapsed > longest) {
                 longest = elapsed
                 slowest = message
@@ -74,7 +82,7 @@ object ProviderLog {
         }
 
         @Synchronized
-        fun <T> report(result: T) = Report(result, recent.toList(), slowest, omitted)
+        fun <T> report(result: T) = Report(result, recent.toList(), slowest, omitted, timedRequests)
     }
 
     private const val MAX_RECENT = 60

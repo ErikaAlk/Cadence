@@ -313,7 +313,7 @@ internal suspend fun buildReport(
     val requested = TimeSource.Monotonic.markNow()
     var waiting: Duration? = null
     var readStarted: Duration? = null
-    val (result, lines, slowest, omitted) = ProviderLog.captureReport {
+    val (result, lines, slowest, omitted, timedRequests) = ProviderLog.captureReport {
         graph.accounts.fetchSchedule(sourceId,
             onDiagnosticStart = {
                 waiting = requested.elapsedNow()
@@ -335,6 +335,7 @@ internal suspend fun buildReport(
     val reading = readStarted
     val authentication = (reading ?: elapsed) - queued
     val timing = buildString {
+        appendLine("总耗时 ${elapsed.inWholeMilliseconds} 毫秒 · 已计时请求 $timedRequests 次")
         append("排队 ${queued.inWholeMilliseconds} 毫秒 · 登录准备与验证 ${authentication.inWholeMilliseconds} 毫秒")
         if (reading != null) append("\n读取与解析 ${(elapsed - reading).inWholeMilliseconds} 毫秒")
         if (slowest != null) append("\n最慢请求：$slowest")
