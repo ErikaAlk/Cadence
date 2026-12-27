@@ -664,6 +664,28 @@ class RemoteScheduleWriterTest {
     }
 
     @Test
+    fun `退出通知到达时等待认证的校园卡查询立即结束`() = runTest {
+        val accounts = SchoolAccounts(ProviderRegistry(emptyList()), AuthStore(ApplicationProvider.getApplicationContext()), repo)
+        val logout = accounts.withSourceLock("school") {
+            val queries = listOf(
+                async { accounts.wallets("school") },
+                async { accounts.paymentCode("school") },
+                async { accounts.rechargeOptions("school") },
+                async { accounts.transactions("school", LocalDate.of(2026, 9, 1), LocalDate.of(2026, 9, 2), 0) },
+            )
+            testScheduler.runCurrent()
+            assertEquals(false, queries.any { it.isCompleted })
+            val leaving = launch(start = CoroutineStart.UNDISPATCHED) { accounts.logout("school") }
+            testScheduler.runCurrent()
+            assertEquals(true, queries.all { it.isCompleted })
+            for (query in queries) assertEquals(ProviderResult.Failure(ProviderError.AuthExpired), query.await())
+            leaving
+        }
+        logout.join()
+        assertNull(accounts.cachedWallets("school"))
+    }
+
+    @Test
     fun `学校账号锁占用期间恢复课表也能结束旧同步`() = runTest {
         val accounts = SchoolAccounts(ProviderRegistry(emptyList()), AuthStore(ApplicationProvider.getApplicationContext()), repo)
         val before = repo.restoreRevision
@@ -711,7 +733,7 @@ class RemoteScheduleWriterTest {
         val started = CompletableDeferred<Unit>()
         val pending = CompletableDeferred<Int>()
         val reading = async {
-            accounts.readSchedule("school", 0) {
+            accounts.readForAccount("school", 0) {
                 accounts.withSourceLock("school") {
                     started.complete(Unit)
                     pending.await()
@@ -735,7 +757,7 @@ class RemoteScheduleWriterTest {
         val pending = CompletableDeferred<Int>()
         val reading = async {
             accounts.withSyncLock("school") {
-                accounts.readSchedule("school", 0) {
+                accounts.readForAccount("school", 0) {
                     started.complete(Unit)
                     pending.await()
                 }
@@ -747,8 +769,8 @@ class RemoteScheduleWriterTest {
         accounts.logout("school")
         pending.complete(1)
         assertNull(reading.await())
-        assertNull(accounts.readSchedule("school", 0) { pending.await() })
-        assertEquals(1, accounts.readSchedule("school", accounts.revision("school")) { pending.await() })
+        assertNull(accounts.readForAccount("school", 0) { pending.await() })
+        assertEquals(1, accounts.readForAccount("school", accounts.revision("school")) { pending.await() })
     }
 
     @Test
@@ -758,7 +780,7 @@ class RemoteScheduleWriterTest {
         val started = CompletableDeferred<Unit>()
         val pending = CompletableDeferred<Int>()
         val reading = async {
-            accounts.readSchedule("school", 0, before) {
+            accounts.readForAccount("school", 0, before) {
                 started.complete(Unit)
                 pending.await()
             }
@@ -768,8 +790,8 @@ class RemoteScheduleWriterTest {
         pending.complete(1)
         assertNull(reading.await())
         assertEquals(before + 1, repo.restoreRevision)
-        assertNull(accounts.readSchedule("school", 0, before) { 1 })
-        assertEquals(2, accounts.readSchedule("school", 0, repo.restoreRevision) { 2 })
+        assertNull(accounts.readForAccount("school", 0, before) { 1 })
+        assertEquals(2, accounts.readForAccount("school", 0, repo.restoreRevision) { 2 })
     }
 
     @Test

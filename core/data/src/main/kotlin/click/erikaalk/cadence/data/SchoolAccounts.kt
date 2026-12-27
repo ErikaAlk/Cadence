@@ -64,7 +64,7 @@ class SchoolAccounts(
     ): SyncOutcome? {
         // 自动同步正常跳过时也返回 null，单独记录是否完成，避免手动同步反复重试。
         var outcome: SyncOutcome? = null
-        val completed = readSchedule(sourceId, expected, restoreRevision) {
+        val completed = readForAccount(sourceId, expected, restoreRevision) {
             withSyncLock(sourceId) { outcome = block() }
         }
         return when {
@@ -78,8 +78,8 @@ class SchoolAccounts(
 
     internal fun revision(sourceId: String): Long = accountState(sourceId).revision
 
-    /** 切换账号或恢复课表时取消旧读取。独立诊断不写课程，只检查账号。 */
-    internal suspend fun <T : Any> readSchedule(
+    /** 退出或切换账号时取消旧读取。写入课表的请求还要监听备份恢复。 */
+    internal suspend fun <T : Any> readForAccount(
         sourceId: String,
         expected: Long,
         restoreRevision: Long? = null,
@@ -337,9 +337,23 @@ class SchoolAccounts(
         onSuccess: (T) -> Unit = {},
         operation: suspend (CampusCardAdapter, ProviderSession) -> ProviderResult<T>,
     ): ProviderResult<T> {
-        val initial = access(sourceId)
-        if (initial is ProviderResult.Failure) return initial
-        var access = (initial as ProviderResult.Success).value
+        val expected = revision(sourceId)
+        return readForAccount(sourceId, expected) {
+            val initial = access(sourceId, expectedRevision = expected)
+            when (initial) {
+                is ProviderResult.Failure -> initial
+                is ProviderResult.Success -> queryCard(sourceId, initial.value, onSuccess, operation)
+            }
+        } ?: ProviderResult.Failure(ProviderError.AuthExpired)
+    }
+
+    private suspend fun <T> queryCard(
+        sourceId: String,
+        initial: Access,
+        onSuccess: (T) -> Unit,
+        operation: suspend (CampusCardAdapter, ProviderSession) -> ProviderResult<T>,
+    ): ProviderResult<T> {
+        var access = initial
         val adapter = checkNotNull(registry[sourceId]?.campusCard)
         var result = operation(adapter, access.session)
         if (result is ProviderResult.Failure && result.error == ProviderError.AuthExpired) {
@@ -374,7 +388,7 @@ class SchoolAccounts(
     ): ProviderResult<NormalizedSchedule> {
         val expected = revision(sourceId)
         // 排队、认证和读取共用同一次账号变更通知。
-        return readSchedule(sourceId, expected) {
+        return readForAccount(sourceId, expected) {
             withSyncLock(sourceId) {
                 diagnose(sourceId, expected, onDiagnosticPage, onWeekProgress, onDiagnosticStart, onScheduleRead).also {
                     // 等待中的自动同步取得锁前，应当已经能看到本次诊断收到的重试间隔。
