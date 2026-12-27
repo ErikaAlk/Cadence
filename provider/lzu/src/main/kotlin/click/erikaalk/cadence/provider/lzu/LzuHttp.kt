@@ -11,6 +11,7 @@ import okhttp3.HttpUrl
 import okhttp3.Cookie
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.ResponseBody
@@ -130,21 +131,14 @@ class LzuHttp(client: OkHttpClient = defaultClient()) {
     /** 只记 host + path：query 里可能带 ticket 之类，日志不留。 */
     private fun brief(url: HttpUrl): String = url.host + url.encodedPath
 
-    /** 教务页面标的是 gbk；标错或没标时也按 GBK 读，UTF-8 读出来是乱码。 */
-    private fun charsetOf(contentType: String?): Charset {
-        val declared = contentType
-            ?.substringAfter("charset=", "")
-            ?.trim()
-            ?.trim('"')
-            ?.takeIf { it.isNotEmpty() }
-        return runCatching { Charset.forName(declared ?: DEFAULT_CHARSET) }
-            .getOrElse { Charset.forName(DEFAULT_CHARSET) }
-    }
+    /** 未声明编码的教务页面使用学校默认的 GBK。 */
+    internal fun charsetOf(contentType: String?): Charset =
+        contentType?.toMediaTypeOrNull()?.charset() ?: DEFAULT_CHARSET
 
     companion object {
         private const val TAG = "LzuHttp"
         private const val MAX_REDIRECTS = 5
-        private const val DEFAULT_CHARSET = "GBK"
+        private val DEFAULT_CHARSET = Charset.forName("GBK")
         private const val USER_AGENT =
             "Mozilla/5.0 (Linux; Android 16) AppleWebKit/537.36 (KHTML, like Gecko) " +
                 "Chrome/140.0.0.0 Mobile Safari/537.36"

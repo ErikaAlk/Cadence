@@ -2,10 +2,24 @@ package click.erikaalk.cadence.provider.lzu
 
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class AuthRedirectTest {
+    @Test
+    fun `网页编码参数支持大小写引号及其他参数`() {
+        val http = LzuHttp()
+        val title = "高等数学（2）"
+        for (type in listOf("text/html; Charset=UTF-8", """text/html; charset="UTF-8"; version=1""")) {
+            assertEquals(title, String(title.toByteArray(), http.charsetOf(type)))
+        }
+        val gbk = charset("GBK")
+        for (type in listOf(null, "text/html", "text/html; charset=GBK")) {
+            assertEquals(title, String(title.toByteArray(gbk), http.charsetOf(type)))
+        }
+    }
+
     @Test
     fun `登录结果只认教务站点的实际页面`() {
         val auth = LzuAuthAdapter()
