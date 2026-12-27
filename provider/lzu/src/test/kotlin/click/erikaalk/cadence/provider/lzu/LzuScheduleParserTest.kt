@@ -379,8 +379,12 @@ class LzuScheduleParserTest {
     }
 
     @Test fun `分隔线后的独立学时说明不影响有效课程`() {
-        val annotated = gridHtml.replace("天山堂C102", "天山堂C102<hr>讲课学时")
-        assertEquals(parsed(gridHtml), parsed(annotated))
+        for (note in listOf("讲课学时", "总学时：32", "共 32 学时", "实验学时: 16", "学时：2.5")) {
+            for (separator in listOf("<hr>", "<br>")) {
+                val annotated = gridHtml.replace("天山堂C102", "天山堂C102$separator$note")
+                assertEquals(note, parsed(gridHtml), parsed(annotated))
+            }
+        }
         val noCourse = gridHtml.replace("高等数学（同济版）A（2）<br>李四<br>1-16周<br>天山堂C102", "讲课学时<hr>实验学时")
         assertTrue(LzuScheduleParser.parse(noCourse) is LzuScheduleParser.Outcome.NotASchedule)
     }

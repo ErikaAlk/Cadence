@@ -515,7 +515,10 @@ object LzuScheduleParser {
     }
 
     /** 「讲课学时」「实验学时」这类是学时类型，不是内容。 */
-    private fun isNoise(line: String): Boolean = NOISE.matches(line.trim()) && !isWeeks(line)
+    private fun isNoise(line: String): Boolean {
+        if ("学时" !in line) return false
+        return HOURS_NOTE.matches(line) || (NOISE.matches(line) && !isWeeks(line))
+    }
 
     /** 课名在页面上带着尖括号和学分：`<<线性代数 I>>;3` → `线性代数 I`。 */
     private fun cleanName(raw: String): String {
@@ -616,6 +619,7 @@ object LzuScheduleParser {
         """[（(]\s*(第?\s*\d+(?:\s*周?\s*[,，、;；至–—－~～-]\s*第?\s*\d+)*\s*周)\s*(?:停课|除外)\s*[）)]""",
     )
     private val TEACHING_HOURS = Regex("""(?:共\s*)?\d+(?:\.\d+)?\s*学时|学时\s*[:：]\s*\d+(?:\.\d+)?""")
+    private val HOURS_NOTE = Regex("""(?:总|讲课|实验|理论|实践|周)?\s*(?:$TEACHING_HOURS)""")
     private val NOISE = Regex("^\\S{0,6}学时$")
     private val PAREN_GROUP = Regex("[（(][^）)]*[）)]")
     // 不要往里加「体育」这种既是地点又是课名的词：「体育选修」会被当成教室，
