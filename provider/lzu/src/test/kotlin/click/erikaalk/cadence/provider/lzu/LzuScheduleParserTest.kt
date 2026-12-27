@@ -464,6 +464,27 @@ class LzuScheduleParserTest {
     }
 
     @Test
+    fun `教师与教室带字段名时按标注识别并只显示字段值`() {
+        val courseCount = parsed(gridHtml).size
+        for (lines in listOf(
+            "任课教师：李四<br>1-16周<br>上课地点：C102",
+            "教室: C102<br>1-16周<br>授课教师: 李四",
+            "1-16周<br>教师：李四<br>地点：C102",
+        )) {
+            val html = gridHtml.replace("李四<br>1-16周<br>天山堂C102", lines)
+            val courses = parsed(html)
+            assertEquals(courseCount, courses.size)
+            val math = courses.single { it.officialName.startsWith("高等数学") }.sessions.single()
+            assertEquals("李四", math.teacher)
+            assertEquals("C102", math.location)
+        }
+        val empty = gridHtml.replace("李四<br>1-16周<br>天山堂C102", "任课教师：<br>1-16周<br>教室：null")
+        val math = parsed(empty).single { it.officialName.startsWith("高等数学") }.sessions.single()
+        assertEquals(null, math.teacher)
+        assertEquals(null, math.location)
+    }
+
+    @Test
     fun `同格多位教师使用全角间隔时不拆出额外课程`() {
         for (separator in listOf("　", "；", ";", "／")) {
             val teachers = listOf("王晓明", "赵小芳", "刘鹏").joinToString(separator)
