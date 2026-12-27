@@ -74,7 +74,12 @@ internal class ScheduleRetryWindow {
 
     fun recordFailure(source: String, revision: Long, error: ProviderError, now: Long) {
         val seconds = (error as? ProviderError.Server)?.retryAfterSeconds ?: return
-        if (seconds > 0) limits[source] = Limit(revision, now + seconds * 1_000L)
+        if (seconds <= 0) return
+        val until = now + seconds * 1_000L
+        limits.compute(source) { _, previous ->
+            if (previous?.revision == revision && previous.until >= until) previous
+            else Limit(revision, until)
+        }
     }
 
     fun waiting(source: String, revision: Long, now: Long): Boolean {

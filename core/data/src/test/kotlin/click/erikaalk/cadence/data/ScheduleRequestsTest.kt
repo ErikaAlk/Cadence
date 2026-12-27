@@ -55,6 +55,18 @@ class ScheduleRequestsTest {
         assertEquals(false, window.waiting("school", 1, 141))
     }
 
+    @Test fun `连续收到不同等待时间时自动同步遵守尚未结束的最长限制`() {
+        val window = ScheduleRetryWindow()
+        window.recordFailure("school", 1, ProviderError.Server(429, retryAfterSeconds = 90), 100)
+        window.recordFailure("school", 1, ProviderError.Server(503, retryAfterSeconds = 5), 200)
+        assertEquals(true, window.waiting("school", 1, 90_099))
+        window.recordFailure("school", 1, ProviderError.Server(503, retryAfterSeconds = 80), 90_099)
+        assertEquals(true, window.waiting("school", 1, 100_000))
+        window.recordFailure("school", 2, ProviderError.Server(429, retryAfterSeconds = 1), 101_000)
+        assertEquals(true, window.waiting("school", 2, 101_999))
+        assertEquals(false, window.waiting("school", 2, 102_000))
+    }
+
     @Test fun `分享只等待当前账号和当前恢复版本已经发起的同步`() = runTest {
         val requests = ScheduleRequests(this)
         val old = CompletableDeferred<SyncOutcome>()
