@@ -10,7 +10,8 @@ class TimetableUrlsTest {
     @Test
     fun `网络中断或学校限制访问后停止查找其他课表入口`() {
         for (error in listOf(ProviderError.Network("SocketTimeoutException"), ProviderError.AuthExpired,
-            ProviderError.Server(429), ProviderError.Server(503))) {
+            ProviderError.Server(408), ProviderError.Server(429), ProviderError.Server(502),
+            ProviderError.Server(503), ProviderError.Server(504))) {
             val links = LzuProvider().ScheduleLinks()
             assertEquals(LzuEndpoints.HOME, links.next())
             assertEquals(null, links.next(error))
