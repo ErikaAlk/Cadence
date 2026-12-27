@@ -34,14 +34,14 @@ object ReminderPlanner {
     val BEFORE_CLASS_ENDS: Duration = Duration.ofMinutes(5)
     private val maxLead = NORMAL_LEAD.plus(BEFORE_CLASS_ENDS)
 
-    private fun showTimeFor(target: ClassInterval, candidates: List<ClassInterval>, zone: ZoneId): ReminderPlan? {
-        val normal = target.start.minus(NORMAL_LEAD)
-
+    private fun showTimeFor(target: ClassInterval, normal: Instant, candidates: List<ClassInterval>, zone: ZoneId): ReminderPlan? {
         // 比较实际时刻，回拨时同一个钟点出现两次，也只会命中实际在上的课。
         var blocking: ClassInterval? = null
         val next = target.lesson.session
         for (candidate in candidates) {
-            if (candidate.start > normal || normal >= candidate.end) continue
+            // intervalsOn 已按实际开始时刻排序，后续课程不会占用这个提醒时刻。
+            if (candidate.start > normal) break
+            if (normal >= candidate.end) continue
             // 同一堂课可能分行排课，各行周次不同。只在当天实际连排时省去课中提醒。
             val current = candidate.lesson.session
             if (candidate.lesson.date == target.lesson.date &&
@@ -84,9 +84,10 @@ object ReminderPlanner {
                 val latest = latestStart()
                 if (latest != null && target.start > latest) return
                 onClass(target.start)
-                val normalDate = target.start.minus(NORMAL_LEAD).atZone(zone).toLocalDate()
+                val normal = target.start.minus(NORMAL_LEAD)
+                val normalDate = normal.atZone(zone).toLocalDate()
                 val candidates = if (normalDate == date) classes else resolver.intervalsOn(normalDate, zone)
-                visit(showTimeFor(target, candidates, zone) ?: continue)
+                visit(showTimeFor(target, normal, candidates, zone) ?: continue)
             }
         }
     }
