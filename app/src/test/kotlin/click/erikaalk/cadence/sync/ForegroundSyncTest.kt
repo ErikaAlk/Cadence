@@ -7,6 +7,22 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 class ForegroundSyncTest {
+    @Test fun `保活尚未完成时课表可以开始同步`() = runBlocking {
+        val registering = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val started = CompletableDeferred<Long>()
+        coroutineScope {
+            ForegroundTasks().submit(this, 7L, register = {
+                registering.complete(Unit)
+                release.await()
+            }) { started.complete(it) }
+            registering.await()
+            val revision = kotlinx.coroutines.withTimeoutOrNull(1_000) { started.await() }
+            release.complete(Unit)
+            assertEquals(7L, revision)
+        }
+    }
+
     @Test fun `前台同步期间再次触发只保留最后一轮`() = runBlocking {
         val requests = ForegroundRequests()
         val started = CompletableDeferred<Unit>()

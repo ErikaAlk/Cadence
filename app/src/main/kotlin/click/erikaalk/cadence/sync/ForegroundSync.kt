@@ -25,8 +25,18 @@ internal class ForegroundRequests {
     }
 }
 
-object ForegroundSync {
+internal class ForegroundTasks {
     private val requests = ForegroundRequests()
+    private val registrations = ForegroundRequests()
+
+    fun submit(scope: CoroutineScope, revision: Long, register: suspend () -> Unit, sync: suspend (Long) -> Unit) {
+        requests.submit(scope, revision, sync)
+        registrations.submit(scope, revision) { register() }
+    }
+}
+
+object ForegroundSync {
+    private val tasks = ForegroundTasks()
 
     /**
      * 静默同步。**不弹任何通知**——用户就在屏幕前，课表会自己刷新；
@@ -36,17 +46,17 @@ object ForegroundSync {
     fun trigger(context: Context) {
         val app = context.applicationContext
         val graph = app.graph
-        requests.submit(graph.scope, graph.sync.restoreRevision) { revision ->
-            val sources = graph.repository.currentSources()
+        tasks.submit(graph.scope, graph.sync.restoreRevision, register = {
             // 保活注册每次打开都要更新，课表同步单独检查六小时间隔。
             if (graph.settings.current().keepAliveEnabled) {
-                for (source in sources) {
+                for (source in graph.repository.currentSources()) {
                     if (source.authState == AuthState.CONNECTED) {
                         graph.authStore.load(source.id)?.let { KeepAlive.register(it) }
                     }
                 }
             }
-            for (source in sources) {
+        }) { revision ->
+            for (source in graph.repository.currentSources()) {
                 when (val outcome = graph.sync.syncOnOpen(source, revision)) {
                     is SyncOutcome.Applied -> ProviderLog.d(
                         TAG,
