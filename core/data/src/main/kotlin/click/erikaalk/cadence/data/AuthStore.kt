@@ -37,6 +37,10 @@ class AuthStore(context: Context) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     fun save(sourceId: String, session: ProviderSession) {
+        prefs.edit().putString(key(sourceId), encryptedSession(session)).apply()
+    }
+
+    private fun encryptedSession(session: ProviderSession): String {
         val json = JSONObject().apply {
             val cookies = JSONObject()
             session.cookies.forEach { (k, v) -> cookies.put(k, v) }
@@ -45,7 +49,7 @@ class AuthStore(context: Context) {
             session.extras.forEach { (k, v) -> extras.put(k, v) }
             put("extras", extras)
         }.toString()
-        prefs.edit().putString(key(sourceId), encrypt(json)).apply()
+        return encrypt(json)
     }
 
     fun load(sourceId: String): ProviderSession? {
@@ -91,9 +95,17 @@ class AuthStore(context: Context) {
         check(prefs.edit().remove(rechargeKey(sourceId, accountKey)).commit()) { "清除充值请求失败" }
     }
 
-    fun saveCredentials(sourceId: String, username: String, password: String) {
-        val value = JSONObject().put("username", username).put("password", password).toString()
-        check(prefs.edit().putString(credentialsKey(sourceId), encrypt(value)).commit()) { "保存登录凭据失败" }
+    /** 切换账号时一次发布会话和对应凭据，网页登录同时清除旧账号的密码。 */
+    fun saveLogin(sourceId: String, session: ProviderSession, credentials: Pair<String, String>? = null) {
+        val editor = prefs.edit().putString(key(sourceId), encryptedSession(session))
+        if (credentials == null) {
+            editor.remove(credentialsKey(sourceId))
+        } else {
+            val (username, password) = credentials
+            val value = JSONObject().put("username", username).put("password", password).toString()
+            editor.putString(credentialsKey(sourceId), encrypt(value))
+        }
+        check(editor.commit()) { "保存学校登录信息失败" }
     }
 
     internal fun credentials(sourceId: String): Pair<String, String>? {

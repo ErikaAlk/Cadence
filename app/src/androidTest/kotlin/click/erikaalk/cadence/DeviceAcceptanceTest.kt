@@ -2,6 +2,8 @@ package click.erikaalk.cadence
 
 import android.app.Notification
 import android.app.NotificationManager
+import android.content.Context
+import android.content.SharedPreferences
 import android.net.Uri
 import android.os.Build
 import androidx.room.Room
@@ -15,6 +17,7 @@ import click.erikaalk.cadence.domain.ReminderPlanner
 import click.erikaalk.cadence.model.AuthState
 import click.erikaalk.cadence.model.ScheduleSource
 import click.erikaalk.cadence.model.SourceType
+import click.erikaalk.cadence.provider.ProviderSession
 import click.erikaalk.cadence.reminder.LiveUpdatePresenter
 import click.erikaalk.cadence.reminder.REMINDER_NOTIFICATION_ID
 import click.erikaalk.cadence.ui.settings.exportBackup
@@ -22,6 +25,7 @@ import click.erikaalk.cadence.ui.settings.readDocument
 import java.io.File
 import java.time.Instant
 import java.time.ZonedDateTime
+import java.util.UUID
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -33,6 +37,35 @@ import org.junit.Test
 class DeviceAcceptanceTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
     private val graph get() = context.graph
+
+    @Test
+    fun schoolLoginIsPublishedTogether() {
+        val id = UUID.randomUUID().toString()
+        val prefs = context.getSharedPreferences("cadence_auth", Context.MODE_PRIVATE)
+        val store = graph.authStore
+        val session = ProviderSession(mapOf("session" to UUID.randomUUID().toString()))
+        val observed = mutableListOf<Boolean>()
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { values, key ->
+            if (key == "credentials_$id" || key == "session_$id") {
+                observed += values.contains("credentials_$id") && store.load(id) == session
+            }
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        try {
+            // 主线程写入时，Android 会在每次提交返回前同步通知监听器。
+            InstrumentationRegistry.getInstrumentation().runOnMainSync {
+                store.saveLogin(id, session, id to UUID.randomUUID().toString())
+            }
+            assertEquals(listOf(true, true), observed)
+            val web = ProviderSession(mapOf("session" to UUID.randomUUID().toString()))
+            store.saveLogin(id, web)
+            assertTrue(!prefs.contains("credentials_$id"))
+            assertTrue(store.load(id) == web)
+        } finally {
+            prefs.unregisterOnSharedPreferenceChangeListener(listener)
+            store.clear(id)
+        }
+    }
 
     @Test
     fun automaticSyncRechecksSource() = runBlocking {

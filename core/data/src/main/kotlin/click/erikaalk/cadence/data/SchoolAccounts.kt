@@ -89,10 +89,9 @@ class SchoolAccounts(
             val adapter = checkNotNull(registry[sourceId]?.account)
             val result = adapter.login(username, password)
             if (result is ProviderResult.Success) {
-                withContext(NonCancellable) {
+                withContext(NonCancellable + Dispatchers.IO) {
                     clearCached(sourceId)
-                    authStore.saveCredentials(sourceId, username, password)
-                    authStore.save(sourceId, result.value)
+                    authStore.saveLogin(sourceId, result.value, username to password)
                     repository.recordLogin(sourceId)
                 }
             }
@@ -120,9 +119,9 @@ class SchoolAccounts(
     }
 
     suspend fun loginWithWebSession(sourceId: String, session: ProviderSession) = withSourceLock(sourceId) {
-        withContext(NonCancellable) {
+        withContext(NonCancellable + Dispatchers.IO) {
             clearCached(sourceId)
-            authStore.save(sourceId, session)
+            authStore.saveLogin(sourceId, session)
             repository.recordLogin(sourceId)
         }
     }
