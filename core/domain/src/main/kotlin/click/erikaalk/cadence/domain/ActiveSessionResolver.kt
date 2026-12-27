@@ -261,18 +261,20 @@ class ActiveSessionResolver(val schedule: Schedule) {
      * 这一天真正要上的课，按开始时间排序。本周不上的、隐藏的、放假的都不在内；
      * 调休那天上的是被换过来那天的课，周次也按那天算。
      */
-    fun classesOn(date: LocalDate): List<ScheduledClass> {
+    fun classesOn(date: LocalDate): List<ScheduledClass> =
+        lessonsOn(date).toMutableList().apply { sortWith(compareBy({ it.start }, { it.end })) }
+
+    /** 调用方按本地钟点或实际时刻排序，跨时区查询无需先按钟点排一次。 */
+    internal fun lessonsOn(date: LocalDate): Sequence<ScheduledClass> {
         val adjustment = adjustments[date]
-        if (adjustment != null && !isWithinSemester(date)) return emptyList()
-        val source = if (adjustment == null) date else adjustment.classesOf ?: return emptyList()
-        val sessions = byDay[source.dayOfWeek] ?: return emptyList()
-        val week = teachingWeekOf(source) ?: return emptyList()
+        if (adjustment != null && !isWithinSemester(date)) return emptySequence()
+        val source = if (adjustment == null) date else adjustment.classesOf ?: return emptySequence()
+        val sessions = byDay[source.dayOfWeek] ?: return emptySequence()
+        val week = teachingWeekOf(source) ?: return emptySequence()
         return sessions
             .asSequence()
             .filter { week in it.weeks }
             .mapNotNull { toScheduledClass(it, date, week) }
-            .sortedWith(compareBy({ it.start }, { it.end }))
-            .toList()
     }
 
     /**
