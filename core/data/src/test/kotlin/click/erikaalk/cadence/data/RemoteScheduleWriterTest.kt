@@ -131,6 +131,22 @@ class RemoteScheduleWriterTest {
     }
 
     @Test
+    fun `个人排课备注不影响教务拆段时继承教室`() = runTest {
+        val whole = monday.copy(endPeriod = 6)
+        sync(whole)
+        val original = db.sessions().getAll().single()
+        db.sessions().update(original.copy(note = "带实验报告"))
+        repo.setOverride(SessionOverride(original.id, location = "A101"))
+        val incoming = remote(monday, whole.copy(startPeriod = 5))
+        writer.commit(incoming)
+        val parts = db.sessions().getAll()
+        assertEquals(2, parts.size)
+        assertEquals("带实验报告", parts.single { it.id == original.id }.note)
+        for (part in parts) assertEquals(overriddenAt503(part.id), override(part.id))
+        assertEquals(SyncOutcome.NoChanges, writer.commit(incoming))
+    }
+
+    @Test
     fun `同一排课编号拆成连续两段时各段保留个人教室`() = runTest {
         val whole = monday.copy(endPeriod = 6)
         sync(whole)

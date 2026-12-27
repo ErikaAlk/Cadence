@@ -118,7 +118,7 @@ class RemoteScheduleWriter(private val db: CadenceDatabase, private val repo: Sc
         fun matches(part: CourseSession) =
             part.startPeriod >= old.startPeriod && part.endPeriod <= old.endPeriod &&
                 part.dayOfWeek == old.dayOfWeek && part.weeks == old.weeks &&
-                part.teacher == old.teacher && part.location == old.location && part.note == old.note
+                part.teacher == old.teacher && part.location == old.location
         if (added.isEmpty() || !matches(retained)) return emptyList()
         val children = added.filter(::matches)
         if (children.isEmpty()) return emptyList()
