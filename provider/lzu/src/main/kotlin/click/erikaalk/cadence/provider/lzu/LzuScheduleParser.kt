@@ -60,9 +60,10 @@ object LzuScheduleParser {
             return false
         }
         // 编号也可能只标在历史表上。明确排除它之后，仍需核对同页其他表的学期。
-        val candidates = doc.select("table#timetable").asSequence().map(::ScheduleTable)
+        val (marked, other) = doc.getElementsByTag("table").partition { it.id() == "timetable" }
+        val candidates = marked.asSequence().map { ScheduleTable(it, personal = true) }
             .filter(::eligible).ifEmpty {
-                doc.select("table:not(#timetable)").asSequence().map(::ScheduleTable).filter {
+                other.asSequence().map { ScheduleTable(it, personal = false) }.filter {
                     it.dayColumns.size >= MIN_DAY_COLUMNS && it.hasPeriodColumn() && eligible(it)
                 }
             }
@@ -347,14 +348,13 @@ object LzuScheduleParser {
         return Outcome.NotASchedule("落到了登录页，会话可能已失效", loginRequired = confirmed)
     }
 
-    private class ScheduleTable(private val element: Element) {
+    private class ScheduleTable(private val element: Element, val personal: Boolean) {
         val captions get() = element.children().asSequence().filter { it.normalName() == "caption" }
             .map { it.text().filterNot(Char::isWhitespace) }
         private val allRows = directRows(element)
         val headers = allRows.firstOrNull()?.let(::directCells).orEmpty()
         val dayColumns = readDayColumns(headers)
         val rows = if (allRows.isEmpty()) emptyList() else allRows.subList(1, allRows.size)
-        val personal = element.id() == "timetable"
     }
 
     // 日历也有完整的星期表头。识别出节次列后，才能把空白单元格解释为没有课程。
