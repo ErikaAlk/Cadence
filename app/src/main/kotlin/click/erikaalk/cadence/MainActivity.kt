@@ -158,6 +158,7 @@ private fun CadenceRoot() {
                     Tab.Timetable -> TimetableScreen(
                         bottomExtra = barRoom,
                         onOpenSettings = { tab = Tab.Settings },
+                        onOpenHiddenCourses = { page = SubPage.HiddenCourses },
                         onCheckCurrentWeek = { rootDialog = RootDialog.CurrentWeek },
                         onOpenPlan = { page = SubPage.Plan },
                     )

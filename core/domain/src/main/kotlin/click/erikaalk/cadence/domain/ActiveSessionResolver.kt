@@ -114,6 +114,7 @@ class ActiveSessionResolver(val schedule: Schedule) {
     /** 隐藏的课程不参与任何计算，连网格都不画。 */
     private val visibleSessions: List<EffectiveSession> =
         schedule.sessions.filter { !it.course.hidden }
+    val allCoursesHidden: Boolean get() = schedule.sessions.isNotEmpty() && visibleSessions.isEmpty()
     private val byDay = visibleSessions.groupBy { it.dayOfWeek }
 
     private val adjustments: Map<LocalDate, DayAdjustment> = schedule.adjustments.associateBy { it.date }

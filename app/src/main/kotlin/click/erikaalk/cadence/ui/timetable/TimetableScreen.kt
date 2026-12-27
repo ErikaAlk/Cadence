@@ -157,6 +157,7 @@ fun TimetableScreen(
     /** 底下给悬浮底栏让出的高度。 */
     bottomExtra: Dp,
     onOpenSettings: () -> Unit,
+    onOpenHiddenCourses: () -> Unit,
     /** 「去核对」开的那个弹窗住在根布局：设置页也要开它。 */
     onCheckCurrentWeek: () -> Unit,
     onOpenPlan: () -> Unit,
@@ -186,9 +187,9 @@ fun TimetableScreen(
     val couple = settings.couple
     val coupleOn = couple.showOnTimetable
     val shownPartner = partner?.takeIf { coupleOn }
+    val hasPartnerCourses = shownPartner?.firstMonday != null && shownPartner.sessions.isNotEmpty()
     val hasContent = current != null && currentPlans != null &&
-        (current.sessions.isNotEmpty() || currentPlans.isNotEmpty() ||
-            (shownPartner?.firstMonday != null && shownPartner.sessions.isNotEmpty()))
+        (current.sessions.isNotEmpty() || currentPlans.isNotEmpty() || hasPartnerCourses)
     val shown = week.takeIf { hasContent }
     val today = LocalToday.current
     val target = resolver?.displayWeekFor(today)
@@ -236,6 +237,9 @@ fun TimetableScreen(
                 // 课表这时仍按覆盖显示，而覆盖的值多半已经过时（教务调了教室、时间）。
                 // 不说清显示的是谁的，用户会照着旧教室去上课
                 ContextTip("教务改了 ${conflicts.size} 处覆盖过的值，课表仍显示你的", "查看") { showConflicts = true }
+            }
+            if (resolver?.allCoursesHidden == true && currentPlans?.isEmpty() == true && !hasPartnerCourses) {
+                ContextTip("课程已全部隐藏", "管理隐藏课程", onOpenHiddenCourses)
             }
             val bottomInset = padding.calculateBottomPadding()
             when {
