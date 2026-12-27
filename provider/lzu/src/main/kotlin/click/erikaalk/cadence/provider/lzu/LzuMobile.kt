@@ -177,11 +177,12 @@ class LzuMobile : AccountAdapter {
     internal class SemesterRows private constructor(
         private val totalWeeks: Int,
         private val weekSets: MutableMap<String, WeekSet>,
+        private val periodRanges: MutableMap<String, List<IntRange>>,
     ) {
-        constructor(totalWeeks: Int = WeekSet.MAX_WEEK) : this(totalWeeks, mutableMapOf())
+        constructor(totalWeeks: Int = WeekSet.MAX_WEEK) : this(totalWeeks, mutableMapOf(), mutableMapOf())
 
         // 只有收取响应的协程解析记录，各周共享本次校历范围内已校验的周次。
-        fun newWeek() = SemesterRows(totalWeeks, weekSets)
+        fun newWeek() = SemesterRows(totalWeeks, weekSets, periodRanges)
 
         private val byName = linkedMapOf<String, MutableSet<NormalizedSession>>()
 
@@ -202,10 +203,21 @@ class LzuMobile : AccountAdapter {
                 if (!row["jsxm"].isOptionalText()) return invalid("课程教师格式无效")
                 if (!row["skjsl"].isOptionalText()) return invalid("课程教室格式无效")
                 val mask = row.nonBlankText("jc") ?: return invalid("课程节次为空")
-                if (mask.length != 14 || mask.any { it != '0' && it != '1' }) return invalid("课程节次格式无效")
-                if (mask[4] != '0' || mask[5] != '0') return invalid("中午课程尚未配置作息")
-                val periods = mask.indices.filter { mask[it] == '1' }.map { if (it < 4) it + 1 else it - 1 }
-                if (periods.isEmpty()) return invalid("课程没有上课节次")
+                val ranges = periodRanges.getOrPut(mask) {
+                    if (mask.length != 14 || mask.any { it != '0' && it != '1' }) return invalid("课程节次格式无效")
+                    if (mask[4] != '0' || mask[5] != '0') return invalid("中午课程尚未配置作息")
+                    val periods = mask.indices.filter { mask[it] == '1' }.map { if (it < 4) it + 1 else it - 1 }
+                    if (periods.isEmpty()) return invalid("课程没有上课节次")
+                    buildList {
+                        var start = periods.first()
+                        for ((i, period) in periods.withIndex()) {
+                            val next = periods.getOrNull(i + 1)
+                            if (next == period + 1) continue
+                            add(start..period)
+                            if (next != null) start = next
+                        }
+                    }
+                }
                 val weekText = row.nonBlankText("week") ?: return invalid("课程周次为空")
                 val weekSet = weekSets.getOrPut(weekText) {
                     var weeks = WeekSet.EMPTY
@@ -222,12 +234,8 @@ class LzuMobile : AccountAdapter {
                 val sessions = byName.getOrPut(name) { linkedSetOf() }
                 val teacher = row.courseText("jsxm")
                 val location = row.courseText("skjsl")
-                var start = periods.first()
-                for ((index, period) in periods.withIndex()) {
-                    val next = periods.getOrNull(index + 1)
-                    if (next == period + 1) continue
-                    sessions += NormalizedSession(null, DayOfWeek.of(day), start, period, weekSet, teacher, location)
-                    if (next != null) start = next
+                for (range in ranges) {
+                    sessions += NormalizedSession(null, DayOfWeek.of(day), range.first, range.last, weekSet, teacher, location)
                 }
             }
             return ProviderResult.Success(Unit)
