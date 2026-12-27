@@ -61,6 +61,21 @@ internal fun connectedCardSourceId(source: ScheduleSource?) =
 
 internal class NavigationViewModel : ViewModel() {
     val page = mutableStateOf<SubPage?>(null)
+    private val syncing = mutableMapOf<String, SubPage.Source>()
+
+    fun open(next: SubPage) {
+        page.value = if (next is SubPage.Source) syncing[next.sourceId] ?: next else next
+    }
+
+    suspend fun sync(source: SubPage.Source, request: suspend (String) -> click.erikaalk.cadence.data.SyncOutcome) {
+        if (source.sourceId in syncing) return
+        syncing[source.sourceId] = source
+        try {
+            source.sync(request)
+        } finally {
+            syncing.remove(source.sourceId)
+        }
+    }
 
     private var started = false
 
@@ -131,7 +146,8 @@ private fun CadenceRoot() {
     val sources by graph.uiSources.collectAsStateWithLifecycle()
     val cardSource = sources.firstOrNull { graph.registry[it.providerId]?.campusCard != null }
     var tab by rememberSaveable { mutableStateOf(Tab.Timetable) }
-    var page by viewModel<NavigationViewModel>().page
+    val navigation = viewModel<NavigationViewModel>()
+    var page by navigation.page
     var rootDialog by rememberSaveable { mutableStateOf<RootDialog?>(null) }
     val snackState = remember { CoSnackBarState() }
     val rootScope = rememberCoroutineScope()
@@ -155,7 +171,7 @@ private fun CadenceRoot() {
 
                     Tab.Settings -> SettingsScreen(
                         bottomExtra = barRoom,
-                        onOpen = { page = it },
+                        onOpen = navigation::open,
                         onOpenCurrentWeek = { rootDialog = RootDialog.CurrentWeek },
                         onOpenSemester = { rootDialog = RootDialog.Semester },
                     )

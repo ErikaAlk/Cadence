@@ -72,7 +72,7 @@ fun SourceScreen(page: SubPage.Source, onBack: () -> Unit) {
     val progress = running[sourceId]
     val syncing = progress != null
     var confirmLogout by remember { mutableStateOf(false) }
-    val diagnosticScope = viewModel<NavigationViewModel>().viewModelScope
+    val navigation = viewModel<NavigationViewModel>()
     var showConflicts by remember { mutableStateOf(false) }
     // 这个来源的课上、教务改了覆盖过的值的那几处。同步结果的 Snackbar 一闪就没，这一行一直挂到拿完主意
     val conflicts = timetable?.conflictsBySource?.get(sourceId).orEmpty()
@@ -113,8 +113,8 @@ fun SourceScreen(page: SubPage.Source, onBack: () -> Unit) {
                         else CoTrailing.None,
                     enabled = connected && !syncing,
                     onClick = {
-                        graph.scope.launch(Dispatchers.Main.immediate) {
-                            page.sync(graph.sync::sync)
+                        navigation.viewModelScope.launch {
+                            navigation.sync(page, graph.sync::sync)
                         }
                     },
                 )
@@ -165,7 +165,7 @@ fun SourceScreen(page: SubPage.Source, onBack: () -> Unit) {
                 row { p ->
                     CoListItem("解析诊断", p, trailing = CoTrailing.Arrow, enabled = connected && !syncing, onClick = {
                         val filesDir = context.filesDir
-                        page.startDiagnostic(diagnosticScope) { progress ->
+                        page.startDiagnostic(navigation.viewModelScope) { progress ->
                             withContext(Dispatchers.IO) { buildReport(graph, filesDir, sourceId, progress) }
                         }
                     })

@@ -20,6 +20,22 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 
 class DiagnosticPageTest {
+    @Test fun `同步完成前重新打开同一学校仍能收到本次结果`() = runBlocking {
+        val navigation = NavigationViewModel()
+        val school = SubPage.Source("school")
+        navigation.open(school)
+        navigation.sync(school) {
+            navigation.page.value = null
+            navigation.open(SubPage.Source("other"))
+            assertEquals("other", (navigation.page.value as SubPage.Source).sourceId)
+            navigation.open(SubPage.Source("school"))
+            SyncOutcome.NoChanges
+        }
+        assertEquals(SyncOutcome.NoChanges, (navigation.page.value as SubPage.Source).result)
+        navigation.open(SubPage.Source("school"))
+        assertEquals(null, (navigation.page.value as SubPage.Source).result)
+    }
+
     @Test fun `诊断区分学校请求超时与普通断网`() {
         for (error in listOf(java.net.SocketTimeoutException(), java.io.InterruptedIOException("timeout"))) {
             val timeout = ProviderResult.Failure(ProviderError.Network(error))
