@@ -21,7 +21,9 @@ class LzuMobileTest {
         val valid = Json.parseToJsonElement("""{"kcmc":"通信原理","jc":"11000000000000","skxql":"2","week":"1"}""").jsonObject
         for (name in listOf("false", "123", "\" null \"", "null", "\"  \"")) {
             val invalid = kotlinx.serialization.json.JsonObject(valid + ("kcmc" to Json.parseToJsonElement(name)))
-            val result = assertIs<ProviderResult.Failure>(LzuMobile.normalize(listOf(valid, invalid)), name)
+            val semester = LzuMobile.SemesterRows()
+            assertIs<ProviderResult.Success<Unit>>(semester.append(listOf(valid)))
+            val result = assertIs<ProviderResult.Failure>(semester.append(listOf(invalid)), name)
             assertIs<ProviderError.ParseFailed>(result.error)
         }
     }
@@ -79,8 +81,9 @@ class LzuMobileTest {
                 Json.parseToJsonElement("""{"kcmc":"物理实验","jc":"$mask","skjsl":"$room","skxql":"1","week":"2"}""").jsonObject
             }
         }
-        val result = assertIs<click.erikaalk.cadence.provider.ProviderResult.Success<click.erikaalk.cadence.model.NormalizedSchedule>>(LzuMobile.normalize(rows))
-        val sessions = result.value.courses.single().sessions
+        val semester = LzuMobile.SemesterRows()
+        for (batch in rows.chunked(2)) assertIs<ProviderResult.Success<Unit>>(semester.append(batch))
+        val sessions = semester.finish().value.courses.single().sessions
         assertEquals(2, sessions.size)
         assertEquals(setOf("A101", "B202"), sessions.map { it.location }.toSet())
         assertTrue(sessions.all { it.startPeriod == 1 && it.endPeriod == 2 })
@@ -88,13 +91,13 @@ class LzuMobileTest {
 
     @Test fun `学校节次为空时返回解析失败并保留同步调用`() {
         val row = Json.parseToJsonElement("""{"kcmc":"通信原理","jsxm":"张冠茂","jc":null,"skjsl":"秦岭堂B404","skxql":"2","week":"1,2,3"}""").jsonObject
-        val result = assertIs<click.erikaalk.cadence.provider.ProviderResult.Failure>(LzuMobile.normalize(listOf(row)))
+        val result = assertIs<ProviderResult.Failure>(LzuMobile.SemesterRows().append(listOf(row)))
         assertIs<click.erikaalk.cadence.provider.ProviderError.ParseFailed>(result.error)
     }
 
     @Test fun `学校周次格式不完整时返回解析失败`() {
         val row = Json.parseToJsonElement("""{"kcmc":"通信原理","jc":"11000000000000","skxql":"2","week":"1,2,"}""").jsonObject
-        val result = assertIs<click.erikaalk.cadence.provider.ProviderResult.Failure>(LzuMobile.normalize(listOf(row)))
+        val result = assertIs<ProviderResult.Failure>(LzuMobile.SemesterRows().append(listOf(row)))
         assertIs<click.erikaalk.cadence.provider.ProviderError.ParseFailed>(result.error)
     }
     @Test fun `移动端加密保留中文及完整分组边界`() {
@@ -107,7 +110,9 @@ class LzuMobileTest {
 
     @Test fun `上游真实课表示例保留课程匹配标识及完整周次`() {
         val row = Json.parseToJsonElement("""{"kch":"105404003","kcmc":"通信原理","jsxm":"张冠茂","jc":"11000000000000","skjsl":"秦岭堂B404","skxql":"2","week":"1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16"}""").jsonObject
-        val course = assertIs<click.erikaalk.cadence.provider.ProviderResult.Success<click.erikaalk.cadence.model.NormalizedSchedule>>(LzuMobile.normalize(listOf(row))).value.courses.single()
+        val semester = LzuMobile.SemesterRows()
+        repeat(16) { assertIs<ProviderResult.Success<Unit>>(semester.append(listOf(row))) }
+        val course = semester.finish().value.courses.single()
         assertNull(course.sourceCourseId)
         assertEquals("lzu#name:通信原理", course.stableKey("lzu"))
         val session = course.sessions.single()
@@ -121,7 +126,9 @@ class LzuMobileTest {
     @Test fun `连续节次记录沿用网页合并规则`() {
         val first = Json.parseToJsonElement("""{"kcmc":"通信原理","jsxm":"张冠茂","jc":"10000000000000","skjsl":"秦岭堂B404","skxql":"2","week":"1,2,3"}""").jsonObject
         val second = Json.parseToJsonElement("""{"kcmc":" 通信原理 ","jsxm":"张冠茂　","jc":"01000000000000","skjsl":" 秦岭堂B404","skxql":"2","week":"1,2,3"}""").jsonObject
-        val sessions = assertIs<click.erikaalk.cadence.provider.ProviderResult.Success<click.erikaalk.cadence.model.NormalizedSchedule>>(LzuMobile.normalize(listOf(first, second))).value.courses.single().sessions
+        val semester = LzuMobile.SemesterRows()
+        assertIs<ProviderResult.Success<Unit>>(semester.append(listOf(first, second)))
+        val sessions = semester.finish().value.courses.single().sessions
         assertEquals(1, sessions.size)
         val session = sessions.single()
         assertEquals(1, session.startPeriod)

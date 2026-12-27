@@ -47,7 +47,8 @@ class LzuMobile : AccountAdapter {
         if (calendarResult is ProviderResult.Failure) return@withContext calendarResult
         val totalWeeks = (calendarResult as ProviderResult.Success).value
         ProviderLog.d("LzuMobile", "开始读取完整学期，共 $totalWeeks 周")
-        val rows = mutableListOf<JsonObject>()
+        // 每周可能重复返回同一门课的整学期安排，只保留去重后的排课。
+        val semester = SemesterRows()
         for (week in 1..totalWeeks) {
             val result = request("/api/lzu-teaching-research/kcb/getZdyCourse", session,
                 query = mapOf("zc" to week.toString(), "qsbz" to "0"))
@@ -55,9 +56,10 @@ class LzuMobile : AccountAdapter {
             val root = (result as ProviderResult.Success).value
             val weekResult = scheduleResponse(root)
             if (weekResult is ProviderResult.Failure) return@withContext weekResult
-            rows += (weekResult as ProviderResult.Success).value
+            val parsed = semester.append((weekResult as ProviderResult.Success).value)
+            if (parsed is ProviderResult.Failure) return@withContext parsed
         }
-        normalize(rows.distinct())
+        semester.finish()
     }
 
     internal suspend fun request(
@@ -119,8 +121,12 @@ class LzuMobile : AccountAdapter {
             return ProviderResult.Success(data.map { it as JsonObject })
         }
 
-        internal fun normalize(rows: List<JsonObject>): ProviderResult<NormalizedSchedule> {
-            val byName = linkedMapOf<String, MutableList<NormalizedSession>>()
+    }
+
+    internal class SemesterRows {
+        private val byName = linkedMapOf<String, MutableSet<NormalizedSession>>()
+
+        fun append(rows: List<JsonObject>): ProviderResult<Unit> {
             for (row in rows) {
                 val name = row.requiredText("kcmc")?.trim()?.takeUnless { it.equals("null", ignoreCase = true) }
                     ?: return mobileParseFailure("课程名称为空或格式无效")
@@ -139,11 +145,17 @@ class LzuMobile : AccountAdapter {
                 }
                 val day = row.intOrNull("skxql") ?: return mobileParseFailure("课程星期为空或格式无效")
                 if (day !in 1..7) return mobileParseFailure("课程星期超出支持范围")
-                byName.getOrPut(name) { mutableListOf() } += NormalizedSession(null, DayOfWeek.of(day),
+                byName.getOrPut(name) { linkedSetOf() } += NormalizedSession(null, DayOfWeek.of(day),
                     periods.first(), periods.last(), WeekSet.of(weeks),
                     row.nonBlankText("jsxm")?.trim(), row.nonBlankText("skjsl")?.trim())
             }
-            val courses = byName.map { (name, sessions) -> NormalizedCourse(null, name, LzuScheduleParser.normalizeSessions(sessions)) }
+            return ProviderResult.Success(Unit)
+        }
+
+        fun finish(): ProviderResult.Success<NormalizedSchedule> {
+            val courses = byName.map { (name, sessions) ->
+                NormalizedCourse(null, name, LzuScheduleParser.normalizeSessions(sessions.toList()))
+            }
             return ProviderResult.Success(NormalizedSchedule(LzuProvider.PROVIDER_ID, null, courses, LzuPeriods.schedule))
         }
     }
