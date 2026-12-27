@@ -210,6 +210,7 @@ class SessionJar(session: ProviderSession) {
     private val cookies = session.cookies.toMutableMap()
     private val initial = session.cookies
     private val redirects = mutableSetOf<String>()
+    private var cachedHeader: String? = null
 
     internal fun recordRedirectTarget(url: HttpUrl) {
         redirects.add(url.newBuilder().fragment(null).build().toString())
@@ -217,14 +218,17 @@ class SessionJar(session: ProviderSession) {
 
     internal fun requestedByRedirect(url: String) = url in redirects
 
-    fun header(): String = cookies.entries.joinToString("; ") { it.key + "=" + it.value }
+    fun header(): String = cachedHeader ?: cookies.entries.joinToString("; ") { it.key + "=" + it.value }
+        .also { cachedHeader = it }
 
     fun absorb(setCookies: List<String>, url: HttpUrl = LzuEndpoints.HOME.toHttpUrl()) {
         for (raw in setCookies) {
             val cookie = Cookie.parse(url, raw) ?: continue
-            if (cookie.value.isEmpty() || cookie.expiresAt <= System.currentTimeMillis()) {
-                if (cookies.remove(cookie.name) != null) redirects.clear()
-            } else if (cookies.put(cookie.name, cookie.value) != cookie.value) {
+            val changed = if (cookie.value.isEmpty() || cookie.expiresAt <= System.currentTimeMillis()) {
+                cookies.remove(cookie.name) != null
+            } else cookies.put(cookie.name, cookie.value) != cookie.value
+            if (changed) {
+                cachedHeader = null
                 redirects.clear()
             }
         }
