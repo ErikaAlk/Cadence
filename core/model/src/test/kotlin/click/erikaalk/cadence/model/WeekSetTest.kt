@@ -7,6 +7,17 @@ import org.junit.Test
 
 class WeekSetTest {
     @Test
+    fun `所有教学周范围都保留区间边界和单双周`() {
+        val boundaries = (-1..WeekSet.MAX_WEEK + 1).toList() + listOf(Int.MIN_VALUE, Int.MAX_VALUE)
+        for (from in boundaries) for (to in boundaries) {
+            val included = (1..WeekSet.MAX_WEEK).filter { it in from..to }
+            assertEquals(included, WeekSet.range(from, to).toList())
+            assertEquals(included.filter { it % 2 == 1 }, WeekSet.odd(from, to).toList())
+            assertEquals(included.filter { it % 2 == 0 }, WeekSet.even(from, to).toList())
+        }
+    }
+
+    @Test
     fun `周次数量及首尾周只统计支持范围内的位`() {
         val unused = WeekSet(Long.MIN_VALUE or (1L shl WeekSet.MAX_WEEK))
         assertTrue(unused.isEmpty)

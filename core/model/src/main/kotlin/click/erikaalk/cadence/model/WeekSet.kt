@@ -79,13 +79,21 @@ value class WeekSet(val bits: Long) {
 
         fun of(vararg weeks: Int): WeekSet = of(weeks.asIterable())
 
-        private fun bounded(from: Int, to: Int) = maxOf(from, 1)..minOf(to, MAX_WEEK)
+        // 第 1 周对应最低位，交替取位即可得到单双周。
+        private const val ODD_WEEKS = 0x5555555555555555L
+        private const val EVEN_WEEKS = ODD_WEEKS shl 1
 
-        fun range(from: Int, to: Int): WeekSet = of(bounded(from, to))
+        fun range(from: Int, to: Int): WeekSet {
+            val first = maxOf(from, 1)
+            val last = minOf(to, MAX_WEEK)
+            if (first > last) return EMPTY
+            val throughLast = (1L shl last) - 1
+            return WeekSet(throughLast and (-1L shl (first - 1)))
+        }
 
-        fun odd(from: Int, to: Int): WeekSet = of(bounded(from, to).filter { it % 2 == 1 })
+        fun odd(from: Int, to: Int): WeekSet = WeekSet(range(from, to).bits and ODD_WEEKS)
 
-        fun even(from: Int, to: Int): WeekSet = of(bounded(from, to).filter { it % 2 == 0 })
+        fun even(from: Int, to: Int): WeekSet = WeekSet(range(from, to).bits and EVEN_WEEKS)
 
         /**
          * 解析 1-8,10,12-16 这类文本。无法识别的片段直接跳过——
