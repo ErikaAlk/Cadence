@@ -221,6 +221,23 @@ class TimetableUrlsTest {
     }
 
     @Test
+    fun `本学期直达链接和按钮优先于未标明学期的个人课表`() {
+        val links = LzuProvider().ScheduleLinks()
+        val home = checkNotNull(links.next())
+        val path = LzuEndpoints.TIMETABLE_PATH
+        val html = """
+            <a href="$path?termid=1">个人课表</a>
+            <a href="$path?termid=2">本学期个人课表</a>
+            <button onclick="open('$path?termid=3')">个人课程表（当前学期）</button>
+        """.trimIndent()
+        links.follow(LzuHttp.Page(home, html), org.jsoup.Jsoup.parse(html, home))
+        assertEquals(LzuEndpoints.BASE + path + "?termid=2", links.next())
+        assertEquals(LzuEndpoints.BASE + path + "?termid=3", links.next())
+        assertEquals(LzuEndpoints.BASE + path + "?termid=1", links.next())
+        assertEquals(LzuEndpoints.SCHEDULE_CANDIDATES.single(), links.next())
+    }
+
+    @Test
     fun `当前学期入口优先于通用菜单并跳过明确的历史和下学期课表`() {
         val links = LzuProvider().ScheduleLinks()
         val home = checkNotNull(links.next())

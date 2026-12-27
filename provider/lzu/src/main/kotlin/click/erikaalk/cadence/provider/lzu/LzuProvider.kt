@@ -190,6 +190,7 @@ class LzuProvider(
     private fun followables(page: LzuHttp.Page, doc: Document, visited: Set<String>): Followables {
         // 同一地址可能同时出现在个人课表按钮、菜单和框架中，保留优先级最高的入口。
         val seen = visited.toMutableSet()
+        val currentTargets = linkedSetOf<String>()
         val personal = mutableListOf<String>()
         val currentTerm = mutableListOf<String>()
         val menu = mutableListOf<String>()
@@ -210,16 +211,18 @@ class LzuProvider(
                 for (url in targets) url.academicRequestUrl()?.let(seen::add)
                 continue
             }
-            embedded += targets
+            val current = names.any { currentSchedule.containsMatchIn(it) }
+            if (current) currentTargets += targets else embedded += targets
             if (frame) frames += link.absUrl("src")
             else if (anchor && link.hasAttr("href")) {
-                if (TIMETABLE_TARGET.containsMatchIn(link.attr("href"))) personal += link.absUrl("href")
-                else if (names.any { currentSchedule.containsMatchIn(it) }) currentTerm += link.absUrl("href")
+                if (TIMETABLE_TARGET.containsMatchIn(link.attr("href"))) {
+                    if (current) currentTargets += link.absUrl("href") else personal += link.absUrl("href")
+                } else if (current) currentTerm += link.absUrl("href")
                 else if (names.any { scheduleLabel.containsMatchIn(it) }) menu += link.absUrl("href")
             }
         }
         val found = Followables(
-            timetable = (personal + embedded).sameSite(seen),
+            timetable = (currentTargets.toList() + personal + embedded).sameSite(seen),
             menu = (currentTerm + menu).sameSite(seen),
             structure = frames.sameSite(seen),
         )
@@ -246,7 +249,8 @@ class LzuProvider(
         private val otherSchedule = Regex("""(?:教师|教室|班级)(?:个人)?课(?:程)?表""")
         private const val OTHER_TERM = "(?:[上下]一?学期|历年|历史|往期)"
         private val otherTerm = Regex("""^(?:查看|查询)?${OTHER_TERM}(?:个人)?课(?:程)?表|课(?:程)?表[（(【:：-]?${OTHER_TERM}[）)】]?$""")
-        private val currentSchedule = Regex("""(?:本学期|当前学期)(?:个人)?课(?:程)?表(?!格)""")
+        private const val CURRENT_TERM = "(?:本学期|当前学期)"
+        private val currentSchedule = Regex("""${CURRENT_TERM}(?:个人)?课(?:程)?表(?!格)|课(?:程)?表[（(【:：-]?${CURRENT_TERM}[）)】]?$""")
         private val scheduleLabel = Regex("""课(?:程)?表(?!格)""")
 
     }
