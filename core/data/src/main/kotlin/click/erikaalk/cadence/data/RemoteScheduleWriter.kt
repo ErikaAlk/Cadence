@@ -44,7 +44,7 @@ class RemoteScheduleWriter(private val db: CadenceDatabase, private val repo: Sc
         }
         db.sources().recordSuccessfulSync(sourceId, AuthState.CONNECTED.name, System.currentTimeMillis())
         val weeksGrown = growTotalWeeks(remote)
-        SyncCommit(commit(remote), weeksGrown)
+        SyncCommit(commitInTransaction(remote), weeksGrown)
     }
 
     /** 即使课表没变，也要让学期覆盖最后一周。保留用户设置的开学日期。 */
@@ -60,15 +60,19 @@ class RemoteScheduleWriter(private val db: CadenceDatabase, private val repo: Sc
      * 返回 [SyncOutcome.NoChanges] 或 [SyncOutcome.Applied]。
      */
     suspend fun commit(remote: NormalizedSchedule): SyncOutcome = db.withTransaction {
+        commitInTransaction(remote)
+    }
+
+    private suspend fun commitInTransaction(remote: NormalizedSchedule): SyncOutcome {
         require(remote.sourceId != Course.SOURCE_MANUAL) { "手动课程不能通过教务同步修改" }
-        val local = repo.coursesWithSessions(remote.sourceId)
+        val local = repo.coursesWithSessionsInTransaction(remote.sourceId)
         suspend fun sourceOverrides() = db.overrides().bySource(remote.sourceId).associateBy { it.sessionId }
         var edits: Map<String, OverrideEntity>? = null
         val diff = DiffEngine.diffWithOverrides(local, remote) {
             sourceOverrides().also { edits = it }.keys
         }
         if (diff.identityUpdates.isNotEmpty()) applyCourseChanges(diff.identityUpdates, emptyMap())
-        if (!diff.hasChanges) return@withTransaction SyncOutcome.NoChanges
+        if (!diff.hasChanges) return SyncOutcome.NoChanges
 
         if (diff.addedCourses.isNotEmpty()) {
             val used = db.courses().usedColorIndices().toMutableSet()
@@ -95,7 +99,7 @@ class RemoteScheduleWriter(private val db: CadenceDatabase, private val repo: Sc
                 else -> db.overrides().bySessions(ids).associateBy { it.sessionId }
             }
         }
-        SyncOutcome.Applied(diff, applyCourseChanges(diff.changedCourses, overrides))
+        return SyncOutcome.Applied(diff, applyCourseChanges(diff.changedCourses, overrides))
     }
 
     private fun newCourse(sourceId: String, remote: NormalizedCourse, used: Set<Int>): Course {

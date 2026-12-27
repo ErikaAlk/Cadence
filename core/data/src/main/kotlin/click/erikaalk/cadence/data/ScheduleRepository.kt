@@ -98,11 +98,16 @@ class ScheduleRepository(
     // ── 课程与排课 ──────────────────────────────────────────
 
     suspend fun coursesWithSessions(sourceId: String? = null): List<CourseWithSessions> = db.withTransaction {
+        coursesWithSessionsInTransaction(sourceId)
+    }
+
+    internal suspend fun coursesWithSessionsInTransaction(sourceId: String?): List<CourseWithSessions> {
+        check(db.inTransaction()) { "课程与排课必须在同一事务中读取" }
         val courses = if (sourceId == null) db.courses().getAll() else db.courses().bySource(sourceId)
-        if (courses.isEmpty()) return@withTransaction emptyList()
+        if (courses.isEmpty()) return emptyList()
         val rows = if (sourceId == null) db.sessions().getAll() else db.sessions().bySource(sourceId)
         val sessions = rows.groupBy({ it.courseId }, { it.toModel() })
-        courses.map { CourseWithSessions(it.toModel(), sessions[it.id].orEmpty()) }
+        return courses.map { CourseWithSessions(it.toModel(), sessions[it.id].orEmpty()) }
     }
 
     private val sources =
