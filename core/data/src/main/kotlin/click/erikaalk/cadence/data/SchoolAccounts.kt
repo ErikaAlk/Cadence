@@ -393,32 +393,38 @@ class SchoolAccounts(
         onDiagnosticStart: () -> Unit = {},
     ): ProviderResult<NormalizedSchedule> {
         val expected = revision(sourceId)
-        // 排队、认证和读取共用同一次账号变更通知。
-        return readForAccount(sourceId, expected) {
+        val openedAt = repository.restoreRevision
+        val result = readForAccount(sourceId, expected, openedAt) {
             withSyncLock(sourceId) {
-                diagnose(sourceId, expected, onDiagnosticPage, onWeekProgress, onDiagnosticStart, onScheduleRead).also {
+                diagnose(sourceId, expected, openedAt, onDiagnosticPage, onWeekProgress, onDiagnosticStart, onScheduleRead).also {
                     // 等待中的自动同步取得锁前，应当已经能看到本次诊断收到的重试间隔。
                     if (it is ProviderResult.Failure) {
                         retryWindow.recordFailure(sourceId, expected, it.error, SystemClock.elapsedRealtime())
                     }
                 }
             }
-        } ?: diagnosticAccountChanged()
+        }
+        if (repository.restoreRevision != openedAt) return diagnosticScheduleRestored()
+        return result ?: diagnosticAccountChanged()
     }
 
     private fun diagnosticAccountChanged() = ProviderResult.Failure(ProviderError.Unknown("登录状态已变更，请重新诊断"))
+    private fun diagnosticScheduleRestored() = ProviderResult.Failure(ProviderError.Unknown("课表已从备份恢复，请重新诊断"))
 
     private suspend fun diagnose(
         sourceId: String,
         expected: Long,
+        openedAt: Long,
         onDiagnosticPage: ((String) -> Unit)?,
         onWeekProgress: ((Int, Int) -> Unit)?,
         onDiagnosticStart: () -> Unit,
         onScheduleRead: () -> Unit,
     ): ProviderResult<NormalizedSchedule> {
+        if (repository.restoreRevision != openedAt) return diagnosticScheduleRestored()
         if (revision(sourceId) != expected) return diagnosticAccountChanged()
         onDiagnosticStart()
         val authentication = access(sourceId, fresh = true, expectedRevision = expected)
+        if (repository.restoreRevision != openedAt) return diagnosticScheduleRestored()
         if (revision(sourceId) != expected) return diagnosticAccountChanged()
         if (authentication is ProviderResult.Failure) return authentication
         val access = (authentication as ProviderResult.Success).value
@@ -431,7 +437,8 @@ class SchoolAccounts(
             onDiagnosticPage = if (onDiagnosticPage == null) null else { html -> page = html },
         ) { refreshed = it }
         return withSourceLock(sourceId) {
-            if (!canApplySchedule(sourceId, access)) diagnosticAccountChanged()
+            if (repository.restoreRevision != openedAt) diagnosticScheduleRestored()
+            else if (!canApplySchedule(sourceId, access)) diagnosticAccountChanged()
             else {
                 recordScheduleSession(sourceId, refreshed, result)
                 page?.let { onDiagnosticPage?.invoke(it) }

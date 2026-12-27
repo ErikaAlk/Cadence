@@ -837,6 +837,24 @@ class RemoteScheduleWriterTest {
     }
 
     @Test
+    fun `恢复备份立即结束排队中的教务诊断`() = runTest {
+        val accounts = SchoolAccounts(ProviderRegistry(emptyList()), AuthStore(ApplicationProvider.getApplicationContext()), repo)
+        var started = false
+        accounts.withSyncLock("school") {
+            val diagnosis = async(start = CoroutineStart.UNDISPATCHED) {
+                accounts.fetchSchedule("school", onDiagnosticStart = { started = true })
+            }
+            testScheduler.runCurrent()
+            assertEquals(false, diagnosis.isCompleted)
+            repo.markRestored()
+            testScheduler.runCurrent()
+            assertEquals(true, diagnosis.isCompleted)
+            assertEquals(ProviderResult.Failure(ProviderError.Unknown("课表已从备份恢复，请重新诊断")), diagnosis.await())
+        }
+        assertEquals(false, started)
+    }
+
+    @Test
     fun `排队中的诊断不能在账号切换后开始读取`() = runTest {
         val accounts = SchoolAccounts(ProviderRegistry(emptyList()), AuthStore(ApplicationProvider.getApplicationContext()), repo)
         var started = false
