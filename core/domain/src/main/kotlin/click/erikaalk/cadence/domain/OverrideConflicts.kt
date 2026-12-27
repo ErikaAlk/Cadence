@@ -54,8 +54,10 @@ object OverrideConflicts {
         val pending = mutableListOf<Pair<EffectiveSession, OverrideConflict>>()
         for (session in sessions) {
             if (session.override == null || session.course.hidden) continue
+            var formattedSlot: String? = null
             for (field in OverrideField.entries) {
-                val change = conflict(session, field) ?: continue
+                val change = conflict(session, field, formattedSlot) ?: continue
+                formattedSlot = change.slot
                 pending += session to change
             }
         }
@@ -120,14 +122,14 @@ object OverrideConflicts {
         !session.course.hidden && session.id == expected.sessionId && session.course.sourceId == expected.sourceId &&
             conflict(session, expected.field) == expected
 
-    private fun conflict(s: EffectiveSession, field: OverrideField): OverrideConflict? {
+    private fun conflict(s: EffectiveSession, field: OverrideField, formattedSlot: String? = null): OverrideConflict? {
         val sides = sides(s, field) ?: return null
         if (!sides.conflicting) return null
         return OverrideConflict(
             sessionId = s.id,
             field = field,
             courseName = s.course.shownName,
-            slot = slot(s.dayOfWeek, s.startPeriod, s.endPeriod, s.weeks),
+            slot = formattedSlot ?: slot(s.dayOfWeek, s.startPeriod, s.endPeriod, s.weeks),
             mine = sides.mineText(),
             remote = sides.remoteText(),
             sourceId = s.course.sourceId,

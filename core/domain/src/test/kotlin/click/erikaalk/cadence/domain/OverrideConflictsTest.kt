@@ -121,6 +121,7 @@ class OverrideConflictsTest {
         assertEquals("周四" to "周三", conflicts[0].mine to conflicts[0].remote)
         assertEquals("1-16 周" to "1-8 周", conflicts[1].mine to conflicts[1].remote)
         assertEquals("周四 第 1 节 · 1-16 周", conflicts[0].slot)
+        kotlin.test.assertSame(conflicts[0].slot, conflicts[1].slot)
     }
 
     @Test
