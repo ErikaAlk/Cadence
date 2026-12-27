@@ -98,7 +98,7 @@ class DeviceAcceptanceTest {
             repo.upsertSource(school)
             val opened = repo.currentSources().single()
             assertEquals(SyncOutcome.NotConnected, sync.syncOnOpen(opened))
-            db.sources().updateLastSync(school.id, Instant.now().toEpochMilli())
+            db.sources().recordSuccessfulSync(school.id, AuthState.CONNECTED.name, Instant.now().toEpochMilli())
             assertEquals(SyncOutcome.NoChanges, sync.syncOnOpen(opened))
             assertEquals(SyncOutcome.NotConnected, sync.sync(school.id))
             repo.upsertSource(school.copy(syncEnabled = false))

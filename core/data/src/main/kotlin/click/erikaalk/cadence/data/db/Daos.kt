@@ -181,8 +181,8 @@ interface SourceDao {
     @Query("UPDATE source SET authState = :state, lastSyncTime = NULL WHERE id = :id")
     suspend fun recordLogin(id: String, state: String)
 
-    @Query("UPDATE source SET lastSyncTime = :time WHERE id = :id")
-    suspend fun updateLastSync(id: String, time: Long)
+    @Query("UPDATE source SET authState = :state, lastSyncTime = :time WHERE id = :id")
+    suspend fun recordSuccessfulSync(id: String, state: String, time: Long)
 
     @Query("UPDATE source SET syncEnabled = :enabled WHERE id = :id")
     suspend fun updateSyncEnabled(id: String, enabled: Boolean)

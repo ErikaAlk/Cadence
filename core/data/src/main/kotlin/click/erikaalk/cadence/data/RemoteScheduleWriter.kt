@@ -40,8 +40,7 @@ class RemoteScheduleWriter(private val db: CadenceDatabase, private val repo: Sc
         if (restoreRevision != repo.restoreRevision) {
             return@withTransaction SyncCommit(SyncOutcome.ScheduleRestored, weeksGrown = false)
         }
-        db.sources().updateAuthState(sourceId, AuthState.CONNECTED.name)
-        db.sources().updateLastSync(sourceId, System.currentTimeMillis())
+        db.sources().recordSuccessfulSync(sourceId, AuthState.CONNECTED.name, System.currentTimeMillis())
         val weeksGrown = growTotalWeeks(remote)
         SyncCommit(commit(remote), weeksGrown)
     }
