@@ -442,7 +442,11 @@ class LzuScheduleParserTest {
     }
 
     @Test fun `前一门课未列教师时按后续完整排课区分短课名`() {
-        for (second in listOf("英语<br>1-16周(双)", "英语<br>钱七<br>1-16周(双)")) {
+        for (second in listOf(
+            "英语<br>1-16周(双)", "英语<br>钱七<br>1-16周(双)",
+            "英语<br>1-16周<br>双周", "英语<br>双周<br>1-16周",
+            "英语<br>钱七<br>1-16<br>双周",
+        )) {
             val html = gridHtml.replace(
                 "工程制图<br>赵六<br>1-8周<br>齐云楼302",
                 "制图<br>1-16周(单)<br>齐云楼302<br>$second<br>天山堂A110",
