@@ -5,6 +5,7 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import click.erikaalk.cadence.data.db.CadenceDatabase
 import click.erikaalk.cadence.data.db.toModel
+import click.erikaalk.cadence.domain.CoursePalette
 import click.erikaalk.cadence.domain.OverrideConflict
 import click.erikaalk.cadence.domain.OverrideConflicts
 import click.erikaalk.cadence.domain.OverrideField
@@ -267,6 +268,24 @@ class RemoteScheduleWriterTest {
         assertFailsWith<IllegalArgumentException> { writer.commitSync("other", remote()) }
         assertFailsWith<IllegalArgumentException> { writer.commit(remote().copy(sourceId = "manual")) }
         assertEquals(overriddenAt503(id), override(id))
+    }
+
+    @Test
+    fun `按来源读取课程和排课且新课避开其他来源的颜色`() = runTest {
+        val schedule = remote(monday)
+        val preferred = CoursePalette.indexFor(schedule.courses.single().stableKey("school"))
+        writer.commit(schedule.copy(sourceId = "other"))
+        val other = db.courses().getAll().single()
+        repo.setColor(other.id, preferred)
+        val original = repo.coursesWithSessions("other")
+        assertEquals(emptyList(), repo.coursesWithSessions("school"))
+        writer.commit(schedule)
+        val school = repo.coursesWithSessions("school").single()
+        assertEquals("school", school.course.sourceId)
+        assertEquals(school.course.id, school.sessions.single().courseId)
+        assertEquals((preferred + 1) % CoursePalette.SIZE, school.course.colorIndex)
+        assertEquals(SyncOutcome.NoChanges, writer.commit(schedule))
+        assertEquals(original, repo.coursesWithSessions("other"))
     }
 
     @Test

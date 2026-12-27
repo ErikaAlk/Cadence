@@ -20,6 +20,9 @@ interface CourseDao {
     @Query("SELECT * FROM course")
     suspend fun getAll(): List<CourseEntity>
 
+    @Query("SELECT * FROM course WHERE sourceId = :sourceId")
+    suspend fun bySource(sourceId: String): List<CourseEntity>
+
     @Query("SELECT * FROM course WHERE id > :after ORDER BY id LIMIT :limit")
     suspend fun backupPage(after: String, limit: Int): List<CourseEntity>
 
@@ -71,6 +74,9 @@ interface SessionDao {
 
     @Query("SELECT * FROM session")
     suspend fun getAll(): List<SessionEntity>
+
+    @Query("SELECT * FROM session WHERE courseId IN (SELECT id FROM course WHERE sourceId = :sourceId)")
+    suspend fun bySource(sourceId: String): List<SessionEntity>
 
     @Query("SELECT * FROM session WHERE id > :after ORDER BY id LIMIT :limit")
     suspend fun backupPage(after: String, limit: Int): List<SessionEntity>

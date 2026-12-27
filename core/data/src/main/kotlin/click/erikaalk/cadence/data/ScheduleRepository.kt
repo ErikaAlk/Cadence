@@ -98,10 +98,12 @@ class ScheduleRepository(
 
     // ── 课程与排课 ──────────────────────────────────────────
 
-    suspend fun coursesWithSessions(): List<CourseWithSessions> = db.withTransaction {
-        val sessions = db.sessions().getAll().map { it.toModel() }.groupBy { it.courseId }
-        db.courses().getAll().map { it.toModel() }
-            .map { CourseWithSessions(it, sessions[it.id].orEmpty()) }
+    suspend fun coursesWithSessions(sourceId: String? = null): List<CourseWithSessions> = db.withTransaction {
+        val courses = if (sourceId == null) db.courses().getAll() else db.courses().bySource(sourceId)
+        if (courses.isEmpty()) return@withTransaction emptyList()
+        val rows = if (sourceId == null) db.sessions().getAll() else db.sessions().bySource(sourceId)
+        val sessions = rows.groupBy({ it.courseId }, { it.toModel() })
+        courses.map { CourseWithSessions(it.toModel(), sessions[it.id].orEmpty()) }
     }
 
     private val sources =
