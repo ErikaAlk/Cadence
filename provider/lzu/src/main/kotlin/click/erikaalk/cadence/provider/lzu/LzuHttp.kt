@@ -222,9 +222,16 @@ class SessionJar(session: ProviderSession) {
         .also { cachedHeader = it }
 
     fun absorb(setCookies: List<String>, url: HttpUrl = LzuEndpoints.HOME.toHttpUrl()) {
+        if (setCookies.isEmpty()) return
+        // 同一响应可能先清除再设置同名 Cookie，只应用最终有效的指令。
+        val updates = linkedMapOf<String, Cookie>()
         for (raw in setCookies) {
             val cookie = Cookie.parse(url, raw) ?: continue
-            val changed = if (cookie.value.isEmpty() || cookie.expiresAt <= System.currentTimeMillis()) {
+            updates[cookie.name] = cookie
+        }
+        val now = System.currentTimeMillis()
+        for (cookie in updates.values) {
+            val changed = if (cookie.value.isEmpty() || cookie.expiresAt <= now) {
                 cookies.remove(cookie.name) != null
             } else cookies.put(cookie.name, cookie.value) != cookie.value
             if (changed) {
