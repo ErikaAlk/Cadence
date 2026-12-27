@@ -100,7 +100,7 @@ class LzuMobile : AccountAdapter {
             onProgress?.invoke(0, totalWeeks)
             // 每完成一周就补充一次请求。按返回顺序校验，按教学周顺序合并。
             val pending = linkedMapOf<Int, kotlinx.coroutines.Deferred<ProviderResult<JsonObject>>>()
-            val validated = mutableMapOf<Int, SemesterRows>()
+            val validated = arrayOfNulls<SemesterRows>(totalWeeks + 1)
             var nextRequest = 1
             var nextMerge = 1
             for (completed in 1..totalWeeks) {
@@ -112,7 +112,8 @@ class LzuMobile : AccountAdapter {
                     for ((number, task) in pending) task.onAwait { number to it }
                 }
                 pending.remove(week)
-                val current = semester.newWeek()
+                // 顺序返回的记录直接加入本次学期数据，只有提前到达的周需要暂存。
+                val current = if (week == nextMerge) semester else semester.newWeek()
                 val parsed = when (response) {
                     is ProviderResult.Failure -> response
                     is ProviderResult.Success -> current.appendResponse(response.value)
@@ -127,11 +128,15 @@ class LzuMobile : AccountAdapter {
                         else -> error
                     })
                 }
-                validated[week] = current
-                while (true) {
-                    val ready = validated.remove(nextMerge) ?: break
-                    semester.merge(ready)
+                if (week != nextMerge) {
+                    validated[week] = current
+                } else {
                     nextMerge++
+                    while (nextMerge <= totalWeeks) {
+                        val ready = validated[nextMerge] ?: break
+                        semester.merge(ready)
+                        validated[nextMerge++] = null
+                    }
                 }
                 onProgress?.invoke(completed, totalWeeks)
             }
