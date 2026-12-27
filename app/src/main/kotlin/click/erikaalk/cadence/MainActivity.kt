@@ -5,6 +5,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -59,10 +60,23 @@ internal fun connectedCardSourceId(source: ScheduleSource?) =
 
 internal class NavigationViewModel : ViewModel() {
     val page = mutableStateOf<SubPage?>(null)
+
+    private var started = false
+
+    fun enterForeground(): Boolean {
+        if (started) return false
+        started = true
+        return true
+    }
+
+    fun leaveForeground(changingConfigurations: Boolean) {
+        if (!changingConfigurations) started = false
+    }
 }
 
 /** 主界面使用课表、校园卡和设置三个底栏页面。 */
 class MainActivity : ComponentActivity() {
+    private val navigation by viewModels<NavigationViewModel>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -77,7 +91,12 @@ class MainActivity : ComponentActivity() {
     /** 打开就同步：教务会话只有几十分钟，只有此刻它才可能还活着。 */
     override fun onStart() {
         super.onStart()
-        ForegroundSync.trigger(this)
+        if (navigation.enterForeground()) ForegroundSync.trigger(this)
+    }
+
+    override fun onStop() {
+        navigation.leaveForeground(isChangingConfigurations)
+        super.onStop()
     }
 
     override fun onResume() {

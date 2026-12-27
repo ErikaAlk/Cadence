@@ -1,5 +1,6 @@
 package click.erikaalk.cadence.sync
 
+import click.erikaalk.cadence.NavigationViewModel
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.job
 import kotlinx.coroutines.coroutineScope
@@ -8,6 +9,16 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 class ForegroundSyncTest {
+    @Test fun `旋转屏幕不重复同步而登录返回和进程重启重新检查`() {
+        val navigation = NavigationViewModel()
+        assertEquals(true, navigation.enterForeground())
+        navigation.leaveForeground(changingConfigurations = true)
+        assertEquals(false, navigation.enterForeground())
+        navigation.leaveForeground(changingConfigurations = false)
+        assertEquals(true, navigation.enterForeground())
+        assertEquals(true, NavigationViewModel().enterForeground())
+    }
+
     @Test fun `频繁返回前台时最多保留一项等待任务`() = runBlocking {
         val requests = ForegroundRequests()
         val started = CompletableDeferred<Unit>()
