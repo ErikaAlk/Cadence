@@ -706,7 +706,7 @@ object LzuScheduleParser {
         }
         if (EMPTY_WEEK_ITEM.containsMatchIn(normalized)) return WeekSet.EMPTY
         val schedule = if ("学时" in normalized) normalized.replace(TEACHING_HOURS, "") else normalized
-        return scheduledWeeks(schedule)
+        return scheduledWeeks(schedule.replace(MODIFIER_LABEL, "$1"))
     }
 
     private fun scheduledWeeks(text: String): WeekSet {
@@ -774,6 +774,7 @@ object LzuScheduleParser {
     private const val DIGIT = "[0-9０-９]"
     private val NUMBER = Regex("$DIGIT+")
     private val COURSE_TITLE = Regex("""(?:<<.+>>|《.+》|〈.+〉)\s*(?:[;；].*)?""")
+    private val MODIFIER_LABEL = Regex("""([单双全]周)\s*[:：]\s*""")
     // 「1,3,5周」共用一个标记，只有完整周次之后才开始下一组。
     private val WEEK_PREFIX = Regex("""([,，、;；]\s*[单双全]周)\s+(?=第?\s*$DIGIT)""")
     private val WEEK_SEPARATOR = Regex("""(?<=[周单双）)])(?:\s*[,，、;；]\s*(?=(?:[单双全]周(?:\s*[(（]\s*)?)?第?\s*$DIGIT)|\s+(?=第?\s*$DIGIT))""")
