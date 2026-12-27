@@ -146,7 +146,12 @@ object LzuScheduleParser {
     }
 
     private fun mergeAcrossWeeks(sessions: List<NormalizedSession>): List<NormalizedSession> {
-        if (sessions.size < 2) return sessions
+        // 同星期、同周次的重叠和连排已合并，只有同一天出现不同周次才需要逐节比较。
+        if ((1 until sessions.size).none { index ->
+                val previous = sessions[index - 1]
+                val current = sessions[index]
+                previous.dayOfWeek == current.dayOfWeek && previous.weeks != current.weeks
+            }) return sessions
         val groups = sessions.groupBy { Triple(it.dayOfWeek, it.teacher, it.location) }
         val replacements = mutableMapOf<NormalizedSession, List<NormalizedSession>>()
         for (group in groups.values.flatMap(::continuousBlocks)) {
