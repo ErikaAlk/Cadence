@@ -6,6 +6,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import okhttp3.Headers
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody
@@ -43,8 +44,8 @@ internal class MobileBody private constructor(val json: JsonObject? = null, val 
 
 internal class MobileTransport(client: OkHttpClient, encrypted: Boolean = false) {
     private interface Endpoint {
-        @GET fun get(@Url url: String, @HeaderMap headers: Map<String, String>): Call<MobileBody>
-        @POST fun post(@Url url: String, @HeaderMap headers: Map<String, String>, @Body body: RequestBody): Call<MobileBody>
+        @GET fun get(@Url url: String, @HeaderMap headers: Headers): Call<MobileBody>
+        @POST fun post(@Url url: String, @HeaderMap headers: Headers, @Body body: RequestBody): Call<MobileBody>
     }
     private val endpoint = Retrofit.Builder().baseUrl(LzuMobile.BASE).client(client)
         .addConverterFactory(object : Converter.Factory() {
@@ -62,7 +63,7 @@ internal class MobileTransport(client: OkHttpClient, encrypted: Boolean = false)
                 ?.takeIf { it in 1..WeekSet.MAX_WEEK }?.let { "第 $it 周课表" } ?: "读取课表"
             else -> operation
         }
-        val headers = request.headers.toMap()
+        val headers = request.headers
         val call = if (request.method == "POST") endpoint.post(request.url.toString(), headers, checkNotNull(request.body))
             else endpoint.get(request.url.toString(), headers)
         continuation.invokeOnCancellation { call.cancel() }

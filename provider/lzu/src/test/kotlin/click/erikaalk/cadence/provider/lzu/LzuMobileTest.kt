@@ -178,7 +178,12 @@ class LzuMobileTest {
                 assertIs<ProviderError.ParseFailed>(failure.error)
             }
             Files.writeString(input, "<EasyTong><Code>1</Code></EasyTong>")
-            val page = assertIs<ProviderResult.Success<LzuHttp.WebResponse>>(LzuHttp().readPage(request)).value
+            val webRequest = request.newBuilder()
+                .addHeader("Accept", "text/html")
+                .addHeader("Accept", "application/xhtml+xml")
+                .build()
+            val page = assertIs<ProviderResult.Success<LzuHttp.WebResponse>>(LzuHttp().readPage(webRequest)).value
+            assertEquals(webRequest.headers("Accept"), page.raw.request.headers("Accept"))
             assertEquals(Files.readString(input), page.html)
             assertEquals("WebResponse(code=200)", page.toString())
             val decoded = LzuHttp.Page(page.raw.request.url.toString(), checkNotNull(page.html))

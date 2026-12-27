@@ -7,6 +7,7 @@ import click.erikaalk.cadence.provider.ProviderSession
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
+import okhttp3.Headers
 import okhttp3.HttpUrl
 import okhttp3.Cookie
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -39,7 +40,7 @@ import java.util.concurrent.TimeUnit
  */
 class LzuHttp(client: OkHttpClient = defaultClient()) {
     private interface Endpoint {
-        @GET fun get(@Url url: String, @HeaderMap headers: Map<String, String>): Call<String>
+        @GET fun get(@Url url: String, @HeaderMap headers: Headers): Call<String>
     }
 
     private val endpoint = Retrofit.Builder().baseUrl(LzuEndpoints.BASE)
@@ -70,7 +71,7 @@ class LzuHttp(client: OkHttpClient = defaultClient()) {
     internal suspend fun readPage(request: Request): ProviderResult<WebResponse> =
         suspendCancellableCoroutine { continuation ->
             val log = ProviderLog.timedRequestLogger(TAG)
-            val call = endpoint.get(request.url.toString(), request.headers.toMap())
+            val call = endpoint.get(request.url.toString(), request.headers)
             continuation.invokeOnCancellation { call.cancel() }
             call.enqueue(object : Callback<String> {
                 override fun onResponse(call: Call<String>, response: Response<String>) {
