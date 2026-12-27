@@ -274,6 +274,19 @@ class RemoteScheduleWriterTest {
     private suspend fun shownLocation() = repo.currentSchedule().sessions.single().location
 
     @Test
+    fun `首次同步早于初始化时仍能显示超过默认周数的课程`() = runTest {
+        repo.upsertSource(ScheduleSource("school", "school", "教务", SourceType.SCHOOL))
+        val late = remote(monday.copy(weeks = WeekSet.of(19)))
+        val commit = writer.commitSync("school", late)
+        repo.ensureSemester()
+        val semester = requireNotNull(repo.activeSemester())
+        assertEquals(19, semester.totalWeeks)
+        assertEquals(true, commit.weeksGrown)
+        assertEquals(1, repo.currentResolver().classesOn(semester.firstMonday.plusWeeks(18)).size)
+        assertEquals(false, writer.commitSync("school", late).weeksGrown)
+    }
+
+    @Test
     fun `打开学期面板后同步延长学期再改名时保留新周数和原始开学日期`() = runTest {
         val initial = Semester("term", "school", null, "秋季", LocalDate.of(2026, 9, 9), 16, true)
         repo.setActiveSemester(initial)

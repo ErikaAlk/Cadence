@@ -426,13 +426,7 @@ class ScheduleRepository(
 
     /** 首次启动或旧备份缺少学期时共用，已有的开学日期不变。 */
     suspend fun ensureSemester(minimumWeeks: Int = 0) = db.withTransaction<Unit> {
-        val current = activeSemester()
-        if (current == null) {
-            val monday = TeachingWeeks.mondayOf(LocalDate.now())
-            check(saveSemester(null, "当前学期", monday, maxOf(DEFAULT_TOTAL_WEEKS, minimumWeeks)))
-        } else if (current.totalWeeks < minimumWeeks) {
-            growTotalWeeks(minimumWeeks)
-        }
+        growTotalWeeks(minimumWeeks)
     }
 
     /** 面板打开期间可能发生同步。只把相对初始表单改过的字段写入最新学期。 */
@@ -468,7 +462,12 @@ class ScheduleRepository(
 
     /** 在写入上课安排的同一个事务里扩展学期，保留开学日期和用户已设的总周数下限。 */
     internal suspend fun growTotalWeeks(maxWeek: Int): Boolean {
-        val semester = activeSemester() ?: return false
+        val semester = activeSemester()
+        if (semester == null) {
+            val monday = TeachingWeeks.mondayOf(LocalDate.now())
+            check(saveSemester(null, "当前学期", monday, maxOf(DEFAULT_TOTAL_WEEKS, maxWeek)))
+            return true
+        }
         if (maxWeek <= semester.totalWeeks) return false
         require(Semester.supports(semester.startDate, maxWeek)) { "延长后的学期超出日期范围" }
         setActiveSemester(semester.copy(totalWeeks = maxWeek))
