@@ -336,6 +336,16 @@ class LzuScheduleParserTest {
         }
     }
 
+    @Test fun `网页中的全角周次保留单双周停课和课程原名`() {
+        val html = gridHtml.replaceFirst("1-16周", "１～７周单周、８－１２周双周（第１０周停课） １２学时")
+            .replace("A（2）", "Ａ（２）").replace("C102", "Ｃ１０２")
+        val course = parsed(html).single { it.officialName == "高等数学（同济版）Ａ（２）" }
+        assertEquals(WeekSet.of(1, 3, 5, 7, 8, 12), course.sessions.single().weeks)
+        assertEquals("天山堂Ｃ１０２", course.sessions.single().location)
+        val invalid = gridHtml.replaceFirst("1-16周", "１－６１周")
+        assertTrue(LzuScheduleParser.parse(invalid) is LzuScheduleParser.Outcome.NotASchedule)
+    }
+
     @Test fun `带学分的周易课名不参与周次计算`() {
         val html = gridHtml.replace("高等数学（同济版）A（2）", "&lt;&lt;周易&gt;&gt;;2")
         val session = parsed(html).single { it.officialName == "周易" }.sessions.single()

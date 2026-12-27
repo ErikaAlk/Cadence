@@ -711,11 +711,12 @@ object LzuScheduleParser {
     private const val MAX_NAME_LENGTH = 6
     private const val DEFAULT_TOTAL_WEEKS = 16
     private const val NBSP = ' '
-    private val NUMBER = Regex("\\d+")
+    private const val DIGIT = "[0-9０-９]"
+    private val NUMBER = Regex("$DIGIT+")
     private val COURSE_TITLE = Regex("""(?:<<.+>>|《.+》|〈.+〉)\s*(?:[;；].*)?""")
     // 「1,3,5周」共用一个标记，只有完整周次之后才开始下一组。
-    private val WEEK_PREFIX = Regex("""([,，、;；]\s*[单双全]周)\s+(?=第?\s*\d)""")
-    private val WEEK_SEPARATOR = Regex("""(?<=[周单双）)])(?:\s*[,，、;；]\s*(?=(?:[单双全]周(?:\s*[(（]\s*)?)?第?\s*\d)|\s+(?=第?\s*\d))""")
+    private val WEEK_PREFIX = Regex("""([,，、;；]\s*[单双全]周)\s+(?=第?\s*$DIGIT)""")
+    private val WEEK_SEPARATOR = Regex("""(?<=[周单双）)])(?:\s*[,，、;；]\s*(?=(?:[单双全]周(?:\s*[(（]\s*)?)?第?\s*$DIGIT)|\s+(?=第?\s*$DIGIT))""")
     private val CLOCK = Regex("\\d{1,2}\\s*[:：]\\s*\\d{2}")
     private const val CHINESE_PERIOD = "[一二三四五六七八九十]+"
     private val PERIOD_NUMBER = Regex("""$CHINESE_PERIOD|\d+""")
@@ -724,15 +725,15 @@ object LzuScheduleParser {
     private const val RANGE_SIGN_PATTERN = "[-–—－~～至]"
     private val CLOCK_SPAN = Regex("""$CLOCK(?:\s*(?:[-–—－]{2}|$RANGE_SIGN_PATTERN)\s*$CLOCK)?""")
     private val RANGE_SIGN = Regex(RANGE_SIGN_PATTERN)
-    private val WEEK_RANGE_SEPARATOR = Regex("""(?<=\d)\s*周?\s*$RANGE_SIGN_PATTERN\s*第?\s*(?=\d)""")
-    private val WEEK_MARKER = Regex("""\d\s*(?:$RANGE_SIGN_PATTERN\s*)?周|[）)]\s*周|周次|周\s*[:：]?\s*第?\s*\d|全周""")
-    private val WEEK_TOKEN = Regex("""\d+(?:-\d+)?""")
-    private val WEEK_EXPRESSION = Regex("""[\d\s第周单双全至,，、;；–—－~～-]+""")
+    private val WEEK_RANGE_SEPARATOR = Regex("""(?<=$DIGIT)\s*周?\s*$RANGE_SIGN_PATTERN\s*第?\s*(?=$DIGIT)""")
+    private val WEEK_MARKER = Regex("""$DIGIT\s*(?:$RANGE_SIGN_PATTERN\s*)?周|[）)]\s*周|周次|周\s*[:：]?\s*第?\s*$DIGIT|全周""")
+    private val WEEK_TOKEN = Regex("""$NUMBER(?:-$NUMBER)?""")
+    private val WEEK_EXPRESSION = Regex("""[0-9０-９\s第周单双全至,，、;；–—－~～-]+""")
     private val CANCELLATION = Regex("停课|除外")
     private val EXCLUDED_WEEKS = Regex(
-        """[（(]\s*(第?\s*\d+(?:\s*周?\s*[,，、;；至–—－~～-]\s*第?\s*\d+)*\s*周)\s*(?:停课|除外)\s*[）)]""",
+        """[（(]\s*(第?\s*$NUMBER(?:\s*周?\s*[,，、;；至–—－~～-]\s*第?\s*$NUMBER)*\s*周)\s*(?:停课|除外)\s*[）)]""",
     )
-    private val TEACHING_HOURS = Regex("""(?:共\s*)?\d+(?:\.\d+)?\s*学时|学时\s*[:：]\s*\d+(?:\.\d+)?""")
+    private val TEACHING_HOURS = Regex("""(?:共\s*)?$NUMBER(?:[.．]$NUMBER)?\s*学时|学时\s*[:：]\s*$NUMBER(?:[.．]$NUMBER)?""")
     private val HOURS_NOTE = Regex("""(?:总|讲课|实验|理论|实践|周)?\s*(?:$TEACHING_HOURS)""")
     private val NOISE = Regex("^\\S{0,6}学时$")
     private val PAREN_GROUP = Regex("[（(][^）)]*[）)]")
