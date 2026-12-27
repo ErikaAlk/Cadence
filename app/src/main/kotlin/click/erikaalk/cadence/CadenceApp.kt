@@ -121,14 +121,14 @@ class CadenceGraph(private val app: Application) {
 
     private val initialization by lazy { scope.async { initializeSchedule() } }
 
-    /** 系统广播冷启动进程时与 Application 共用同一次初始化。 */
+    /** 系统广播与 Application 共用初始化，返回是否合并了旧活动。 */
     suspend fun bootstrap() = initialization.await()
 
     /**
      * 首次启动：建好来源，并给一个默认学期，让用户打开就能看到课表。
      * 开学日期默认取本周一——不对的话在设置里改，页头的日期范围一眼能看出来。
      */
-    private suspend fun initializeSchedule() {
+    private suspend fun initializeSchedule(): Boolean {
         // 已有来源的登录状态由数据库维护，只有首次创建时才需要读取本机会话。
         val existing = repository.currentSources().mapTo(mutableSetOf()) { it.id }
         registry.all.forEach { provider ->
@@ -149,12 +149,13 @@ class CadenceGraph(private val app: Application) {
         if (manual.id !in existing) repository.ensureSource(manual)
 
         // v0.2.3 之前别的应用加的活动一次一门课，并成一门（同一个应用、同一个名字）
-        if (repository.mergeExternalEvents()) postCommit.onScheduleChanged()
+        val merged = repository.mergeExternalEvents()
 
         // 上次拉到的 TA 的课表先读回来，别等这次同步成功才有得看
         couple.restore()
 
         repository.ensureSemester()
+        return merged
     }
 
     companion object {
@@ -204,11 +205,15 @@ class CadenceApp : Application() {
         createNotificationChannels()
 
         graph.scope.launch {
-            graph.bootstrap()
-            graph.reminders.reschedule()
+            val merged = graph.bootstrap()
+            val backup = click.erikaalk.backup.CloudBackup.current()
+            if (merged || backup.wasRestored || backup.wasCancelled) {
+                graph.postCommit.onScheduleChanged()
+            } else {
+                graph.reminders.reschedule()
+            }
             ForegroundSync.cancelLegacyDailySync(this@CadenceApp)
-            if (click.erikaalk.backup.CloudBackup.current().let { it.wasRestored || it.wasCancelled }) graph.postCommit.onScheduleChanged()
-            click.erikaalk.backup.CloudBackup.current().finishRestore()
+            backup.finishRestore()
         }
     }
 
