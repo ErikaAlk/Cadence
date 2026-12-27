@@ -557,7 +557,7 @@ object LzuScheduleParser {
     private val PERIOD_TOKEN = Regex("""第?\s*(?:$PERIOD_NUMBER)(?:\s*节?\s*[-–—－~～至、,，]\s*第?\s*(?:$PERIOD_NUMBER))*\s*节""")
     private val PERIOD_RANGE = Regex("""($PERIOD_NUMBER)(?:\s*节?\s*[-–—－~～至]\s*第?\s*($PERIOD_NUMBER))?""")
     private const val RANGE_SIGN_PATTERN = "[-–—－~～至]"
-    private val CLOCK_SPAN = Regex("""$CLOCK(?:\s*$RANGE_SIGN_PATTERN\s*$CLOCK)?""")
+    private val CLOCK_SPAN = Regex("""$CLOCK(?:\s*(?:[-–—－]{2}|$RANGE_SIGN_PATTERN)\s*$CLOCK)?""")
     private val RANGE_SIGN = Regex(RANGE_SIGN_PATTERN)
     private val WEEK_RANGE_SEPARATOR = Regex("""(?<=\d)\s*周?\s*$RANGE_SIGN_PATTERN\s*第?\s*(?=\d)""")
     private val WEEK_MARKER = Regex("""\d\s*(?:$RANGE_SIGN_PATTERN\s*)?周|[）)]\s*周|周次|周\s*[:：]?\s*第?\s*\d|全周""")
