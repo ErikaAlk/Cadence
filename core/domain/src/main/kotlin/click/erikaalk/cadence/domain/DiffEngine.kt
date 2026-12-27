@@ -13,10 +13,11 @@ data class FieldChange(val field: String, val from: String, val to: String)
 
 private val DAY_NAMES = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
 
-private fun slot(day: DayOfWeek, start: Int, end: Int, weeks: WeekSet): String {
-    val periods = if (start == end) "$start" else "$start-$end"
-    return "${DAY_NAMES[day.value - 1]} 第 $periods 节 · ${WeekSetText.describe(weeks)}"
-}
+internal fun periodRangeText(start: Int, end: Int) =
+    if (start == end) "第 $start 节" else "第 $start-$end 节"
+
+private fun slot(day: DayOfWeek, start: Int, end: Int, weeks: WeekSet): String =
+    "${DAY_NAMES[day.value - 1]} ${periodRangeText(start, end)} · ${WeekSetText.describe(weeks)}"
 
 fun NormalizedSession.scheduleDescription() = listOfNotNull(
     slot(dayOfWeek, startPeriod, endPeriod, weeks), location, teacher,
@@ -302,8 +303,8 @@ object DiffEngine {
         if (l.startPeriod != r.startPeriod || l.endPeriod != r.endPeriod) {
             out += FieldChange(
                 "节次",
-                l.startPeriod.toString() + "-" + l.endPeriod,
-                r.startPeriod.toString() + "-" + r.endPeriod,
+                periodRangeText(l.startPeriod, l.endPeriod),
+                periodRangeText(r.startPeriod, r.endPeriod),
             )
         }
         if (l.weeks != r.weeks) {

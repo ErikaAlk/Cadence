@@ -108,7 +108,7 @@ object OverrideConflicts {
             sessionId = s.id,
             field = field,
             courseName = s.course.shownName,
-            slot = dayText(s.dayOfWeek) + " " + periodsText(s.startPeriod to s.endPeriod),
+            slot = dayText(s.dayOfWeek) + " " + periodRangeText(s.startPeriod, s.endPeriod),
             mine = sides.mineText(),
             remote = sides.remoteText(),
         )
@@ -125,7 +125,7 @@ object OverrideConflicts {
                 s.startPeriod to s.endPeriod,
                 o.seen.startPeriod.required(field) to o.seen.endPeriod.required(field),
                 remote.startPeriod to remote.endPeriod,
-                ::periodsText,
+                { periodRangeText(it.first, it.second) },
             )
             OverrideField.WEEKS -> o.weeks?.let { Sides(it, o.seen.weeks.required(field), remote.weeks, WeekSetText::describe) }
             OverrideField.LOCATION -> o.location?.let { Sides(clean(it), clean(o.seen.location), clean(remote.location), ::textOrUnset) }
@@ -181,9 +181,6 @@ object OverrideConflicts {
     private fun textOrUnset(text: String?): String = text ?: "未填"
 
     private fun dayText(day: DayOfWeek): String = DAY_NAMES[day.value - 1]
-
-    private fun periodsText(periods: Pair<Int, Int>): String =
-        if (periods.first == periods.second) "第 ${periods.first} 节" else "第 ${periods.first}-${periods.second} 节"
 
     private val DAY_NAMES = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
 }

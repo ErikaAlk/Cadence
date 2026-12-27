@@ -15,6 +15,15 @@ import java.time.DayOfWeek
 
 class DiffEngineTest {
     @Test
+    fun `单节调课的起止节次只显示一次`() {
+        val original = local("c", "实验", sessions = listOf(localSession("s", "c", start = 2, end = 2)))
+        val next = NormalizedCourse("c", "实验", listOf(remoteSession(start = 3, end = 4, remoteId = "s")))
+        val diff = DiffEngine.diff(listOf(original), remote(next))
+        assertTrue(diff.updates().single().lines.single().contains("第 2 节 → 第 3-4 节"))
+        assertTrue(diff.summaryLines().single().contains("第 2 节 → 第 3-4 节"))
+    }
+
+    @Test
     fun `整批无编号排课换教室且无法区分时保留原有顺序`() {
         val records = (1..600).map { index ->
             localSession("s$index", "c", location = "原教室$index", remoteId = null)
