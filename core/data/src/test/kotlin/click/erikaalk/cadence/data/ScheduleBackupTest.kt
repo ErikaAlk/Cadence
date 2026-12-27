@@ -471,6 +471,15 @@ class ScheduleBackupTest {
     }
 
     @Test
+    fun `网盘验证仅接受成功响应且区分账号错误`() {
+        for (status in listOf(200, 207)) assertEquals(null, CoupleRepository.connectionFailure(status))
+        for (status in listOf(401, 403)) assertEquals("账号或应用密码不对", CoupleRepository.connectionFailure(status))
+        for (status in listOf(301, 302, 304, 307, 308, 429, 503)) {
+            assertEquals("坚果云返回 $status", CoupleRepository.connectionFailure(status))
+        }
+    }
+
+    @Test
     fun `网盘目录创建仅接受成功和目录已存在`() {
         for (status in listOf(200, 201, 204, 405)) {
             assertEquals(null, CoupleRepository.folderFailure(status))

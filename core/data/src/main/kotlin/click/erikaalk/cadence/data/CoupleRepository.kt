@@ -106,7 +106,7 @@ class CoupleRepository(
             val auth = Credentials.basic(user.trim(), password)
             val probe = runCatching {
                 // PROPFIND 而不是 GET：网盘根目录多半不给 GET，但一定给 PROPFIND
-                http.newCall(
+                http.newBuilder().followRedirects(false).build().newCall(
                     Request.Builder()
                         .url(BASE_URL)
                         .header("Authorization", auth)
@@ -116,10 +116,7 @@ class CoupleRepository(
                 ).execute().use { it.code }
             }.getOrElse { return@withContext networkMessage(it) }
 
-            when {
-                probe == 401 || probe == 403 -> return@withContext "账号或应用密码不对"
-                probe >= 400 -> return@withContext "坚果云返回 $probe"
-            }
+            connectionFailure(probe)?.let { return@withContext it }
 
             cacheMutex.withLock {
                 advanceConnection()
@@ -357,6 +354,12 @@ class CoupleRepository(
         }
 
     companion object {
+        internal fun connectionFailure(status: Int): String? = when (status) {
+            401, 403 -> "账号或应用密码不对"
+            in 200..299 -> null
+            else -> "坚果云返回 $status"
+        }
+
         internal fun folderFailure(status: Int): String? =
             if (status in 200..299 || status == 405) null else "无法准备课表目录，坚果云返回 $status"
 
