@@ -30,6 +30,9 @@ data class OverrideConflict(
     /** 教务现在的值。 */
     val remote: String,
     val sourceId: String,
+    val courseId: String,
+    val sourceCourseId: String?,
+    val sourceSessionId: String?,
 )
 
 /**
@@ -128,6 +131,9 @@ object OverrideConflicts {
             mine = sides.mineText(),
             remote = sides.remoteText(),
             sourceId = s.course.sourceId,
+            courseId = s.course.id,
+            sourceCourseId = s.course.sourceCourseId,
+            sourceSessionId = s.session.sourceSessionId,
         )
     }
 

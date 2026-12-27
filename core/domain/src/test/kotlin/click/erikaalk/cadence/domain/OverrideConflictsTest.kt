@@ -37,10 +37,28 @@ class OverrideConflictsTest {
     }
 
     @Test
+    fun `同校同名同一时段也必须核对课程和排课编号`() {
+        val original = locationOverridden("甲", "乙", "丙")
+        val shown = OverrideConflicts.pending(listOf(original)).single()
+        val other = math.copy(id = "second")
+        val changed = listOf(
+            original.copy(course = other, session = original.session.copy(courseId = other.id)),
+            original.copy(course = math.copy(sourceCourseId = "second")),
+            original.withRemote { it.copy(sourceSessionId = "second") },
+        )
+        for (entry in changed) assertEquals(false, OverrideConflicts.isPending(entry, shown))
+        assertTrue(OverrideConflicts.isPending(original, shown))
+    }
+
+    @Test
     fun `教务改了覆盖过的教室，报一条冲突，两边的值都写出来`() {
         val conflicts = OverrideConflicts.pending(listOf(locationOverridden("天山堂 A101", "天山堂 A110", "天山堂 B202")))
         assertEquals(
-            listOf(OverrideConflict("s1", OverrideField.LOCATION, "高等数学", "周一 第 3-4 节 · 1-16 周", mine = "天山堂 A101", remote = "天山堂 B202", sourceId = math.sourceId)),
+            listOf(OverrideConflict(
+                "s1", OverrideField.LOCATION, "高等数学", "周一 第 3-4 节 · 1-16 周",
+                mine = "天山堂 A101", remote = "天山堂 B202", sourceId = math.sourceId,
+                courseId = math.id, sourceCourseId = math.sourceCourseId, sourceSessionId = "s1",
+            )),
             conflicts,
         )
     }
