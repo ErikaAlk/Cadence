@@ -249,7 +249,7 @@ internal fun timetableUrlsIn(html: String, baseUrl: String): List<String> {
 internal fun List<String>.sameSite(): List<String> = mapNotNull { it.academicRequestUrl() }.distinct()
 
 private fun String.academicRequestUrl(): String? {
-    val url = toHttpUrlOrNull()?.takeIf { it.isAcademicOrigin() } ?: return null
+    val url = toHttpUrlOrNull()?.takeIf { it.isAcademicOrigin() && it.allowsStudentSchedule() } ?: return null
     return if (url.fragment == null) url.toString() else url.newBuilder().fragment(null).build().toString()
 }
 

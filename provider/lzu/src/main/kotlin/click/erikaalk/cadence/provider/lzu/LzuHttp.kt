@@ -106,6 +106,9 @@ class LzuHttp(client: OkHttpClient = defaultClient()) {
             if (!current.isAcademicOrigin()) {
                 return ProviderResult.Failure(ProviderError.ParseFailed("教务页面地址不属于学校教务系统"))
             }
+            if (!current.allowsStudentSchedule()) {
+                return ProviderResult.Failure(ProviderError.ParseFailed("教务网页跳转到了其他类型的课表"))
+            }
             val cookies = jar.header()
             if (!visits.enter(current, cookies)) {
                 return ProviderResult.Failure(ProviderError.Unknown("教务页面循环跳转"))
@@ -212,6 +215,10 @@ class SessionJar(session: ProviderSession) {
  */
 internal fun isAuthRedirect(url: HttpUrl): Boolean =
     url.host.equals(LzuEndpoints.SSO_HOST, ignoreCase = true)
+
+internal fun HttpUrl.allowsStudentSchedule(): Boolean =
+    pathSegments.last().substringBefore(';') != "showTimetable.do" ||
+        queryParameterValues("timetableType").all { it.equals("STUDENT", ignoreCase = true) }
 
 /** 只在单条跳转链中记录请求。换发 Cookie 之后允许再次访问原页面。 */
 internal class RedirectVisits {

@@ -131,6 +131,22 @@ class TimetableUrlsTest {
     }
 
     @Test
+    fun `个人课表查找跳过明确指定其他类型的课表`() {
+        val links = LzuProvider().ScheduleLinks()
+        val home = checkNotNull(links.next())
+        val path = LzuEndpoints.TIMETABLE_PATH
+        val html = """
+            <a href="$path?timetableType=TEACHER">教师课表</a>
+            <iframe src="$path?timetableType=ROOM"></iframe>
+            <button onclick="open('$path?timetableType=STUDENT&amp;termid=2')">个人课表</button>
+        """.trimIndent()
+        links.follow(LzuHttp.Page(home, html), org.jsoup.Jsoup.parse(html, home))
+        assertEquals(LzuEndpoints.BASE + path + "?timetableType=STUDENT&termid=2", links.next())
+        assertEquals(LzuEndpoints.SCHEDULE_CANDIDATES.single(), links.next())
+        assertEquals(null, links.next())
+    }
+
+    @Test
     fun `页面目录指向校外时跳过相对链接并保留校内绝对地址`() {
         val links = LzuProvider().ScheduleLinks()
         val home = checkNotNull(links.next())
