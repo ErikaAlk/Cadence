@@ -205,8 +205,8 @@ class ActiveSessionResolver(val schedule: Schedule) {
             val source = if (adjustment == null) date else adjustment.classesOf ?: return@flatMap emptyList()
             val theirWeek = weekOn(theirMonday, source, weekOffset, partner.totalWeeks)
                 ?: return@flatMap emptyList()
-            partner.sessions.mapNotNull { s ->
-                if (s.dayOfWeek != source.dayOfWeek || theirWeek !in s.weeks) return@mapNotNull null
+            partner.sessionsOn(source.dayOfWeek).mapNotNull { s ->
+                if (theirWeek !in s.weeks) return@mapNotNull null
                 val range = periods.periodsCovering(s.startTime, s.endTime) ?: return@mapNotNull null
                 PartnerGridEntry(s, date.dayOfWeek, range.first, range.last)
             }
