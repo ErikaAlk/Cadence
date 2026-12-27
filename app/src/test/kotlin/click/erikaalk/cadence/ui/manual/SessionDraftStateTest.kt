@@ -49,5 +49,7 @@ class SessionDraftStateTest {
         assertNotNull(draft.weeksError)
         draft.custom = "1-3,7"
         assertEquals(WeekSet.of(1, 2, 3, 7), draft.toDraftOrNull()?.weeks)
+        draft.custom = "１～３、７"
+        assertEquals(WeekSet.of(1, 2, 3, 7), draft.toDraftOrNull()?.weeks)
     }
 }

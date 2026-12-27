@@ -34,6 +34,16 @@ class WeekSetTest {
     }
 
     @Test
+    fun `粘贴全角周次与中文分隔符后仍校验完整范围`() {
+        for (text in listOf("１～３、５", "１　至　３，５", "1—3；５", "１－３、5", "１ - ３，５")) {
+            assertEquals(text, WeekSet.of(1, 2, 3, 5), WeekSet.parseInput(text))
+        }
+        for (text in listOf("１～３、、５", "０－３", "５９～６１", "１——３", "１至")) {
+            assertEquals(text, WeekSet.EMPTY, WeekSet.parseInput(text))
+        }
+    }
+
+    @Test
     fun `手动输入拒绝部分无效和越界的周次`() {
         for (text in listOf("2,abc", "2,,4", "3,61", "0-3", "58-61", "2,3-999999999999")) {
             assertEquals(text, WeekSet.EMPTY, WeekSet.parseInput(text))

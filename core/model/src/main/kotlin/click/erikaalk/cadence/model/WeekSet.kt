@@ -106,7 +106,7 @@ value class WeekSet(val bits: Long) {
 
         private fun parseParts(text: String, strict: Boolean): WeekSet {
             var bits = 0L
-            for (raw in text.split(',', '，', ';', '；')) {
+            for (raw in text.split(',', '，', ';', '；', '、')) {
                 val part = raw.trim()
                 val m = RANGE.matchEntire(part)
                 if (m == null) {
@@ -127,6 +127,6 @@ value class WeekSet(val bits: Long) {
             return WeekSet(bits)
         }
 
-        private val RANGE = Regex("""(\d+)\s*[-\u2013~\u81f3]\s*(\d+)""")
+        private val RANGE = Regex("""([0-9０-９]+)[\s\p{Zs}]*[-–—－~～至][\s\p{Zs}]*([0-9０-９]+)""")
     }
 }
