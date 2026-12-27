@@ -740,7 +740,8 @@ object LzuScheduleParser {
     // 不要往里加「体育」这种既是地点又是课名的词：「体育选修」会被当成教室，
     // 同格的第二门课就永远拆不出来了。
     private val LOCATION_KEYWORD = Regex("楼|堂|馆|教室|实验室|机房|中心|校区|操场")
-    private val ROOM_CODE = Regex("[A-Za-z]?\\d{3,4}[A-Za-z]?")
+    private const val ROOM_LETTER = "[A-Za-zＡ-Ｚａ-ｚ]"
+    private val ROOM_CODE = Regex("$ROOM_LETTER?$DIGIT{3,4}$ROOM_LETTER?")
 
     private val CN_DIGITS = mapOf(
         "一" to 1, "二" to 2, "三" to 3, "四" to 4, "五" to 5,

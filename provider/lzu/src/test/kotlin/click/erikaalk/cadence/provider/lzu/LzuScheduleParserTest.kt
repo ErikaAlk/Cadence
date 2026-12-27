@@ -491,6 +491,18 @@ class LzuScheduleParserTest {
         assertEquals("赵六", parsed(labeled).single { it.officialName == "制图" }.sessions.single().teacher)
     }
 
+    @Test fun `同格短课名和全角教室编号分别保留`() {
+        for (room in listOf("Ａ１１０", "３０２", "A１１０Ｂ", "１２３４a")) {
+            val html = gridHtml.replace(
+                "工程制图<br>赵六<br>1-8周<br>齐云楼302",
+                "制图<br>1-8周<br>齐云楼302<br>英语<br>9-16周<br>$room",
+            )
+            val courses = parsed(html).associateBy { it.officialName }
+            assertEquals(null, courses.getValue("制图").sessions.single().teacher)
+            assertEquals(room, courses.getValue("英语").sessions.single().location)
+        }
+    }
+
     @Test fun `分隔线后的短课名不被当作上一门课的教师`() {
         val html = gridHtml.replace(
             "高等数学（同济版）A（2）<br>李四<br>1-16周<br>天山堂C102",
