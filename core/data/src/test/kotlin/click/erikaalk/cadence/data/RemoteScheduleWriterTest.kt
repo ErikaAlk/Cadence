@@ -797,6 +797,21 @@ class RemoteScheduleWriterTest {
     private suspend fun shownLocation() = repo.currentSchedule().sessions.single().location
 
     @Test
+    fun `启动批量补齐来源时保留并发写入的学校登录状态和同步开关`() = runTest {
+        val school = ScheduleSource("school", "school", "教务", SourceType.SCHOOL)
+        val manual = ScheduleRepository.manualSource()
+        val existing = repo.sourceIds()
+        val missing = listOf(school, manual).filterNot { it.id in existing }
+        assertEquals(2, missing.size)
+        val connected = school.copy(authState = AuthState.CONNECTED, syncEnabled = false)
+        repo.upsertSource(connected)
+        repo.ensureSources(missing)
+        assertEquals(connected, repo.source(school.id))
+        assertEquals(manual, repo.source(manual.id))
+        assertEquals(setOf(school.id, manual.id), repo.sourceIds())
+    }
+
+    @Test
     fun `首次同步早于初始化时仍能显示超过默认周数的课程`() = runTest {
         repo.upsertSource(ScheduleSource("school", "school", "教务", SourceType.SCHOOL))
         val late = remote(monday.copy(weeks = WeekSet.of(19)))

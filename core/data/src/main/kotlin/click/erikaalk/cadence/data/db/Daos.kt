@@ -193,6 +193,9 @@ interface SourceDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(source: SourceEntity)
 
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertMissing(sources: List<SourceEntity>)
+
     @Query("UPDATE source SET authState = :state WHERE id = :id")
     suspend fun updateAuthState(id: String, state: String)
 

@@ -132,8 +132,8 @@ class ScheduleRepository(
     suspend fun setSyncEnabled(sourceId: String, enabled: Boolean) =
         db.sources().updateSyncEnabled(sourceId, enabled)
 
-    suspend fun ensureSource(source: ScheduleSource) = db.withTransaction {
-        if (db.sources().byId(source.id) == null) db.sources().upsert(source.toEntity())
+    suspend fun ensureSources(sources: List<ScheduleSource>) {
+        if (sources.isNotEmpty()) db.sources().insertMissing(sources.map { it.toEntity() })
     }
 
     // ── 用户自己改的东西（user-owned，同步永不覆盖）──────────

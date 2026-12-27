@@ -151,22 +151,22 @@ class CadenceGraph(private val app: Application) {
     private suspend fun initializeSchedule(): Boolean {
         // 已有来源的登录状态由数据库维护，只有首次创建时才需要读取本机会话。
         val existing = repository.sourceIds()
-        registry.all.forEach { provider ->
+        val missing = mutableListOf<ScheduleSource>()
+        for (provider in registry.all) {
             val id = provider.metadata.providerId
-            if (id in existing) return@forEach
+            if (id in existing) continue
             val hasSession = withContext(Dispatchers.IO) { authStore.hasSession(id) }
-            repository.ensureSource(
-                ScheduleSource(
-                    id = id,
-                    providerId = id,
-                    displayName = provider.metadata.displayName,
-                    sourceType = SourceType.SCHOOL,
-                    authState = if (hasSession) AuthState.CONNECTED else AuthState.NOT_CONNECTED,
-                ),
+            missing += ScheduleSource(
+                id = id,
+                providerId = id,
+                displayName = provider.metadata.displayName,
+                sourceType = SourceType.SCHOOL,
+                authState = if (hasSession) AuthState.CONNECTED else AuthState.NOT_CONNECTED,
             )
         }
         val manual = ScheduleRepository.manualSource()
-        if (manual.id !in existing) repository.ensureSource(manual)
+        if (manual.id !in existing) missing += manual
+        repository.ensureSources(missing)
 
         // v0.2.3 之前别的应用加的活动一次一门课，并成一门（同一个应用、同一个名字）
         val merged = repository.mergeExternalEvents()
