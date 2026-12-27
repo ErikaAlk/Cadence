@@ -169,10 +169,13 @@ class RemoteScheduleWriter(private val db: CadenceDatabase, private val repo: Sc
         if (courses.isNotEmpty()) db.courses().updateAll(courses)
         if (added.isNotEmpty()) db.sessions().insert(added)
         if (updated.isNotEmpty()) db.sessions().updateAll(updated)
-        for (candidates in inherited.groupBy { it.id }.values) {
-            val session = candidates.singleOrNull() ?: continue
-            repo.inheritOverride(checkNotNull(session.override))
-            edited += session
+        if (inherited.isNotEmpty()) {
+            // 只有唯一来源的新增分段能继承个人修改，原先确认的教务值随修改一起写入。
+            val unique = inherited.groupBy { it.id }.values.mapNotNull { it.singleOrNull() }
+            if (unique.isNotEmpty()) {
+                db.overrides().insertInherited(unique.map { checkNotNull(it.override).toEntity() })
+                edited += unique
+            }
         }
         return OverrideConflicts.pending(edited)
     }

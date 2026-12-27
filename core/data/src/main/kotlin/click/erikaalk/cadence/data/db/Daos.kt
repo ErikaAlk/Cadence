@@ -142,6 +142,9 @@ interface OverrideDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertRestored(override: OverrideEntity): Long
 
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertInherited(overrides: List<OverrideEntity>)
+
     @Query("DELETE FROM session_override WHERE sessionId = :sessionId")
     suspend fun delete(sessionId: String)
 }
