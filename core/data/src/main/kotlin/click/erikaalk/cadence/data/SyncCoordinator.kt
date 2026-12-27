@@ -61,6 +61,7 @@ sealed interface ScheduleProgress {
 internal class ScheduleRequests(private val scope: CoroutineScope) {
     private data class Key(val source: String, val revision: Long, val restoreRevision: Long)
     private val tasks = mutableMapOf<Key, Deferred<SyncOutcome?>>()
+    private val visible = mutableMapOf<String, Key>()
     private val sources = MutableStateFlow<Map<String, ScheduleProgress>>(emptyMap())
     val running = sources.asStateFlow()
 
@@ -73,8 +74,7 @@ internal class ScheduleRequests(private val scope: CoroutineScope) {
 
     fun progress(source: String, revision: Long, restoreRevision: Long, value: ScheduleProgress) {
         synchronized(tasks) {
-            val current = tasks.keys.lastOrNull { it.source == source }
-            if (current == Key(source, revision, restoreRevision)) {
+            if (visible[source] == Key(source, revision, restoreRevision)) {
                 sources.value = sources.value + (source to value)
             }
         }
@@ -86,11 +86,17 @@ internal class ScheduleRequests(private val scope: CoroutineScope) {
             tasks[key]?.takeUnless { it.isCompleted }?.let { return it }
             val next = scope.async(start = CoroutineStart.LAZY) { read() }
             tasks[key] = next
+            visible[source] = key
             sources.value = sources.value + (source to ScheduleProgress.Waiting)
             next.invokeOnCompletion {
                 synchronized(tasks) {
-                    if (tasks[key] === next) tasks.remove(key)
-                    if (tasks.keys.none { it.source == source }) sources.value = sources.value - source
+                    if (tasks[key] === next) {
+                        tasks.remove(key)
+                        if (visible[source] == key) {
+                            visible.remove(source)
+                            sources.value = sources.value - source
+                        }
+                    }
                 }
             }
             next

@@ -24,7 +24,8 @@ class ScheduleRequestsTest {
         requests.start("later", 2, 2, old::await)
         current.complete(SyncOutcome.NoChanges)
         sharing.await()
-        assertEquals(setOf("school", "later"), requests.running.value.keys)
+        requests.progress("school", 1, 2, ScheduleProgress.Refreshing)
+        assertEquals(setOf("later"), requests.running.value.keys)
         old.complete(SyncOutcome.SessionChanged)
     }
 
