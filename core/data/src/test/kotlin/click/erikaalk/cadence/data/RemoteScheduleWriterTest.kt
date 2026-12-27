@@ -287,6 +287,16 @@ class RemoteScheduleWriterTest {
     }
 
     @Test
+    fun `关闭打开时同步后离开页面仍然保存开关`() = runTest {
+        val source = ScheduleSource("school", "school", "教务", SourceType.SCHOOL, authState = AuthState.CONNECTED)
+        repo.upsertSource(source)
+        val page = repo.saveSyncPreference(this, source.id, false)
+        page.cancel()
+        page.join()
+        assertEquals(false, repo.source(source.id)?.syncEnabled)
+    }
+
+    @Test
     fun `确认退出后离开页面仍会完成等待中的退出`() = runTest {
         val accounts = SchoolAccounts(ProviderRegistry(emptyList()), AuthStore(ApplicationProvider.getApplicationContext()), repo)
         val source = ScheduleSource("school", "school", "教务", SourceType.SCHOOL, authState = AuthState.CONNECTED)

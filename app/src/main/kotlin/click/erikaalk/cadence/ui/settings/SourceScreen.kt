@@ -138,7 +138,7 @@ fun SourceScreen(sourceId: String, onBack: () -> Unit) {
                         "打开时同步",
                         p,
                         trailing = CoTrailing.Switch(source.syncEnabled) { on ->
-                            scope.launch { graph.repository.setSyncEnabled(source.id, on) }
+                            graph.repository.saveSyncPreference(scope, source.id, on)
                         },
                         enabled = connected,
                     )

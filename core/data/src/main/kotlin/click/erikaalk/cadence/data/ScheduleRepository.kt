@@ -24,6 +24,11 @@ import click.erikaalk.cadence.model.Semester
 import click.erikaalk.cadence.model.SessionOverride
 import click.erikaalk.cadence.model.SourceType
 import click.erikaalk.cadence.model.WeekSet
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.map
@@ -116,6 +121,11 @@ class ScheduleRepository(
 
     suspend fun setAuthState(sourceId: String, state: click.erikaalk.cadence.model.AuthState) =
         db.sources().updateAuthState(sourceId, state.name)
+
+    fun saveSyncPreference(scope: CoroutineScope, sourceId: String, enabled: Boolean) =
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            withContext(NonCancellable) { setSyncEnabled(sourceId, enabled) }
+        }
 
     suspend fun setSyncEnabled(sourceId: String, enabled: Boolean) =
         db.sources().updateSyncEnabled(sourceId, enabled)
