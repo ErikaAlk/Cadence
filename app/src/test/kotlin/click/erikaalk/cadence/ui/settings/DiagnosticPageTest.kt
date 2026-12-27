@@ -36,6 +36,18 @@ class DiagnosticPageTest {
         assertEquals(null, (navigation.page.value as SubPage.Source).result)
     }
 
+    @Test fun `读取课表中断时指出请求的周次且隐藏网络细节`() {
+        for (error in listOf(
+            ProviderError.Network("private", timedOut = true, scheduleWeek = 8),
+            ProviderError.Network("private", scheduleWeek = 8),
+            ProviderError.Server(503, scheduleWeek = 8),
+        )) {
+            val message = describeSchedule(ProviderResult.Failure(error))
+            assertTrue(message.contains("第 8 周"))
+            assertFalse(message.contains("private"))
+        }
+    }
+
     @Test fun `诊断区分学校请求超时与普通断网`() {
         for (error in listOf(java.net.SocketTimeoutException(), java.io.InterruptedIOException("timeout"))) {
             val timeout = ProviderResult.Failure(ProviderError.Network(error))

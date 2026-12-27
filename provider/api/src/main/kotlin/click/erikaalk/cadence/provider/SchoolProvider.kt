@@ -100,7 +100,7 @@ sealed interface ProviderResult<out T> {
  */
 sealed interface ProviderError {
     /** 网络不通、超时。可以稍后自动重试。 */
-    data class Network(val detail: String, val timedOut: Boolean = false) : ProviderError {
+    data class Network(val detail: String, val timedOut: Boolean = false, val scheduleWeek: Int? = null) : ProviderError {
         constructor(error: java.io.IOException) : this(
             error.javaClass.simpleName,
             error is java.net.SocketTimeoutException ||
@@ -115,7 +115,7 @@ sealed interface ProviderError {
     data class ParseFailed(val detail: String, val credits: CampusCredits? = null) : ProviderError
 
     /** 学校服务器自己出错。 */
-    data class Server(val code: Int) : ProviderError
+    data class Server(val code: Int, val scheduleWeek: Int? = null) : ProviderError
 
     data class Unknown(val detail: String) : ProviderError
 }

@@ -123,10 +123,12 @@ class LzuMobile : AccountAdapter {
                 if (parsed is ProviderResult.Failure) {
                     pending.values.forEach { it.cancel() }
                     val error = parsed.error
-                    if (error is ProviderError.ParseFailed) {
-                        return@coroutineScope ProviderResult.Failure(error.copy(detail = "读取第 $week 周时，${error.detail}"))
-                    }
-                    return@coroutineScope parsed
+                    return@coroutineScope ProviderResult.Failure(when (error) {
+                        is ProviderError.ParseFailed -> error.copy(detail = "读取第 $week 周时，${error.detail}")
+                        is ProviderError.Network -> error.copy(scheduleWeek = week)
+                        is ProviderError.Server -> error.copy(scheduleWeek = week)
+                        else -> error
+                    })
                 }
                 validated[week] = current
                 while (true) {

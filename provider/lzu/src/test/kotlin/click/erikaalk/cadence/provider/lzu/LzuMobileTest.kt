@@ -89,6 +89,15 @@ class LzuMobileTest {
             val request = Request.Builder().url("http://127.0.0.1:${server.address.port}/page?student=private").build()
             val (result, trace) = ProviderLog.capture { LzuHttp().readPage(request) }
             assertIs<ProviderError.Network>(assertIs<ProviderResult.Failure>(result).error)
+            val transport = MobileTransport(OkHttpClient(), encrypted = true)
+            val interrupted = LzuMobile.readSemester(1, null) {
+                when (val response = transport.execute(request)) {
+                    is ProviderResult.Failure -> response
+                    is ProviderResult.Success -> ProviderResult.Success(requireNotNull(response.value.json))
+                }
+            }
+            val failure = assertIs<ProviderResult.Failure>(interrupted)
+            assertEquals(1, assertIs<ProviderError.Network>(failure.error).scheduleWeek)
             assertContains(trace.single(), Regex("""读取教务网页 \w+ \d+ 毫秒"""))
             assertFalse(trace.single().contains("private"))
         } finally {
