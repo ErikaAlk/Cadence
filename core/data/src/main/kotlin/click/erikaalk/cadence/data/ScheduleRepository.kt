@@ -22,6 +22,7 @@ import click.erikaalk.cadence.model.Schedule
 import click.erikaalk.cadence.model.ScheduleSource
 import click.erikaalk.cadence.model.Semester
 import click.erikaalk.cadence.model.SessionOverride
+import click.erikaalk.cadence.model.AuthState
 import click.erikaalk.cadence.model.SourceType
 import click.erikaalk.cadence.model.WeekSet
 import kotlinx.coroutines.CoroutineScope
@@ -111,6 +112,9 @@ class ScheduleRepository(
 
     suspend fun currentSources(): List<ScheduleSource> = db.sources().getAll().map { it.toModel() }
 
+    suspend fun connectedSchools(): List<ScheduleSource> =
+        db.sources().byTypeAndAuth(SourceType.SCHOOL.name, AuthState.CONNECTED.name).map { it.toModel() }
+
     suspend fun sourceIds(): Set<String> = db.sources().ids().toSet()
 
     suspend fun source(id: String): ScheduleSource? = db.sources().byId(id)?.toModel()
@@ -119,9 +123,9 @@ class ScheduleRepository(
 
     /** 仅用于用户主动登录。自动续期保留上次同步时间。 */
     suspend fun recordLogin(sourceId: String) =
-        db.sources().recordLogin(sourceId, click.erikaalk.cadence.model.AuthState.CONNECTED.name)
+        db.sources().recordLogin(sourceId, AuthState.CONNECTED.name)
 
-    suspend fun setAuthState(sourceId: String, state: click.erikaalk.cadence.model.AuthState) =
+    suspend fun setAuthState(sourceId: String, state: AuthState) =
         db.sources().updateAuthState(sourceId, state.name)
 
     fun saveSyncPreference(scope: CoroutineScope, sourceId: String, enabled: Boolean) =
@@ -509,7 +513,7 @@ class ScheduleRepository(
             providerId = Course.SOURCE_MANUAL,
             displayName = MANUAL_SOURCE_NAME,
             sourceType = SourceType.MANUAL,
-            authState = click.erikaalk.cadence.model.AuthState.NOT_REQUIRED,
+            authState = AuthState.NOT_REQUIRED,
         )
     }
 }

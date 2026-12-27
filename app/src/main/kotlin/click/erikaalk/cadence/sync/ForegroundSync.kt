@@ -4,8 +4,6 @@ import android.content.Context
 import androidx.work.WorkManager
 import click.erikaalk.cadence.data.SyncOutcome
 import click.erikaalk.cadence.graph
-import click.erikaalk.cadence.model.AuthState
-import click.erikaalk.cadence.model.SourceType
 import click.erikaalk.cadence.provider.ProviderLog
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.CoroutineScope
@@ -77,8 +75,7 @@ object ForegroundSync {
         val graph = app.graph
         if (!graph.settings.current().keepAliveEnabled) return
         graph.awaitSources()
-        for (source in graph.repository.currentSources()) {
-            if (source.sourceType != SourceType.SCHOOL || source.authState != AuthState.CONNECTED) continue
+        for (source in graph.repository.connectedSchools()) {
             KeepAlive.register(graph.accounts, graph.settings, source.id)
         }
     }
@@ -98,7 +95,7 @@ object ForegroundSync {
         tasks.submit(graph.scope, openedAt, register = { registerSessions(app) },
             couple = { syncCouple(app, openedAt, connection, partner) }) {
             graph.awaitSources()
-            for (source in graph.repository.currentSources()) {
+            for (source in graph.repository.connectedSchools()) {
                 when (val outcome = read(source)) {
                     is SyncOutcome.Applied -> ProviderLog.d(
                         TAG,

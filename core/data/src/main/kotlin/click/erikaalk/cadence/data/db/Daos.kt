@@ -184,6 +184,9 @@ interface SourceDao {
     @Query("SELECT * FROM source")
     suspend fun getAll(): List<SourceEntity>
 
+    @Query("SELECT * FROM source WHERE sourceType = :type AND authState = :state")
+    suspend fun byTypeAndAuth(type: String, state: String): List<SourceEntity>
+
     @Query("SELECT id FROM source")
     suspend fun ids(): List<String>
 

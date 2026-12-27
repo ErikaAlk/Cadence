@@ -797,6 +797,20 @@ class RemoteScheduleWriterTest {
     private suspend fun shownLocation() = repo.currentSchedule().sessions.single().location
 
     @Test
+    fun `前台读取仅包含已连接学校且保留关闭自动同步的账号`() = runTest {
+        val school = ScheduleSource("school", "school", "教务", SourceType.SCHOOL, authState = AuthState.CONNECTED)
+        val manualSync = school.copy(id = "manualSync", syncEnabled = false)
+        repo.ensureSources(listOf(
+            school, manualSync, ScheduleRepository.manualSource(),
+            school.copy(id = "expired", authState = AuthState.AUTH_EXPIRED),
+            school.copy(id = "disconnected", authState = AuthState.NOT_CONNECTED),
+        ))
+        assertEquals(setOf(school, manualSync), repo.connectedSchools().toSet())
+        repo.setAuthState(school.id, AuthState.AUTH_EXPIRED)
+        assertEquals(listOf(manualSync), repo.connectedSchools())
+    }
+
+    @Test
     fun `启动批量补齐来源时保留并发写入的学校登录状态和同步开关`() = runTest {
         val school = ScheduleSource("school", "school", "教务", SourceType.SCHOOL)
         val manual = ScheduleRepository.manualSource()
