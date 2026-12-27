@@ -32,6 +32,13 @@ class TimetableUrlsTest {
     }
 
     @Test
+    fun `长脚本后仍可找到相对课表链接`() {
+        val script = "x".repeat(32_768)
+        val html = """<script>const data="$script";window.open("../showTimetable.do?id=2")</script>"""
+        assertEquals(listOf("https://jwk.lzu.edu.cn/academic/manager/showTimetable.do?id=2"), timetableUrlsIn(html, base))
+    }
+
+    @Test
     fun `没有课表地址就返回空`() {
         assertEquals(emptyList(), timetableUrlsIn("<html><body>没有</body></html>", base))
     }

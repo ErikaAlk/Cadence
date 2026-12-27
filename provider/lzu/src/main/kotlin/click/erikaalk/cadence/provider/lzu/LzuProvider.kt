@@ -218,12 +218,14 @@ class LzuProvider(
  * `<a href>` 选不出来，只能从源码里捞。
  */
 internal fun timetableUrlsIn(html: String, baseUrl: String): List<String> {
+    if ("showTimetable.do?" !in html) return emptyList()
     val base = baseUrl.toHttpUrlOrNull() ?: return emptyList()
     return TIMETABLE_RE.findAll(html)
-        .map { it.value.replace("&amp;", "&") }
+        .map { it.groupValues[1].replace("&amp;", "&") }
         .mapNotNull { base.resolve(it)?.toString() }
         .distinct()
         .toList()
 }
 
-private val TIMETABLE_RE = Regex("""[^"'\s<>()]*showTimetable\.do\?[^"'\s<>()]+""")
+// 只从页面开头或分隔符后尝试匹配，避免在长脚本中逐字符重复扫描其余内容。
+private val TIMETABLE_RE = Regex("""(?:^|["'\s<>()])([^"'\s<>()]*showTimetable\.do\?[^"'\s<>()]+)""")
