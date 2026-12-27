@@ -77,6 +77,14 @@ class LzuScheduleParserTest {
         }
     }
 
+    @Test fun `网页节次须在作息范围内且跨行完整`() {
+        for (html in listOf(
+            gridHtml.replace("第3-4节", "第13节"),
+            gridHtml.replace("<td>工程制图", "<td rowspan='2'>工程制图"),
+            gridHtml.replace("<td>工程制图", "<td rowspan='0'>工程制图"),
+        )) assertTrue(LzuScheduleParser.parse(html) is LzuScheduleParser.Outcome.NotASchedule)
+    }
+
     private val gridHtml = page(
         """
         <table border="1">
@@ -168,6 +176,8 @@ class LzuScheduleParserTest {
         val lab = courses.single { it.officialName == "实验课" }.sessions.single()
         assertEquals(1, lab.startPeriod)
         assertEquals(4, lab.endPeriod)
+        val shortLastRow = parsed(html.replace("第3-4节", "第3节"))
+        assertEquals(3, shortLastRow.single { it.officialName == "实验课" }.sessions.single().endPeriod)
         // 被 rowspan 顶掉一格之后，第二行的课仍然要落在星期二
         val drawing = courses.single { it.officialName == "制图" }.sessions.single()
         assertEquals(DayOfWeek.TUESDAY, drawing.dayOfWeek)

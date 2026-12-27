@@ -219,6 +219,7 @@ object LzuScheduleParser {
         val rows = directRows(table).drop(1)
         val out = mutableListOf<GridCell>()
         val occupied = HashMap<Int, Int>()
+        val spanning = HashMap<Int, Int>()
         var rowPeriod = 0
         val lastDayColumn = dayColumns.keys.max()
 
@@ -235,7 +236,12 @@ object LzuScheduleParser {
 
             fun skipOccupied() {
                 while ((occupied[column] ?: 0) > 0) {
+                    spanning[column]?.let { index ->
+                        val end = periodsHere?.last ?: (rowPeriod + 1)
+                        out[index] = out[index].copy(endPeriod = end)
+                    }
                     occupied[column] = occupied.getValue(column) - 1
+                    if (occupied[column] == 0) spanning.remove(column)
                     column++
                 }
             }
@@ -249,15 +255,16 @@ object LzuScheduleParser {
                     if (label.contains("中午")) noon = true
                     if (periodsHere == null) periodsHere = parsePeriods(label)
                 } else {
-                    val span = cell.attr("rowspan").toIntOrNull()?.coerceAtLeast(1) ?: 1
+                    val span = if (cell.hasAttr("rowspan")) {
+                        cell.attr("rowspan").trim().toIntOrNull()?.takeIf { it in 1..rows.size } ?: return null
+                    } else 1
                     val lines = if (noon || !cell.hasText()) emptyList() else cellLines(cell)
                     if (lines.isNotEmpty()) {
                         val start = periodsHere?.first ?: (rowPeriod + 1)
                         val rowLast = periodsHere?.last ?: start
-                        // 一行本身占几节（兰大常见是一行两小节），rowspan 才好换算成节次
-                        val periodsPerRow = rowLast - start + 1
-                        val end = rowLast + (span - 1) * periodsPerRow
-                        out += GridCell(day, start, maxOf(start, end), lines)
+                        // 跨行课程的结束节次由最后一行决定，每行的小节数可能不同。
+                        if (span > 1) spanning[column] = out.size
+                        out += GridCell(day, start, rowLast, lines)
                     }
                     if (span > 1) occupied[column] = span - 1
                 }
@@ -268,7 +275,11 @@ object LzuScheduleParser {
             if (column != lastDayColumn + 1) return null
             rowPeriod = periodsHere?.last ?: (rowPeriod + 1)
         }
-        return out.takeIf { rowPeriod > 0 }
+        if (rowPeriod == 0 || occupied.values.any { it > 0 }) return null
+        return out.takeIf { cells ->
+            cells.all { it.startPeriod <= it.endPeriod &&
+                LzuPeriods.schedule[it.startPeriod] != null && LzuPeriods.schedule[it.endPeriod] != null }
+        }
     }
 
     /**
