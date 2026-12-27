@@ -69,8 +69,10 @@ fun CourseDetailSheet(
     val graph = LocalContext.current.graph
     val colors = cadenceColors
 
-    var editing by rememberSaveable(session.id) { mutableStateOf<EditTarget?>(null) }
     val course = session.course
+    var editing by rememberSaveable(session.id, course.id, course.sourceId, course.sourceCourseId) {
+        mutableStateOf<EditTarget?>(null)
+    }
     val arrangements = remember(schedule, course.id, course.isManual) {
         if (course.isManual) schedule.sessions.mapNotNull { it.session.takeIf { row -> row.courseId == course.id } }
         else emptyList()
@@ -158,7 +160,7 @@ fun CourseDetailSheet(
                         p,
                         // 效果写全：不只是网格，小组件和提醒也一起没了
                         summary = "课表、小组件和提醒里都不再出现",
-                        trailing = CoTrailing.Switch(course.hidden) { hide -> graph.setCourseHidden(course.id, hide) },
+                        trailing = CoTrailing.Switch(course.hidden) { hide -> graph.setCourseHidden(course, hide) },
                     )
                 }
             }
@@ -208,7 +210,7 @@ fun CourseDetailSheet(
         ) {
             ColorSwatches(
                 selected = course.colorIndex,
-                onPick = { index -> graph.scope.launch { graph.repository.setColor(course.id, index) } },
+                onPick = { index -> graph.scope.launch { graph.repository.setColor(course, index) } },
                 modifier = Modifier.padding(horizontal = CoTokens.Dialog.paddingH),
             )
         }
@@ -220,8 +222,8 @@ fun CourseDetailSheet(
             onDismiss = { editing = null },
             onSave = { value ->
                 when (target) {
-                    EditTarget.DisplayName -> graph.setCourseDisplayName(course.id, value)
-                    EditTarget.Note -> graph.scope.launch { graph.repository.setNote(course.id, value) }
+                    EditTarget.DisplayName -> graph.setCourseDisplayName(course, value)
+                    EditTarget.Note -> graph.scope.launch { graph.repository.setNote(course, value) }
                     EditTarget.OverrideLocation -> graph.setOverride(session.id) { current ->
                         current.copy(location = value.takeIf { it.isNotBlank() })
                     }

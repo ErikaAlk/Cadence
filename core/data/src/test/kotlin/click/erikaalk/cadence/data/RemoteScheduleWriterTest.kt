@@ -922,7 +922,7 @@ class RemoteScheduleWriterTest {
             NormalizedSchedule("school", null, sessions.map { NormalizedCourse(null, "实验", listOf(it)) })
         writer.commit(schedule(first, second))
         for (entry in repo.currentSchedule().sessions) {
-            repo.setNote(entry.course.id, "备注 ${entry.teacher}")
+            repo.setNote(entry.course, "备注 ${entry.teacher}")
             repo.setOverride(SessionOverride(entry.id, location = "自选 ${entry.teacher}"))
         }
         val result = writer.commit(schedule(second.copy(location = "C"), first.copy(location = "D"))) as SyncOutcome.Applied
@@ -942,7 +942,7 @@ class RemoteScheduleWriterTest {
         writer.commit(schedule(first, second))
         val records = repo.currentSchedule().sessions
         for (entry in records) {
-            repo.setNote(entry.course.id, "原课程 ${entry.startPeriod}")
+            repo.setNote(entry.course, "原课程 ${entry.startPeriod}")
             repo.setOverride(SessionOverride(entry.id, location = "自选${entry.startPeriod}"))
         }
         val saved = repo.currentSchedule().sessions.associateBy { it.startPeriod }
@@ -1128,7 +1128,7 @@ class RemoteScheduleWriterTest {
         val preferred = CoursePalette.indexFor(schedule.courses.single().stableKey("school"))
         writer.commit(schedule.copy(sourceId = "other"))
         val other = db.courses().getAll().single()
-        repo.setColor(other.id, preferred)
+        repo.setColor(other.toModel(), preferred)
         val original = repo.coursesWithSessions("other")
         assertEquals(emptyList(), repo.coursesWithSessions("school"))
         writer.commit(schedule)
@@ -1651,6 +1651,21 @@ class RemoteScheduleWriterTest {
     }
 
     @Test
+    fun `旧详情页不能更改同一编号下其他来源课程的个人设置`() = runTest {
+        sync(monday)
+        val shown = db.courses().getAll().single()
+        for (replacement in listOf(shown.copy(sourceId = "other"), shown.copy(sourceCourseId = "other"))) {
+            db.courses().update(replacement)
+            val course = shown.toModel()
+            assertEquals(false, repo.setDisplayName(course, "旧名称"))
+            assertEquals(false, repo.setNote(course, "旧备注"))
+            assertEquals(false, repo.setColor(course, shown.colorIndex + 1))
+            assertEquals(false, repo.setHidden(course, true))
+            assertEquals(replacement, db.courses().byId(shown.id))
+        }
+    }
+
+    @Test
     fun `重复保存课程个人设置不会更新课程记录`() = runTest {
         sync(monday)
         val course = db.courses().getAll().single()
@@ -1659,26 +1674,27 @@ class RemoteScheduleWriterTest {
                 "CREATE TRIGGER reject_unchanged BEFORE UPDATE ON course BEGIN SELECT RAISE(ABORT, '重复保存课程'); END"
             )
         }
-        assertEquals(false, repo.setDisplayName(course.id, " "))
-        assertEquals(false, repo.setNote(course.id, ""))
-        assertEquals(false, repo.setColor(course.id, course.colorIndex))
-        assertEquals(false, repo.setHidden(course.id, course.hidden))
-        assertEquals(false, repo.setHidden("missing", true))
+        val shown = course.toModel()
+        assertEquals(false, repo.setDisplayName(shown, " "))
+        assertEquals(false, repo.setNote(shown, ""))
+        assertEquals(false, repo.setColor(shown, course.colorIndex))
+        assertEquals(false, repo.setHidden(shown, course.hidden))
+        assertEquals(false, repo.setHidden(shown.copy(id = "missing"), true))
         assertEquals(course, db.courses().byId(course.id))
         withContext(Dispatchers.IO) { db.openHelper.writableDatabase.execSQL("DROP TRIGGER reject_unchanged") }
-        assertEquals(true, repo.setDisplayName(course.id, "数据结构课"))
-        assertEquals(true, repo.setHidden(course.id, true))
+        assertEquals(true, repo.setDisplayName(shown, "数据结构课"))
+        assertEquals(true, repo.setHidden(shown, true))
     }
 
     @Test
     fun `同时修改课程的不同字段时保留每次修改`() = runTest {
         sync(monday)
-        val id = db.courses().getAll().single().id
+        val shown = db.courses().getAll().single().toModel()
         coroutineScope {
-            launch { repo.setColor(id, 3) }
-            launch { repo.setHidden(id, true) }
-            launch { repo.setNote(id, "带教材") }
-            launch { repo.setDisplayName(id, "数据结构课") }
+            launch { repo.setColor(shown, 3) }
+            launch { repo.setHidden(shown, true) }
+            launch { repo.setNote(shown, "带教材") }
+            launch { repo.setDisplayName(shown, "数据结构课") }
         }
         val course = db.courses().getAll().single()
         assertEquals(3, course.colorIndex)

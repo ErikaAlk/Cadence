@@ -142,20 +142,21 @@ class ScheduleRepository(
 
     // ── 用户自己改的东西（user-owned，同步永不覆盖）──────────
 
-    suspend fun setDisplayName(courseId: String, displayName: String?) =
-        updateCourse(courseId) { it.copy(displayName = displayName?.takeIf { n -> n.isNotBlank() }) }
+    suspend fun setDisplayName(shown: Course, displayName: String?) =
+        updateCourse(shown) { it.copy(displayName = displayName?.takeIf { n -> n.isNotBlank() }) }
 
-    suspend fun setColor(courseId: String, colorIndex: Int) =
-        updateCourse(courseId) { it.copy(colorIndex = colorIndex) }
+    suspend fun setColor(shown: Course, colorIndex: Int) =
+        updateCourse(shown) { it.copy(colorIndex = colorIndex) }
 
-    suspend fun setNote(courseId: String, note: String?) =
-        updateCourse(courseId) { it.copy(note = note?.takeIf { n -> n.isNotBlank() }) }
+    suspend fun setNote(shown: Course, note: String?) =
+        updateCourse(shown) { it.copy(note = note?.takeIf { n -> n.isNotBlank() }) }
 
-    suspend fun setHidden(courseId: String, hidden: Boolean) =
-        updateCourse(courseId) { it.copy(hidden = hidden) }
+    suspend fun setHidden(shown: Course, hidden: Boolean) =
+        updateCourse(shown) { it.copy(hidden = hidden) }
 
-    private suspend fun updateCourse(courseId: String, transform: (Course) -> Course) = db.withTransaction {
-        val current = db.courses().byId(courseId)?.toModel() ?: return@withTransaction false
+    private suspend fun updateCourse(shown: Course, transform: (Course) -> Course) = db.withTransaction {
+        val current = db.courses().byId(shown.id)?.toModel() ?: return@withTransaction false
+        if (current.sourceId != shown.sourceId || current.sourceCourseId != shown.sourceCourseId) return@withTransaction false
         val updated = transform(current)
         if (updated == current) return@withTransaction false
         db.courses().update(updated.copy(updatedAt = Instant.now()).toEntity())

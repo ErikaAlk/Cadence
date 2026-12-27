@@ -17,6 +17,7 @@ import click.erikaalk.cadence.domain.ActiveSessionResolver
 import click.erikaalk.cadence.domain.OverrideConflict
 import click.erikaalk.cadence.domain.OverrideConflicts
 import click.erikaalk.cadence.model.AuthState
+import click.erikaalk.cadence.model.Course
 import click.erikaalk.cadence.model.EffectiveSession
 import click.erikaalk.cadence.model.PeriodDefinition
 import click.erikaalk.cadence.model.PeriodSchedule
@@ -103,10 +104,10 @@ class CadenceGraph(private val app: Application) {
      * 隐藏或恢复一门课。隐藏的课不进小组件和提醒（不变量 6），所以改完要走后处理链（不变量 10）：
      * 恢复之后不重排，这门课接下来的提醒就漏了。
      */
-    fun setCourseHidden(courseId: String, hidden: Boolean) = changeCourse { repository.setHidden(courseId, hidden) }
+    fun setCourseHidden(course: Course, hidden: Boolean) = changeCourse { repository.setHidden(course, hidden) }
 
     /** 小组件和提醒标题使用课程显示名。 */
-    fun setCourseDisplayName(courseId: String, name: String?) = changeCourse { repository.setDisplayName(courseId, name) }
+    fun setCourseDisplayName(course: Course, name: String?) = changeCourse { repository.setDisplayName(course, name) }
 
     /** 改本地覆盖（课程详情）。提醒的标题、小组件上都有教室，课表显示的值一变就要走后处理链。 */
     fun setOverride(sessionId: String, edit: (SessionOverride) -> SessionOverride) =

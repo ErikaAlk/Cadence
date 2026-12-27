@@ -135,8 +135,9 @@ class ExternalEventsTest {
     @Test
     fun `隐藏和颜色对整门课生效，再写也不改回去`() = runTest {
         repo.putExternalEvent(app, "task-1", "晚自习", null, thursday)
-        repo.setHidden(group, true)
-        repo.setColor(group, 5)
+        val shown = course(group)
+        repo.setHidden(shown, true)
+        repo.setColor(shown, 5)
 
         repo.putExternalEvent(app, "task-1", "晚自习", null, thursday)
         repo.putExternalEvent(app, "task-2", "晚自习", null, thursday.copy(week = 8))
@@ -149,7 +150,7 @@ class ExternalEventsTest {
     @Test
     fun `改了名字挪到新名字那门课，新课沿用原来的设置，原来那门空了就删掉`() = runTest {
         repo.putExternalEvent(app, "task-1", "晚自习", null, thursday)
-        val old = externalCourseId(app, "晚自习")
+        val old = course(externalCourseId(app, "晚自习"))
         repo.setHidden(old, true)
         repo.setDisplayName(old, "自习")
         repo.setColor(old, 4)
@@ -175,7 +176,7 @@ class ExternalEventsTest {
         repo.putExternalEvent(app, "task-2", "晚自习", null, thursday.copy(week = 8))
         repo.putExternalEvent(app, "task-3", "答疑", null, thursday.copy(week = 9))
         val answering = externalCourseId(app, "答疑")
-        repo.setColor(answering, 2)
+        repo.setColor(course(answering), 2)
 
         repo.putExternalEvent(app, "task-2", "答疑", null, thursday.copy(week = 8))
 
