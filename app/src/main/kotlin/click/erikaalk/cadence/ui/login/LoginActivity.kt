@@ -149,6 +149,6 @@ internal fun cookieQueryUrls(domains: List<String>, pageUrls: List<String>): Lis
         val host = runCatching { URI(url).host }.getOrNull() ?: return@filter false
         domains.any { host.equals(it, ignoreCase = true) }
     }
-    // 根路径在前、带路径在后：同名 cookie 以更贴近当前页面的那个为准。
-    return (roots + scoped).distinct()
+    // pageUrls 按优先级从高到低传入，后写入的同名 Cookie 生效。
+    return (scoped + roots).distinct().asReversed()
 }

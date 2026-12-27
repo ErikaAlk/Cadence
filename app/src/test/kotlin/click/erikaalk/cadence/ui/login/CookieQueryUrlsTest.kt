@@ -7,6 +7,14 @@ import kotlin.test.assertTrue
 
 class CookieQueryUrlsTest {
 
+    @Test
+    fun `登录完成页的同名会话最后写入`() {
+        val current = "https://a.example.edu/academic/home"
+        val login = "https://a.example.edu/login"
+        val urls = cookieQueryUrls(listOf("a.example.edu"), listOf(current, login))
+        assertEquals(listOf("https://a.example.edu", login, current), urls)
+    }
+
     /**
      * 这条盯的是真实 bug：教务的 JSESSIONID 是 `Path=/academic`，
      * 只查 `https://jwk.lzu.edu.cn` 拿不到，登录成功也存不下会话。
