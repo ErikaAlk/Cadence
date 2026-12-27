@@ -499,7 +499,11 @@ class LzuScheduleParserTest {
         val split = html.replace("课程名称：大学物理", "课程名称：<br>大学物理")
             .replace("课名:《周易》;2", "课名:<br>《周易》;2")
         assertEquals(courses, parsed(split))
-        for (next in listOf("1-16周", "周次：1、3、5", "教室：A101", "课名：其他课程")) {
+        for (title in listOf("实验室安全教育", "实验室安全教育；2")) {
+            val safety = split.replace("大学物理", title)
+            assertEquals(physics, parsed(safety).single { it.officialName == "实验室安全教育" }.sessions.single())
+        }
+        for (next in listOf("1-16周", "周次：1、3、5", "教室：A101", "课名：其他课程", "A101", "天山堂C102")) {
             val missing = html.replace("课名:《周易》;2", "课名：<br>$next")
             assertTrue(next, LzuScheduleParser.parse(missing) is LzuScheduleParser.Outcome.NotASchedule)
         }

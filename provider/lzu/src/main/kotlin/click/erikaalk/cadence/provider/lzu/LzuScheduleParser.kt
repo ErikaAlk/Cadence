@@ -687,7 +687,8 @@ object LzuScheduleParser {
             isWeeks(line) || isWeekRange(line) || isNoise(line)
         ) return false
         return when {
-            title -> !isLocation(line)
+            // 明确标注课名时，“实验室安全教育”等标题也可能包含地点词。
+            title -> cleanName(line).let { !isLocation(it) || !NUMBER.containsMatchIn(it) }
             field.endsWith("教师") -> isTeacher(line)
             else -> isLocation(line) || line.equals("null", ignoreCase = true)
         }
