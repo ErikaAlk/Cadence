@@ -829,7 +829,9 @@ class RemoteScheduleWriterTest {
         sync(monday.copy(location = "天山堂B201"))
         assertEquals(1, pending().size)
 
-        repo.useRemote(pending().single())
+        val choice = pending().single()
+        assertEquals(true, repo.useRemote(choice))
+        assertEquals(false, repo.useRemote(choice))
 
         assertNull(override(id))
         assertEquals("天山堂B201", shownLocation())
@@ -880,7 +882,7 @@ class RemoteScheduleWriterTest {
         repo.keepOverride(stale)
         assertEquals("C303", pending().singleOrNull()?.remote)
         repo.setOverride(override(id)!!.copy(location = "D404"))
-        repo.useRemote(stale)
+        assertEquals(false, repo.useRemote(stale))
         assertEquals("D404", shownLocation())
     }
 
@@ -895,7 +897,7 @@ class RemoteScheduleWriterTest {
         assertNull(db.sessions().byId(id))
         assertEquals(emptyList(), pending())
         repo.keepOverride(stale)
-        repo.useRemote(stale)
+        assertEquals(false, repo.useRemote(stale))
         repo.setOverride(SessionOverride(id, location = "A101"))
         assertNull(override(id))
     }

@@ -207,11 +207,13 @@ class ScheduleRepository(
         conflict: OverrideConflict,
         decide: (SessionOverride, CourseSession) -> SessionOverride,
     ) = db.withTransaction {
-        val remote = db.sessions().byId(conflict.sessionId)?.toModel() ?: return@withTransaction
-        val current = db.overrides().bySession(remote.id)?.toModel() ?: return@withTransaction
-        val course = db.courses().byId(remote.courseId)?.toModel() ?: return@withTransaction
+        val remote = db.sessions().byId(conflict.sessionId)?.toModel() ?: return@withTransaction false
+        val current = db.overrides().bySession(remote.id)?.toModel() ?: return@withTransaction false
+        val course = db.courses().byId(remote.courseId)?.toModel() ?: return@withTransaction false
         val session = EffectiveSession(remote, course, current)
-        if (conflict in OverrideConflicts.pending(listOf(session))) writeOverride(decide(current, remote))
+        if (conflict !in OverrideConflicts.pending(listOf(session))) return@withTransaction false
+        writeOverride(decide(current, remote))
+        true
     }
 
     private suspend fun writeOverride(override: SessionOverride) {

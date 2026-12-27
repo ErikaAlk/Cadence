@@ -117,8 +117,11 @@ class CadenceGraph(private val app: Application) {
     fun clearOverride(sessionId: String) = changeSchedule { repository.clearOverride(sessionId) }
 
     /** 覆盖冲突里选“用教务的”：清掉那一项覆盖，课表改按教务的值显示，走后处理链。 */
-    fun useRemoteValue(conflict: OverrideConflict) =
-        changeSchedule { repository.useRemote(conflict) }
+    fun useRemoteValue(conflict: OverrideConflict) {
+        scope.launch {
+            if (repository.useRemote(conflict)) postCommit.onScheduleChanged()
+        }
+    }
 
     /** 覆盖冲突里选“保留我的”：只记下教务现在的值，课表显示的不变，不用重排提醒。 */
     fun keepOverrideValue(conflict: OverrideConflict) {
