@@ -697,7 +697,9 @@ class RemoteScheduleWriterTest {
         val output = java.io.StringWriter()
         backup.exportTo(output)
         backup.prepareImport(output.toString().reader()).use { backup.restore(it) }
+        val releasedBeforeSync = kotlinx.coroutines.withTimeoutOrNull(1_000) { sharing.join() }
         pending.complete(SyncOutcome.ScheduleRestored)
+        assertNotNull(releasedBeforeSync)
         assertNull(sharing.await())
         assertNull(requests.forForegroundSharing(repo, opened) { 0L })
         assertNotNull(requests.forForegroundSharing(repo, repo.restoreRevision) { 0L })

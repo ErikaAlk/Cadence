@@ -20,6 +20,7 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.async
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
 import java.time.Duration
 import java.time.Instant
@@ -67,17 +68,25 @@ internal class ScheduleRequests(private val scope: CoroutineScope) {
 
     suspend fun forForegroundSharing(repo: ScheduleRepository, openedAt: Long, revision: (String) -> Long): Schedule? {
         val restored = repo.restoreSignal(openedAt) ?: return null
-        awaitCurrent(openedAt, revision)
+        for (task in currentTasks(openedAt, revision)) {
+            select<Unit> {
+                restored.onAwait { }
+                task.onAwait { }
+            }
+            if (restored.isCompleted) return null
+        }
         if (restored.isCompleted) return null
         // 读事务也可能排在恢复事务之后，返回前再次核对。
         return repo.currentSchedule().takeUnless { restored.isCompleted }
     }
 
-    suspend fun awaitCurrent(restoreRevision: Long, revision: (String) -> Long) {
-        val active = synchronized(tasks) {
+    private fun currentTasks(restoreRevision: Long, revision: (String) -> Long) =
+        synchronized(tasks) {
             tasks.filterKeys { it.restoreRevision == restoreRevision && it.revision == revision(it.source) }.values
         }
-        active.forEach { it.await() }
+
+    suspend fun awaitCurrent(restoreRevision: Long, revision: (String) -> Long) {
+        currentTasks(restoreRevision, revision).forEach { it.await() }
     }
 
     fun progress(source: String, revision: Long, restoreRevision: Long, value: ScheduleProgress) {
