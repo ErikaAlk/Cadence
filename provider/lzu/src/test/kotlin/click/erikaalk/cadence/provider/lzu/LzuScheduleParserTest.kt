@@ -44,8 +44,11 @@ class LzuScheduleParserTest {
     }
 
     @Test
-    fun `整行只有节次且缺少所有星期时保留原课表`() {
-        for (label in listOf("第5-6节", "第五节 14:00-14:45", "5-6")) {
+    fun `整行合并导致节次或课程缺少星期时保留原课表`() {
+        for (label in listOf(
+            "第5-6节", "第五节 14:00-14:45", "5-6",
+            "第5-6节<br>工程制图<br>1-8周", "《工程制图》<br>第1-8周",
+        )) {
             val damaged = gridHtml.replace("</table>", "<tr><td colspan='8'>$label</td></tr></table>")
             assertTrue(label, LzuScheduleParser.parse(damaged) is LzuScheduleParser.Outcome.NotASchedule)
         }

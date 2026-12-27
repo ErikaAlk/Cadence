@@ -436,6 +436,11 @@ object LzuScheduleParser {
         }
     }
 
+    private fun isPeriodLabel(text: String): Boolean {
+        val label = text.replace(CLOCK_SPAN, " ").trim()
+        return PERIOD_TOKEN.matches(label) || PERIOD_RANGE.matches(label.removePrefix("第").trimStart())
+    }
+
     /**
      * 按 rowspan 还原成虚拟网格。occupied[列] = 还要被上面那个格子占几行，
      * 否则跨小节的课会把它右边的列整体错位一格。
@@ -455,8 +460,11 @@ object LzuScheduleParser {
             if (cells.isEmpty() || fullRow != null) {
                 if (occupied.values.any { it > 0 }) return null
                 if (fullRow != null) {
-                    val label = fullRow.text().replace(CLOCK_SPAN, " ").trim()
-                    if (PERIOD_TOKEN.matches(label) || PERIOD_RANGE.matches(label.removePrefix("第").trimStart())) return null
+                    if (isPeriodLabel(fullRow.text())) return null
+                    for (lines in cellGroups(fullRow)) {
+                        if (isPeriodLabel(lines.first())) return null
+                        if (lines.any(COURSE_TITLE::matches) && lines.any(::isWeeks)) return null
+                    }
                 }
                 continue
             }
