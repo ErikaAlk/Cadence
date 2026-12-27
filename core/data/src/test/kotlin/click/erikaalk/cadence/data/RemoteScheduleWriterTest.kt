@@ -34,6 +34,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import click.erikaalk.cadence.provider.ProviderRegistry
+import click.erikaalk.cadence.provider.ProviderSession
 import click.erikaalk.cadence.provider.ProviderResult
 import click.erikaalk.cadence.provider.ProviderError
 import kotlinx.coroutines.coroutineScope
@@ -282,6 +283,15 @@ class RemoteScheduleWriterTest {
             repo.addManualCourse("实验", sessions = listOf(draft.copy(weeks = WeekSet.EMPTY)))
         }
         assertEquals(1, repo.coursesWithSessions().size)
+    }
+
+    @Test
+    fun `登录代次未变但会话已清除时拒绝旧教务响应`() = runTest {
+        val accounts = SchoolAccounts(ProviderRegistry(emptyList()), AuthStore(ApplicationProvider.getApplicationContext()), repo)
+        val access = SchoolAccounts.Access(ProviderSession(mapOf("session" to "previous")), accounts.revision("school"))
+        accounts.withSourceLock("school") {
+            assertEquals(false, accounts.canApplySchedule("school", access))
+        }
     }
 
     @Test

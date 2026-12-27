@@ -43,6 +43,7 @@ sealed interface SyncOutcome {
     /** 会话失效。**不要重试**，等用户重新登录。 */
     data object AuthExpired : SyncOutcome
     data object NotConnected : SyncOutcome
+    data object SessionChanged : SyncOutcome
     data class Failed(val error: ProviderError) : SyncOutcome
 }
 
@@ -122,7 +123,7 @@ class SyncCoordinator(
         if (automatic && !source.shouldSyncOnOpen()) return null
         val provider = registry[source.providerId] ?: return SyncOutcome.NotConnected
         val authentication = accounts.access(sourceId, fresh = true, expectedRevision = revision)
-        if (accounts.revision(sourceId) != revision) return SyncOutcome.NotConnected
+        if (accounts.revision(sourceId) != revision) return SyncOutcome.SessionChanged
         if (authentication is ProviderResult.Failure) return when (authentication.error) {
             ProviderError.AuthExpired -> SyncOutcome.AuthExpired
             else -> SyncOutcome.Failed(authentication.error)
@@ -133,7 +134,7 @@ class SyncCoordinator(
         var refreshed: click.erikaalk.cadence.provider.ProviderSession? = null
         val fetched = provider.fetchSchedule(access.session) { refreshed = it }
         return accounts.withSourceLock(sourceId) {
-            if (!accounts.isCurrent(sourceId, access)) return@withSourceLock SyncOutcome.NotConnected
+            if (!accounts.canApplySchedule(sourceId, access)) return@withSourceLock SyncOutcome.SessionChanged
             refreshed?.let { authStore.save(sourceId, it) }
             if (fetched is ProviderResult.Failure) {
                 return@withSourceLock when (fetched.error) {

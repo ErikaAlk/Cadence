@@ -47,6 +47,10 @@ class SchoolAccounts(
     /** 必须持有来源锁。 */
     internal fun isCurrent(sourceId: String, access: Access) = access.revision == (revisions[sourceId] ?: 0)
 
+    /** 持有来源锁时检查。校园卡重新认证可能在同一账号下换发会话。 */
+    internal fun canApplySchedule(sourceId: String, access: Access) =
+        isCurrent(sourceId, access) && authStore.load(sourceId) == access.session
+
     private suspend fun clearCached(sourceId: String) {
         withContext(Dispatchers.IO) { authStore.clearDiagnosticPage() }
         revisions[sourceId] = (revisions[sourceId] ?: 0) + 1
@@ -281,7 +285,7 @@ class SchoolAccounts(
             onDiagnosticPage = if (onDiagnosticPage == null) null else { html -> page = html },
         ) { refreshed = it }
         withSourceLock(sourceId) {
-            if (!isCurrent(sourceId, access)) ProviderResult.Failure(ProviderError.AuthExpired)
+            if (!canApplySchedule(sourceId, access)) ProviderResult.Failure(ProviderError.Unknown("登录状态已变更，请重新诊断"))
             else {
                 refreshed?.let { authStore.save(sourceId, it) }
                 page?.let { onDiagnosticPage?.invoke(it) }

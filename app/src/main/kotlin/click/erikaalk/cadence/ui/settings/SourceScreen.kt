@@ -206,6 +206,7 @@ private fun describe(outcome: SyncOutcome): String = when (outcome) {
     }
     SyncOutcome.AuthExpired -> "登录已失效，请重新登录"
     SyncOutcome.NotConnected -> "未登录"
+    SyncOutcome.SessionChanged -> "登录状态已变更，本次同步已停止"
     is SyncOutcome.Failed -> when (val error = outcome.error) {
         is ProviderError.ParseFailed -> "${error.detail}。本地课表没有改动"
         is ProviderError.Network -> "无法连接学校，请检查网络。本地课表没有改动"
