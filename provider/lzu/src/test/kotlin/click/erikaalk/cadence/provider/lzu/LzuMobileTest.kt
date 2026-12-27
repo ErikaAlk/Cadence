@@ -253,6 +253,23 @@ class LzuMobileTest {
         assertEquals(1..3, extended.getValue(WeekSet.of(2)).let { it.startPeriod..it.endPeriod })
     }
 
+    @Test fun `保留上午的个人修改时下午的重叠课时仍可合并`() {
+        val rows = listOf(
+            "11000000000000" to "1,2", "01100000000000" to "2",
+            "00000011000000" to "1,2", "00000001100000" to "2",
+        ).map { (mask, weeks) ->
+            Json.parseToJsonElement("""{"kcmc":"通信原理","jc":"$mask","skxql":2,"week":"$weeks"}""").jsonObject
+        }
+        val semester = LzuMobile.SemesterRows()
+        assertIs<ProviderResult.Success<Unit>>(semester.append(rows))
+        val sessions = semester.finish().value.courses.single().sessions
+        assertEquals(4, sessions.size)
+        for (session in sessions) {
+            val expected = if (session.startPeriod == 1) setOf(1, 2) else setOf(5, 6)
+            assertEquals(expected, session.beforeWeekMerge.map { it.startPeriod }.toSet())
+        }
+    }
+
     @Test fun `同一教学安排的多条记录重叠时合并为完整时段`() {
         val rows = listOf("11100000000000", "00110000000000", "01000000000000").map { mask ->
             Json.parseToJsonElement("""{"kcmc":"通信原理","jc":"$mask","skxql":2,"week":"1,3"}""").jsonObject

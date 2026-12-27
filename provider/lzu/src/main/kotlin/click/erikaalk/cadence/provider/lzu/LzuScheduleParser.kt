@@ -115,8 +115,7 @@ object LzuScheduleParser {
         if (sessions.size < 2) return sessions
         val groups = sessions.groupBy { Triple(it.dayOfWeek, it.teacher, it.location) }
         val replacements = mutableMapOf<NormalizedSession, List<NormalizedSession>>()
-        for (group in groups.values) {
-            if (group.size < 2) continue
+        for (group in groups.values.flatMap(::continuousBlocks)) {
             val occupied = mutableMapOf<Int, WeekSet>()
             val overlaps = group.any { session ->
                 (session.startPeriod..session.endPeriod).any { period ->
@@ -128,7 +127,7 @@ object LzuScheduleParser {
             if (!overlaps) continue
             // 只有发生交叠的组需要逐周处理，避免把某周多出的一节扩展到整个学期。
             val byWeek = sortedMapOf<Int, MutableList<NormalizedSession>>()
-            for (session in group.sortedBy { it.startPeriod }) {
+            for (session in group) {
                 for (week in session.weeks.toList()) {
                     byWeek.getOrPut(week) { mutableListOf() } += session.copy(weeks = WeekSet.of(week))
                 }
@@ -140,6 +139,25 @@ object LzuScheduleParser {
             }
         }
         return if (replacements.isEmpty()) sessions else sessions.flatMap { replacements[it] ?: listOf(it) }
+    }
+
+    // 独立时段分别保留原排课，恢复某一段的个人修改时只拆分它所在的连排。
+    private fun continuousBlocks(sessions: List<NormalizedSession>): List<List<NormalizedSession>> {
+        if (sessions.size < 2) return emptyList()
+        val sorted = sessions.sortedBy { it.startPeriod }
+        val blocks = mutableListOf<List<NormalizedSession>>()
+        var start = 0
+        var endPeriod = sorted.first().endPeriod
+        for (index in 1 until sorted.size) {
+            val session = sorted[index]
+            if (session.startPeriod > endPeriod + 1) {
+                if (index - start > 1) blocks += sorted.subList(start, index).toList()
+                start = index
+            }
+            endPeriod = maxOf(endPeriod, session.endPeriod)
+        }
+        if (sorted.size - start > 1) blocks += sorted.drop(start)
+        return blocks
     }
 
     private fun mergeSameSlot(sessions: List<NormalizedSession>): List<NormalizedSession> {
