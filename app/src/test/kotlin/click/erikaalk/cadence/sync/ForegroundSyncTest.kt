@@ -1,12 +1,32 @@
 package click.erikaalk.cadence.sync
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
 class ForegroundSyncTest {
+    @Test fun `频繁返回前台时最多保留一项等待任务`() = runBlocking {
+        val requests = ForegroundRequests()
+        val started = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val opened = mutableListOf<Long>()
+        coroutineScope {
+            requests.submit(this, 0) {
+                started.complete(Unit)
+                release.await()
+                opened += it
+            }
+            started.await()
+            repeat(100) { index -> requests.submit(this, index + 1L) { opened += it } }
+            assertEquals(2, coroutineContext.job.children.count())
+            release.complete(Unit)
+        }
+        assertEquals(listOf(0L, 100L), opened)
+    }
+
     @Test fun `保活尚未完成时课表可以开始同步`() = runBlocking {
         val registering = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()

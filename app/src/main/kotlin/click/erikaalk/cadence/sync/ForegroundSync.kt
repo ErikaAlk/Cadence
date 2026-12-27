@@ -10,17 +10,30 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.CoroutineStart
 
 /** 保留正在执行的一轮和最新请求，避免遗漏登录返回时的同步。 */
 internal class ForegroundRequests {
-    private val pending = AtomicReference<(suspend () -> Unit)?>(null)
+    private var pending: (suspend () -> Unit)? = null
+    private var queued: Job? = null
     private val mutex = Mutex()
 
     fun submit(scope: CoroutineScope, restoreRevision: Long, sync: suspend (Long) -> Unit) {
-        pending.set { sync(restoreRevision) }
-        scope.launch {
-            mutex.withLock { pending.getAndSet(null)?.invoke() }
+        synchronized(this) {
+            pending = { sync(restoreRevision) }
+            if (queued?.isActive == true) return
+            val task = scope.launch(start = CoroutineStart.LAZY) {
+                mutex.withLock {
+                    val next = synchronized(this@ForegroundRequests) {
+                        queued = null
+                        checkNotNull(pending).also { pending = null }
+                    }
+                    next()
+                }
+            }
+            queued = task
+            task.start()
         }
     }
 }
