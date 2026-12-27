@@ -325,9 +325,11 @@ object DiffEngine {
         val parts = group.toMutableList()
         for (weeks in ranges) {
             val covered = parts.filter { (it.weeks intersect weeks).isNotEmpty }
-            if (covered.size < 2 || covered.fold(WeekSet.EMPTY) { total, part -> total + part.weeks } != weeks) continue
+            if (covered.size < 2) continue
+            val retained = covered.fold(WeekSet.EMPTY) { total, part -> total + part.weeks }
+            if ((retained - weeks).isNotEmpty) continue
             parts.removeAll(covered.toSet())
-            parts += first.copy(weeks = weeks)
+            parts += first.copy(weeks = retained)
         }
         return parts
     }
