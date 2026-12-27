@@ -79,6 +79,15 @@ class TimetableUrlsTest {
     }
 
     @Test
+    fun `课表链接中的数字实体不会截断学期参数`() {
+        for (separator in listOf("&#38;", "&#x26;", "&amp;", "&AMP;")) {
+            val html = """<a href="showTimetable.do?id=1${separator}termid=2">课表</a>"""
+            assertEquals(listOf(LzuEndpoints.BASE + LzuEndpoints.TIMETABLE_PATH + "?id=1&termid=2"),
+                timetableUrlsIn(html, base).sameSite())
+        }
+    }
+
+    @Test
     fun `长脚本后仍可找到相对课表链接`() {
         val script = "x".repeat(32_768)
         val html = """<script>const data="$script";window.open("../showTimetable.do?id=2")</script>"""

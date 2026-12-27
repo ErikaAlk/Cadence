@@ -18,6 +18,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
+import org.jsoup.parser.Parser
 
 /**
  * 兰州大学。v1 唯一的学校实现。
@@ -227,7 +228,7 @@ internal fun timetableUrlsIn(html: String, baseUrl: String): List<String> {
     if ("showTimetable.do?" !in html) return emptyList()
     val base = baseUrl.toHttpUrlOrNull() ?: return emptyList()
     return TIMETABLE_RE.findAll(html)
-        .map { it.groupValues[1].replace("&amp;", "&") }
+        .map { Parser.unescapeEntities(it.groupValues[1], true) }
         .mapNotNull { base.resolve(it)?.toString() }
         .distinct()
         .toList()
