@@ -43,6 +43,23 @@ class AuthRedirectTest {
     }
 
     @Test
+    fun `网页只在页面头部声明编码时保留中文课表和原始页面`() {
+        val http = LzuHttp()
+        val plain = "text/html".toMediaType()
+        for (meta in listOf(
+            """<meta charset="UTF-8">""",
+            """<META HTTP-EQUIV="Content-Type" CONTENT="text/html; charset=utf-8">""",
+        )) {
+            val html = """<head>$meta</head><a href="/academic/current.do">本学期课表</a>"""
+            assertEquals(html, http.decodePage(html.toByteArray().toResponseBody(plain)))
+            val gbk = "text/html; charset=GBK".toMediaType()
+            assertEquals(html, http.decodePage(html.toByteArray(charset("GBK")).toResponseBody(gbk)))
+        }
+        val commented = """<!-- <meta charset="utf-8"> --><title>个人课表</title>"""
+        assertEquals(commented, http.decodePage(commented.toByteArray(charset("GBK")).toResponseBody(plain)))
+    }
+
+    @Test
     fun `网页编码参数支持大小写引号及其他参数`() {
         val http = LzuHttp()
         val title = "高等数学（2）"

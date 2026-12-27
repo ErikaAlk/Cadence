@@ -13,10 +13,12 @@ import okhttp3.Cookie
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.ResponseBody
 import okhttp3.ResponseBody.Companion.asResponseBody
+import org.jsoup.Jsoup
 import retrofit2.Call
 import retrofit2.Callback
 import retrofit2.Converter
@@ -155,15 +157,28 @@ class LzuHttp(client: OkHttpClient = defaultClient()) {
 
     private fun brief(url: HttpUrl): String = url.host + url.diagnosticPath()
 
-    /** OkHttp 先识别正文的字节顺序标记。没有声明编码时使用学校默认的 GBK。 */
-    internal fun decodePage(body: ResponseBody): String {
+    /** 保留原始 HTML 供诊断，OkHttp 读取正文时优先识别字节顺序标记。 */
+    internal fun decodePage(body: ResponseBody): String = body.use {
         if (body.contentType()?.charset() != null) return body.string()
-        return body.source().asResponseBody(DEFAULT_HTML, body.contentLength()).string()
+        val prefix = body.source().peek().use { peek ->
+            peek.request(HTML_HEAD_BYTES)
+            peek.readUtf8(minOf(peek.buffer.size, HTML_HEAD_BYTES))
+        }
+        val type = if (prefix.contains("<meta", ignoreCase = true)) {
+            Jsoup.parse(prefix).head().select("meta[charset], meta[http-equiv=content-type]")
+                .firstNotNullOfOrNull { meta ->
+                    val content = if (meta.hasAttr("charset")) "text/html; charset=" + meta.attr("charset").trim()
+                        else meta.attr("content")
+                    content.toMediaTypeOrNull()?.takeIf { it.charset() != null }
+                }
+        } else null
+        body.source().asResponseBody(type ?: DEFAULT_HTML, body.contentLength()).string()
     }
 
     companion object {
         private const val TAG = "LzuHttp"
         private const val MAX_REDIRECTS = 5
+        private const val HTML_HEAD_BYTES = 1024L
         private val DEFAULT_HTML = "text/html; charset=GBK".toMediaType()
         private const val USER_AGENT =
             "Mozilla/5.0 (Linux; Android 16) AppleWebKit/537.36 (KHTML, like Gecko) " +
