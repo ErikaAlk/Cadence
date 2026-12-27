@@ -479,7 +479,11 @@ object LzuScheduleParser {
         val even = text.contains('双')
         // 只把数字和范围挑出来。别走"逐个删修饰词"那条路：「4-19周全周」删完剩
         // 「4-19全」，WeekSet.parse 整串匹配不上，会静默退化成默认的 1-16 周。
-        val ranges = text.replace(PAREN_GROUP, "").replace(WEEK_RANGE_SEPARATOR, "-")
+        val ranges = text.replace(PAREN_GROUP) { match ->
+            val content = match.value.drop(1).dropLast(1)
+            val hasRange = WEEK_RANGE_SEPARATOR.containsMatchIn(content)
+            if (WEEK_EXPRESSION.matches(content) && ('周' in content || hasRange)) content else ""
+        }.replace(WEEK_RANGE_SEPARATOR, "-")
         val tokens = WEEK_TOKEN.findAll(ranges)
             .map { it.value }
             .toList()
@@ -509,6 +513,7 @@ object LzuScheduleParser {
     private val PERIOD_RANGE = Regex("""($PERIOD_NUMBER)(?:\s*节?\s*[-–—－~～至]\s*第?($PERIOD_NUMBER))?""")
     private val WEEK_RANGE_SEPARATOR = Regex("""(?<=\d)\s*周?\s*[-–—－~～至]\s*第?\s*(?=\d)""")
     private val WEEK_TOKEN = Regex("""\d+(?:-\d+)?""")
+    private val WEEK_EXPRESSION = Regex("""[\d\s第周单双全至,，、;；–—－~～-]+""")
     private val NOISE = Regex("^\\S{0,6}学时$")
     private val PAREN_GROUP = Regex("[（(][^）)]*[）)]")
     // 不要往里加「体育」这种既是地点又是课名的词：「体育选修」会被当成教室，

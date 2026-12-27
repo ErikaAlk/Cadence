@@ -94,6 +94,19 @@ class LzuScheduleParserTest {
         }
     }
 
+    @Test fun `括号内的周次范围参与排课且不混入学时`() {
+        for ((text, expected) in listOf(
+            "单周（1-5周）" to "1,3,5",
+            "双周(6-10)" to "6,8,10",
+            "（第3周至第5周）" to "3-5",
+            "第9周（2学时）" to "9",
+            "第9周（2）" to "9",
+        )) {
+            val course = parsed(gridHtml.replaceFirst("1-16周", text)).single { it.officialName.startsWith("高等数学") }
+            assertEquals(text, WeekSet.parse(expected), course.sessions.single().weeks)
+        }
+    }
+
     @Test fun `同一行各段周次分别应用单双周`() {
         for ((text, expected) in listOf(
             "1-5周单周，6-10周双周" to "1,3,5,6,8,10",
