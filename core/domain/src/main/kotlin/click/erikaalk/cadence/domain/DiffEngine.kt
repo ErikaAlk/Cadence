@@ -290,18 +290,22 @@ object DiffEngine {
                 return
             }
             // 有些来源会在每门课程内重新编号，只有能唯一确定班次的整组排课编号才可单独使用。
+            var remainingPairs = minOf(left.size, right.size)
             fun <K> reserve(
                 localKey: (CourseWithSessions) -> K?,
                 remoteKey: (NormalizedCourse) -> K?,
                 unique: Boolean = false,
             ) {
+                if (remainingPairs == 0) return
                 val available = left.filterNot { used[it] }.groupBy { localKey(local[it]) }
-                if (available.isEmpty()) return
                 val pending = right.filter { matches[it] == null }.groupBy { remoteKey(remote[it]) }
                 for ((key, incoming) in pending) {
                     val existing = available[key ?: continue] ?: continue
                     if (unique && (existing.size != 1 || incoming.size != 1)) continue
-                    for (i in 0 until minOf(existing.size, incoming.size)) take(existing[i], incoming[i])
+                    val count = minOf(existing.size, incoming.size)
+                    for (i in 0 until count) take(existing[i], incoming[i])
+                    remainingPairs -= count
+                    if (remainingPairs == 0) return
                 }
             }
             fun ids(values: List<String?>) = values.takeIf { list ->
@@ -329,6 +333,7 @@ object DiffEngine {
             layout(uniqueDetail = true) { it.copy(location = "") }
             layout(uniqueDetail = true) { it.copy(teacher = "") }
             layout { it.copy(teacher = "", location = "") }
+            if (remainingPairs == 0) return
             val remaining = left.asSequence().filterNot { used[it] }.iterator()
             for (ri in right) {
                 if (!remaining.hasNext()) break
