@@ -136,7 +136,9 @@ class SyncCoordinator(
 
         // 服务端中途换会话时把新的存回去，否则下次同步还拿着作废的那个
         var refreshed: click.erikaalk.cadence.provider.ProviderSession? = null
-        val fetched = provider.fetchSchedule(access.session) { refreshed = it }
+        val fetched = accounts.readSchedule(sourceId, revision) {
+            provider.fetchSchedule(access.session) { refreshed = it }
+        } ?: return SyncOutcome.SessionChanged
         return accounts.withSourceLock(sourceId) {
             if (!accounts.canApplySchedule(sourceId, access)) return@withSourceLock SyncOutcome.SessionChanged
             refreshed?.let { authStore.save(sourceId, it) }

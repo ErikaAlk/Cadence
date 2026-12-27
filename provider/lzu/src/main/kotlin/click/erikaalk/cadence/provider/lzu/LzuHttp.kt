@@ -4,6 +4,8 @@ import click.erikaalk.cadence.provider.ProviderError
 import click.erikaalk.cadence.provider.ProviderLog
 import click.erikaalk.cadence.provider.ProviderResult
 import click.erikaalk.cadence.provider.ProviderSession
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import okhttp3.HttpUrl
 import okhttp3.Cookie
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -33,11 +35,12 @@ class LzuHttp(client: OkHttpClient = defaultClient()) {
      * cookie 罐由调用方持有并跨请求复用——**一次抓取要走好几页**，
      * 每页都从原始会话重新开始的话，中途换发的会话下一页就丢了。
      */
-    fun get(url: String, jar: SessionJar): ProviderResult<Page> {
+    suspend fun get(url: String, jar: SessionJar): ProviderResult<Page> {
         var current = url.toHttpUrlOrNull()
             ?: return ProviderResult.Failure(ProviderError.Unknown("URL 不合法"))
         var hops = 0
         while (hops <= MAX_REDIRECTS) {
+            currentCoroutineContext().ensureActive()
             if (!current.isAcademicOrigin()) {
                 return ProviderResult.Failure(ProviderError.ParseFailed("教务页面地址不属于学校教务系统"))
             }

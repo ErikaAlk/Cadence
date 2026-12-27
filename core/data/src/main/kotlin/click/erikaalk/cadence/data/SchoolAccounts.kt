@@ -3,6 +3,10 @@ package click.erikaalk.cadence.data
 import click.erikaalk.cadence.model.AuthState
 import click.erikaalk.cadence.provider.*
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
@@ -18,6 +22,7 @@ class SchoolAccounts(
     private val locks = ConcurrentHashMap<String, Mutex>()
     private val syncLocks = ConcurrentHashMap<String, Mutex>()
     private val revisions = ConcurrentHashMap<String, Long>()
+    private val accountChanges = ConcurrentHashMap<String, CompletableDeferred<Unit>>()
     private val walletCache = ConcurrentHashMap<String, CampusWalletSnapshot>()
 
     suspend fun <T> withSourceLock(sourceId: String, block: suspend () -> T): T =
@@ -29,6 +34,24 @@ class SchoolAccounts(
     internal class Access(val session: ProviderSession, val revision: Long)
 
     internal fun revision(sourceId: String): Long = revisions[sourceId] ?: 0
+
+    /** 只取消旧账号的网络读取，保留外层同步任务以便继续处理其他来源。 */
+    internal suspend fun <T : Any> readSchedule(sourceId: String, expected: Long, read: suspend () -> T): T? {
+        val changed = withSourceLock(sourceId) {
+            if (revision(sourceId) != expected) null
+            else accountChanges.computeIfAbsent(sourceId) { CompletableDeferred() }
+        } ?: return null
+        return coroutineScope {
+            val request = async { read() }
+            select {
+                changed.onAwait {
+                    request.cancel()
+                    null
+                }
+                request.onAwait { it }
+            }
+        }
+    }
 
     internal suspend fun access(
         sourceId: String,
@@ -54,6 +77,7 @@ class SchoolAccounts(
     private suspend fun clearCached(sourceId: String) {
         withContext(Dispatchers.IO) { authStore.clearDiagnosticPage() }
         revisions[sourceId] = (revisions[sourceId] ?: 0) + 1
+        accountChanges.remove(sourceId)?.complete(Unit)
         walletCache.remove(sourceId)
         registry[sourceId]?.campusCard?.clearSession()
     }
@@ -280,10 +304,12 @@ class SchoolAccounts(
         val access = (authentication as ProviderResult.Success).value
         var refreshed: ProviderSession? = null
         var page: String? = null
-        val result = checkNotNull(registry[sourceId]).fetchSchedule(
-            access.session,
-            onDiagnosticPage = if (onDiagnosticPage == null) null else { html -> page = html },
-        ) { refreshed = it }
+        val result = readSchedule(sourceId, access.revision) {
+            checkNotNull(registry[sourceId]).fetchSchedule(
+                access.session,
+                onDiagnosticPage = if (onDiagnosticPage == null) null else { html -> page = html },
+            ) { refreshed = it }
+        } ?: return@withSyncLock ProviderResult.Failure(ProviderError.Unknown("登录状态已变更，请重新诊断"))
         withSourceLock(sourceId) {
             if (!canApplySchedule(sourceId, access)) ProviderResult.Failure(ProviderError.Unknown("登录状态已变更，请重新诊断"))
             else {

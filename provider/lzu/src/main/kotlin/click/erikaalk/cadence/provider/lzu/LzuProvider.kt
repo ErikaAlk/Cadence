@@ -110,7 +110,7 @@ class LzuProvider(
      *
      * 总请求数有上限（[MAX_PAGES]）：找不到就算了，别把学校刷一遍。
      */
-    private fun locateSchedulePage(jar: SessionJar): ProviderResult<SchedulePage> {
+    private suspend fun locateSchedulePage(jar: SessionJar): ProviderResult<SchedulePage> {
         val visited = mutableSetOf<String>()
         // 三档，越像课表越先请求：课表地址 → 菜单里含「课表」的链接 → frame 之类的结构页
         val timetable = ArrayDeque<String>()

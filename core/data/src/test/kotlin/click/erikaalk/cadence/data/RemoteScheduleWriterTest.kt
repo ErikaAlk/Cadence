@@ -32,6 +32,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import click.erikaalk.cadence.provider.ProviderRegistry
 import click.erikaalk.cadence.provider.ProviderSession
@@ -283,6 +284,29 @@ class RemoteScheduleWriterTest {
             repo.addManualCourse("实验", sessions = listOf(draft.copy(weeks = WeekSet.EMPTY)))
         }
         assertEquals(1, repo.coursesWithSessions().size)
+    }
+
+    @Test
+    fun `退出只停止本账号正在执行的教务读取`() = runTest {
+        val accounts = SchoolAccounts(ProviderRegistry(emptyList()), AuthStore(ApplicationProvider.getApplicationContext()), repo)
+        val started = CompletableDeferred<Unit>()
+        val pending = CompletableDeferred<Int>()
+        val reading = async {
+            accounts.withSyncLock("school") {
+                accounts.readSchedule("school", 0) {
+                    started.complete(Unit)
+                    pending.await()
+                }
+            }
+        }
+        started.await()
+        accounts.logout("other")
+        assertEquals(false, reading.isCompleted)
+        accounts.logout("school")
+        pending.complete(1)
+        assertNull(reading.await())
+        assertNull(accounts.readSchedule("school", 0) { pending.await() })
+        assertEquals(1, accounts.readSchedule("school", accounts.revision("school")) { pending.await() })
     }
 
     @Test
