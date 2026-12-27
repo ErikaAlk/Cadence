@@ -194,7 +194,6 @@ class LzuMobile : AccountAdapter {
                 if (mask[4] != '0' || mask[5] != '0') return mobileParseFailure("课表包含尚未配置作息的中午课程")
                 val periods = mask.indices.filter { mask[it] == '1' }.map { if (it < 4) it + 1 else it - 1 }
                 if (periods.isEmpty()) return mobileParseFailure("课程没有上课节次")
-                if (periods.last() - periods.first() + 1 != periods.size) return mobileParseFailure("课程节次不连续")
                 val weekText = row.nonBlankText("week") ?: return mobileParseFailure("课程周次为空")
                 val weeks = mutableListOf<Int>()
                 for (part in weekText.split(',')) {
@@ -205,9 +204,17 @@ class LzuMobile : AccountAdapter {
                 }
                 val day = row.intOrNull("skxql") ?: return mobileParseFailure("课程星期为空或格式无效")
                 if (day !in 1..7) return mobileParseFailure("课程星期超出支持范围")
-                byName.getOrPut(name) { linkedSetOf() } += NormalizedSession(null, DayOfWeek.of(day),
-                    periods.first(), periods.last(), WeekSet.of(weeks),
-                    row.courseText("jsxm"), row.courseText("skjsl"))
+                val sessions = byName.getOrPut(name) { linkedSetOf() }
+                val weekSet = WeekSet.of(weeks)
+                val teacher = row.courseText("jsxm")
+                val location = row.courseText("skjsl")
+                var start = periods.first()
+                for ((index, period) in periods.withIndex()) {
+                    val next = periods.getOrNull(index + 1)
+                    if (next == period + 1) continue
+                    sessions += NormalizedSession(null, DayOfWeek.of(day), start, period, weekSet, teacher, location)
+                    if (next != null) start = next
+                }
             }
             return ProviderResult.Success(Unit)
         }

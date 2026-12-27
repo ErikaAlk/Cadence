@@ -214,6 +214,22 @@ class LzuMobileTest {
         assertEquals("秦岭堂B404", session.location)
     }
 
+    @Test fun `同一记录中分散的节次保留空档和每段排课信息`() {
+        val row = Json.parseToJsonElement("""{"kcmc":"通信原理","jsxm":"李老师","jc":"10110001100001","skjsl":"A101","skxql":"2","week":"1,3"}""").jsonObject
+        val semester = LzuMobile.SemesterRows()
+        assertIs<ProviderResult.Success<Unit>>(semester.append(listOf(row, row)))
+        val sessions = semester.finish().value.courses.single().sessions
+        assertEquals(listOf(1..1, 3..4, 6..7, 12..12), sessions.map { it.startPeriod..it.endPeriod })
+        assertTrue(sessions.all { it.teacher == "李老师" && it.location == "A101" && it.weeks == WeekSet.parse("1,3") })
+    }
+
+    @Test fun `没有有效节次和包含中午节次的记录仍拒绝同步`() {
+        for (mask in listOf("00000000000000", "10001000000000", "00000101000000")) {
+            val row = Json.parseToJsonElement("""{"kcmc":"通信原理","jc":"$mask","skxql":2,"week":"1"}""").jsonObject
+            assertIs<ProviderResult.Failure>(LzuMobile.SemesterRows().append(listOf(row)))
+        }
+    }
+
     @Test fun `连续节次记录沿用网页合并规则`() {
         val first = Json.parseToJsonElement("""{"kcmc":"通信原理","jsxm":"张冠茂","jc":"10000000000000","skjsl":"秦岭堂B404","skxql":"2","week":"1,2,3"}""").jsonObject
         val second = Json.parseToJsonElement("""{"kcmc":" 通信原理 ","jsxm":"张冠茂　","jc":"01000000000000","skjsl":" 秦岭堂B404","skxql":"2","week":"1,2,3"}""").jsonObject
