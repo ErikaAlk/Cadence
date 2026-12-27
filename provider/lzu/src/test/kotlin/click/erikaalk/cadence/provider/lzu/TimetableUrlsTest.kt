@@ -270,6 +270,25 @@ class TimetableUrlsTest {
     }
 
     @Test
+    fun `个人课表表单中的独立菜单不改变表单类型`() {
+        val path = LzuEndpoints.TIMETABLE_PATH
+        val links = LzuProvider().ScheduleLinks()
+        val home = checkNotNull(links.next())
+        val html = """
+            <form action="$path?id=1">
+                <a href="$path?id=2">教师课表</a>
+                <a href="$path?id=3"><img alt="教室课表"></a>
+                <button type="submit">本学期个人课表</button>
+            </form>
+            <form action="$path?id=4">班级课表<a href="$path?id=5">个人课表</a></form>
+        """
+        links.follow(LzuHttp.Page(home, html), Jsoup.parse(html, home))
+        assertEquals(LzuEndpoints.BASE + path + "?id=1", links.next())
+        assertEquals(LzuEndpoints.BASE + path + "?id=5", links.next())
+        assertEquals(LzuEndpoints.SCHEDULE_CANDIDATES.single(), links.next())
+    }
+
+    @Test
     fun `表单指定教师或教室课表时不访问该表单地址`() {
         val links = LzuProvider().ScheduleLinks()
         val home = checkNotNull(links.next())

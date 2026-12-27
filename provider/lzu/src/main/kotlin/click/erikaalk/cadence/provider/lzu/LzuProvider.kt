@@ -220,9 +220,7 @@ class LzuProvider(
             // 页面加载脚本只使用所在元素的属性，整页正文和菜单图片属于各自的入口。
             val attributes = link.entryLabels()
             val labels = if (link.normalName() == "body" || link.normalName() == "html") attributes
-                else attributes + link.text() + link.getElementsByTag("img").asSequence().flatMap { image ->
-                    sequenceOf(image.attr("alt"), image.attr("title"), image.attr("aria-label"))
-                }
+                else attributes + link.contentLabels()
             val controls = (link as? FormElement)?.elements()
             val otherType = controls?.any {
                 it.attr("type").equals("hidden", ignoreCase = true) &&
@@ -269,6 +267,16 @@ class LzuProvider(
     }
 
     private fun Element.entryLabels() = sequenceOf(attr("title"), attr("aria-label"), attr("alt"), attr("value"))
+
+    private fun Element.contentLabels(): Sequence<String> {
+        // 内嵌链接在自己的入口中判断，保留原页面供后续诊断和菜单查找。
+        val content = if (this is FormElement && selectFirst("a[href]") != null) {
+            clone().apply { select("a[href]").remove() }
+        } else this
+        return sequenceOf(content.text()) + content.getElementsByTag("img").asSequence().flatMap { image ->
+            sequenceOf(image.attr("alt"), image.attr("title"), image.attr("aria-label"))
+        }
+    }
 
     private fun pathOf(url: String): String = url.toHttpUrlOrNull()?.diagnosticPath() ?: "?"
 
