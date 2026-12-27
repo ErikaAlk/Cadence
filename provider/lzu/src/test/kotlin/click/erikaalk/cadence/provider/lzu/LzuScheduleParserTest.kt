@@ -171,6 +171,19 @@ class LzuScheduleParserTest {
         }
     }
 
+    @Test fun `同行的学时总数不能增加周次或遮住上课周`() {
+        for ((text, expected) in listOf(
+            "1-16周 32学时" to "1-16",
+            "第9周2学时" to "9",
+            "第9周 共 2 学时" to "9",
+            "第9周，学时：2" to "9",
+            "1-7周单周 8学时，8-12周双周 6学时" to "1,3,5,7,8,10,12",
+        )) {
+            val course = parsed(gridHtml.replaceFirst("1-16周", text)).single { it.officialName.startsWith("高等数学") }
+            assertEquals(text, WeekSet.parse(expected), course.sessions.single().weeks)
+        }
+    }
+
     @Test fun `括号内的周次范围参与排课且不混入学时`() {
         for ((text, expected) in listOf(
             "单周（1-5周）" to "1,3,5",
