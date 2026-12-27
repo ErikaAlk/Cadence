@@ -97,7 +97,8 @@ class ReminderScheduler(
         val now = ZonedDateTime.now()
 
         val allowed = permission == ReminderAccess.ALLOWED
-        val active = if (allowed) ReminderPlanner.activeReminderAt(resolver, now) else null
+        val window = if (allowed) ReminderPlanner.window(resolver, now) else null
+        val active = window?.active
         val exact = canScheduleExact()
         val punctual = settings.canRefreshOnTime(exact)
         val showing = active != null
@@ -108,11 +109,11 @@ class ReminderScheduler(
         }
 
         // 连排课可能没有第二次提醒，小组件仍要在下一节开始时结束倒计时。
-        val nextStart = resolver.nextClass(now, horizonDays = null)?.start?.atZone(now.zone)
+        val nextStart = if (window != null) window.nextStart else resolver.nextClass(now, horizonDays = null)?.start?.atZone(now.zone)
         val wake = nextWake(
             now,
             activeHideAt = active?.hideAt,
-            upcomingShowAt = if (allowed && active == null) ReminderPlanner.nextWakeUp(resolver, now)?.showAt else null,
+            upcomingShowAt = window?.next?.showAt,
             upcomingStartAt = nextStart,
             punctual = punctual,
             liveUpdate = channel is LiveUpdatePresenter,

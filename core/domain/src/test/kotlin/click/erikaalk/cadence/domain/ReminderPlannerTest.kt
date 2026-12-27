@@ -29,6 +29,26 @@ class ReminderPlannerTest {
     private fun time(week: Int, day: DayOfWeek, h: Int, m: Int) = at(week, day, h, m)
 
     @Test
+    fun `一次查询同时给出当前提醒下次提醒和连排课开课时刻`() {
+        val day = DayOfWeek.MONDAY
+        val resolver = TestSchedule.resolver(
+            TestSchedule.session("first", theory, day, 1, 1, WeekSet.of(1)),
+            TestSchedule.session("second", theory, day, 2, 2, WeekSet.of(1)),
+            TestSchedule.session("later", thermo, day, 5, 6, WeekSet.of(12)),
+        )
+        for (week in listOf(1, 2, 12, 16)) {
+            for (hour in listOf(0, 8, 9, 14, 22)) {
+                val now = at(week, day, hour, 10)
+                val window = ReminderPlanner.window(resolver, now)
+                val active = ReminderPlanner.activeReminderAt(resolver, now)
+                assertEquals(active, window.active)
+                assertEquals(if (active == null) ReminderPlanner.nextWakeUp(resolver, now) else null, window.next)
+                assertEquals(resolver.nextClass(now, horizonDays = null)?.start?.atZone(now.zone), window.nextStart)
+            }
+        }
+    }
+
+    @Test
     fun `同课连排只在实际重合的周次省去第二次提醒`() {
         val day = DayOfWeek.MONDAY
         val first = TestSchedule.session("first", theory, day, 1, 1, WeekSet.range(1, 2))

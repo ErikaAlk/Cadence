@@ -64,6 +64,7 @@ object ReminderPlanner {
         from: ZonedDateTime,
         horizonDays: Int?,
         latestStart: () -> Instant?,
+        onClass: (Instant) -> Unit = {},
         visit: (ReminderPlan) -> Unit,
     ) {
         val zone = from.zone
@@ -77,6 +78,7 @@ object ReminderPlanner {
                 if (target.start <= now) continue
                 val latest = latestStart()
                 if (latest != null && target.start > latest) return
+                onClass(target.start)
                 val normalDate = target.start.minus(NORMAL_LEAD).atZone(zone).toLocalDate()
                 val candidates = if (normalDate == date) classes else resolver.intervalsOn(normalDate, zone)
                 visit(showTimeFor(target, candidates, zone) ?: continue)
@@ -119,16 +121,33 @@ object ReminderPlanner {
         resolver: ActiveSessionResolver,
         now: ZonedDateTime,
         horizonDays: Int? = null,
-    ): ReminderPlan? {
+    ): ReminderPlan? = findWindow(resolver, now, horizonDays, includeActive = false).next
+
+    data class Window(val active: ReminderPlan?, val next: ReminderPlan?, val nextStart: ZonedDateTime?)
+
+    /** 当前已有提醒时，等它结束再安排下一条。连排课没有第二条提醒，仍需刷新小组件。 */
+    fun window(resolver: ActiveSessionResolver, now: ZonedDateTime): Window =
+        findWindow(resolver, now, horizonDays = null, includeActive = true)
+
+    private fun findWindow(
+        resolver: ActiveSessionResolver,
+        now: ZonedDateTime,
+        horizonDays: Int?,
+        includeActive: Boolean,
+    ): Window {
         var earliest: ReminderPlan? = null
         var latest: Instant? = null
-        forUpcoming(resolver, now, horizonDays, { latest }) { plan ->
+        var nextStart: ZonedDateTime? = null
+        forUpcoming(resolver, now, horizonDays, { latest }, onClass = {
+            if (includeActive && nextStart == null) nextStart = it.atZone(now.zone)
+        }) { plan ->
+            if (includeActive && plan.showAt <= now) return Window(plan, null, nextStart)
             val current = earliest
             if (plan.showAt > now && (current == null || plan.showAt < current.showAt)) {
                 earliest = plan
                 latest = plan.showAt.toInstant().plus(maxLead)
             }
         }
-        return earliest
+        return Window(null, earliest, nextStart)
     }
 }
