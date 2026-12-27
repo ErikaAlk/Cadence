@@ -865,6 +865,24 @@ class RemoteScheduleWriterTest {
     }
 
     @Test
+    fun `退出账号时等待来源锁的保活立即放弃读取`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val accounts = SchoolAccounts(ProviderRegistry(emptyList()), AuthStore(context), repo)
+        val settings = SettingsStore(context)
+        val logout = accounts.withSourceLock("school") {
+            val pending = async(start = CoroutineStart.UNDISPATCHED) { accounts.prepareKeepAlive("school", settings) }
+            testScheduler.runCurrent()
+            assertEquals(false, pending.isCompleted)
+            val leaving = async(start = CoroutineStart.UNDISPATCHED) { accounts.logout("school") }
+            testScheduler.runCurrent()
+            assertEquals(true, pending.isCompleted)
+            assertNull(pending.await())
+            leaving
+        }
+        logout.await()
+    }
+
+    @Test
     fun `恢复备份立即结束排队中的教务诊断`() = runTest {
         val accounts = SchoolAccounts(ProviderRegistry(emptyList()), AuthStore(ApplicationProvider.getApplicationContext()), repo)
         var started = false

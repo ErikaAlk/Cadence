@@ -1,5 +1,7 @@
 package click.erikaalk.cadence.sync
 
+import click.erikaalk.cadence.data.SchoolAccounts
+import click.erikaalk.cadence.data.SettingsStore
 import click.erikaalk.cadence.provider.ProviderLog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -23,7 +25,8 @@ object KeepAlive {
     const val ENDPOINT = "https://cadence.erikaalk.click/keepalive"
 
     /** 失败无所谓，保活本来就是锦上添花，不能因为它让同步或登录出错。 */
-    suspend fun register(cookie: String): Unit = withContext(Dispatchers.IO) {
+    suspend fun register(accounts: SchoolAccounts, settings: SettingsStore, sourceId: String): Unit = withContext(Dispatchers.IO) {
+        val cookie = accounts.prepareKeepAlive(sourceId, settings) ?: return@withContext
         runCatching {
             val conn = URL(ENDPOINT).openConnection() as HttpURLConnection
             try {

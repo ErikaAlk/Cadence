@@ -3,6 +3,7 @@ package click.erikaalk.cadence.data
 import android.os.SystemClock
 import click.erikaalk.cadence.model.AuthState
 import click.erikaalk.cadence.model.NormalizedSchedule
+import click.erikaalk.cadence.model.SourceType
 import click.erikaalk.cadence.provider.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CompletableDeferred
@@ -79,7 +80,7 @@ class SchoolAccounts(
     internal fun revision(sourceId: String): Long = accountState(sourceId).revision
 
     /** 退出或切换账号时取消旧读取。写入课表的请求还要监听备份恢复。 */
-    internal suspend fun <T : Any> readForAccount(
+    internal suspend fun <T> readForAccount(
         sourceId: String,
         expected: Long,
         restoreRevision: Long? = null,
@@ -147,6 +148,21 @@ class SchoolAccounts(
     }
 
     fun cachedWallets(sourceId: String): CampusWalletSnapshot? = walletCache[sourceId]
+
+    /** 等待账号操作时响应退出，登记前再次核对保活开关。网络请求在锁外执行。 */
+    suspend fun prepareKeepAlive(sourceId: String, settings: SettingsStore): String? {
+        val expected = revision(sourceId)
+        val cookie = readForAccount(sourceId, expected) {
+            withSourceLock(sourceId) {
+                val source = repository.source(sourceId) ?: return@withSourceLock null
+                if (source.sourceType != SourceType.SCHOOL || source.authState != AuthState.CONNECTED) return@withSourceLock null
+                val adapter = registry[source.providerId]?.auth as? WebSessionKeepAlive ?: return@withSourceLock null
+                val session = withContext(Dispatchers.IO) { authStore.webLoginSession(sourceId) } ?: return@withSourceLock null
+                adapter.keepAliveCookie(session)
+            }
+        } ?: return null
+        return cookie.takeIf { settings.current().keepAliveEnabled && isActive(sourceId, expected) }
+        }
 
     suspend fun login(sourceId: String, username: String, password: String): ProviderResult<ProviderSession> =
         withSourceLock(sourceId) {
