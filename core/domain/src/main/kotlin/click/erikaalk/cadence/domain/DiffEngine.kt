@@ -120,7 +120,12 @@ data class ScheduleDiff(
         for (session in removedSessions) add("移除 ${session.previousSlot()}")
         for (change in changedSessions) with(change.local) {
             val fields = change.changes.joinToString("，") { "${it.field} ${it.from} → ${it.to}" }
-            add(slot(dayOfWeek, startPeriod, endPeriod, weeks) + "\n" + fields)
+            val context = listOfNotNull(
+                slot(dayOfWeek, startPeriod, endPeriod, weeks),
+                location?.trim()?.takeIf { it.isNotEmpty() && it == change.remote.location?.trim() },
+                teacher?.trim()?.takeIf { it.isNotEmpty() && it == change.remote.teacher?.trim() },
+            )
+            add(context.joinToString(" · ") + "\n" + fields)
         }
     }
 

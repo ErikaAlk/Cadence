@@ -33,6 +33,24 @@ class DiffEngineTest {
     }
 
     @Test
+    fun `同一时段多位教师分别调课时明细可区分班级`() {
+        val old = local("c", "实验", sessions = listOf(
+            localSession("a", "c", teacher = "张老师", location = "A101"),
+            localSession("b", "c", teacher = "李老师", location = "B102"),
+        ))
+        val next = NormalizedCourse("c", "实验", listOf(
+            remoteSession(remoteId = "a", teacher = "张老师", location = "A201"),
+            remoteSession(remoteId = "b", teacher = "李老师", location = "B102", day = DayOfWeek.FRIDAY),
+        ))
+        val lines = DiffEngine.diff(listOf(old), remote(next)).updates().single().lines
+        val moved = lines.single { "教室 A101 → A201" in it }
+        assertTrue("张老师" in moved)
+        assertFalse("A101" in moved.substringBefore('\n'))
+        val rescheduled = lines.single { "星期" in it }
+        assertTrue("李老师" in rescheduled && "B102" in rescheduled)
+    }
+
+    @Test
     fun `单节调课的起止节次只显示一次`() {
         val original = local("c", "实验", sessions = listOf(localSession("s", "c", start = 2, end = 2)))
         val next = NormalizedCourse("c", "实验", listOf(remoteSession(start = 3, end = 4, remoteId = "s")))
