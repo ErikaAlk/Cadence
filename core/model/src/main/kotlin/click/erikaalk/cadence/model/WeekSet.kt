@@ -99,14 +99,19 @@ value class WeekSet(val bits: Long) {
          * 解析 1-8,10,12-16 这类文本。无法识别的片段直接跳过——
          * 教务系统出现脏数据时，宁可少认几周，也不要整条记录崩掉。
          */
-        fun parse(text: String): WeekSet = parseParts(text, strict = false)
+        fun parse(text: String): WeekSet = parseParts(text.weekParts(), strict = false)
 
         /** 手动填写时整项校验，任意片段无效就让编辑器提示用户。 */
-        fun parseInput(text: String): WeekSet = parseParts(text, strict = true)
+        fun parseInput(text: String): WeekSet = parseInput(text.weekParts())
 
-        private fun parseParts(text: String, strict: Boolean): WeekSet {
+        /** 教务已经逐项提取的周次和范围，与手动输入共用校验。 */
+        fun parseInput(parts: List<String>): WeekSet = parseParts(parts, strict = true)
+
+        private fun String.weekParts() = split(',', '，', ';', '；', '、')
+
+        private fun parseParts(parts: List<String>, strict: Boolean): WeekSet {
             var bits = 0L
-            for (raw in text.split(',', '，', ';', '；', '、')) {
+            for (raw in parts) {
                 val part = raw.trim()
                 val m = RANGE.matchEntire(part)
                 if (m == null) {

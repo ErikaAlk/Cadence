@@ -928,7 +928,7 @@ object LzuScheduleParser {
         }
         if (RANGE_SIGN.containsMatchIn(remainder)) return WeekSet.EMPTY
         val set = if (tokens.isEmpty() && (odd || even || ranges.trim() == "全周")) WeekSet.range(1, DEFAULT_TOTAL_WEEKS)
-            else WeekSet.parseInput(tokens.joinToString(","))
+            else WeekSet.parseInput(tokens)
         return when {
             odd && !even -> set intersect WeekSet.odd(1, WeekSet.MAX_WEEK)
             even && !odd -> set intersect WeekSet.even(1, WeekSet.MAX_WEEK)
