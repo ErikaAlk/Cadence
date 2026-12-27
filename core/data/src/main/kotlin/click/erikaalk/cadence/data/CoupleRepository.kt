@@ -220,9 +220,10 @@ class CoupleRepository(
             current to (auth(current) ?: return@withContext NOT_CONNECTED)
         }
         val body = encodeMine(schedule, config)
-        runCatching {
-            ensureFolder(auth)
+        val failure = runCatching {
+            ensureFolder(auth, expected, restored)
         }.getOrElse { return@withContext networkMessage(it) }
+        if (failure != null) return@withContext failure
         if (cacheMutex.withLock { expected != connectionRevision }) return@withContext CONNECTION_CHANGED
         if (restored.isCompleted) return@withContext SCHEDULE_RESTORED
         runCatching {
@@ -283,9 +284,12 @@ class CoupleRepository(
      * 目录不存在时 PUT 会 409，所以逐级 MKCOL。
      * **405 是"已经有了"，不是错误**，不能当失败处理。
      */
-    private fun ensureFolder(auth: String) {
+    private suspend fun ensureFolder(auth: String, expected: Long, restored: Deferred<Unit>): String? {
         var path = ""
         for (segment in REMOTE_FOLDER.trim('/').split('/')) {
+            currentCoroutineContext().ensureActive()
+            if (cacheMutex.withLock { expected != connectionRevision }) return CONNECTION_CHANGED
+            if (restored.isCompleted) return SCHEDULE_RESTORED
             path += "/$segment"
             http.newCall(
                 Request.Builder()
@@ -293,8 +297,11 @@ class CoupleRepository(
                     .header("Authorization", auth)
                     .method("MKCOL", null)
                     .build(),
-            ).execute().close()
+            ).execute().use { response ->
+                folderFailure(response.code)?.let { return it }
+            }
         }
+        return null
     }
 
     private fun encodeMine(schedule: Schedule, config: CoupleSettings): String =
@@ -319,6 +326,9 @@ class CoupleRepository(
         }
 
     companion object {
+        internal fun folderFailure(status: Int): String? =
+            if (status in 200..299 || status == 405) null else "无法准备课表目录，坚果云返回 $status"
+
         const val NOT_CONNECTED = "还没连接坚果云"
         private const val CONNECTION_CHANGED = "网盘连接已更改，本次上传已取消"
         private const val SCHEDULE_RESTORED = "课表已恢复，本次上传已取消"

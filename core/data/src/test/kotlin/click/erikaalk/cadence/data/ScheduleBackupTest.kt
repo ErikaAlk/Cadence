@@ -420,6 +420,16 @@ class ScheduleBackupTest {
     }
 
     @Test
+    fun `网盘目录创建仅接受成功和目录已存在`() {
+        for (status in listOf(200, 201, 204, 405)) {
+            assertEquals(null, CoupleRepository.folderFailure(status))
+        }
+        for (status in listOf(301, 401, 403, 409, 429, 500, 507)) {
+            assertEquals("无法准备课表目录，坚果云返回 $status", CoupleRepository.folderFailure(status))
+        }
+    }
+
+    @Test
     fun `手动和自动上传依次读取教务课表且排队时断开连接不会继续读取`() = runTest {
         seedLocal()
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
