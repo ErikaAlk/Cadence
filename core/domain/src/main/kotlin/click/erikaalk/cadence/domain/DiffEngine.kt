@@ -613,11 +613,13 @@ object DiffEngine {
         val colPotential = LongArray(width + 1)
         val owner = IntArray(width + 1)
         val previous = IntArray(width + 1)
+        val used = BooleanArray(width + 1)
+        val distance = LongArray(width + 1)
         for (row in 1..weights.size) {
             owner[0] = row
             var column = 0
-            val used = BooleanArray(width + 1)
-            val distance = LongArray(width + 1) { Long.MAX_VALUE }
+            used.fill(false)
+            distance.fill(Long.MAX_VALUE)
             do {
                 used[column] = true
                 val current = owner[column]
