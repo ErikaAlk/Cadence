@@ -1015,6 +1015,26 @@ class RemoteScheduleWriterTest {
     }
 
     @Test
+    fun `同批补录编号与调课时只报告实际改动并保留双方的个人教室`() = runTest {
+        val initial = NormalizedCourse(null, "数据结构", listOf(monday.copy(sourceSessionId = null)))
+        val other = NormalizedCourse("c2", "算法", listOf(monday.copy(sourceSessionId = "s2")))
+        writer.commit(NormalizedSchedule("school", null, listOf(initial, other)))
+        val rows = db.sessions().getAll()
+        for (row in rows) repo.setOverride(SessionOverride(row.id, location = "A101"))
+        val changed = other.copy(sessions = listOf(other.sessions.single().copy(location = "B202")))
+        val schedule = remote(monday)
+        val result = writer.commit(schedule.copy(courses = schedule.courses + changed)) as SyncOutcome.Applied
+        assertEquals(1, result.diff.changeCount)
+        assertEquals("算法", result.conflicts.single().courseName)
+        val saved = repo.currentSchedule().sessions
+        assertEquals(rows.map { it.id }.toSet(), saved.map { it.id }.toSet())
+        assertEquals(listOf("A101", "A101"), saved.map { it.location })
+        val updated = saved.single { it.course.officialName == "数据结构" }
+        assertEquals("c1", updated.course.sourceCourseId)
+        assertEquals("s1", updated.session.sourceSessionId)
+    }
+
+    @Test
     fun `补发编号后改名和调课仍保留用户覆盖`() = runTest {
         val anonymous = NormalizedCourse(null, "数据结构", listOf(monday.copy(sourceSessionId = null)))
         writer.commit(NormalizedSchedule("school", null, listOf(anonymous)))

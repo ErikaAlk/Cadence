@@ -71,8 +71,10 @@ class RemoteScheduleWriter(private val db: CadenceDatabase, private val repo: Sc
         val diff = DiffEngine.diffWithOverrides(local, remote) {
             sourceOverrides().also { edits = it }.keys
         }
-        if (diff.identityUpdates.isNotEmpty()) applyCourseChanges(diff.identityUpdates, emptyMap())
-        if (!diff.hasChanges) return SyncOutcome.NoChanges
+        if (!diff.hasChanges) {
+            if (diff.identityUpdates.isNotEmpty()) applyCourseChanges(diff.identityUpdates, emptyMap())
+            return SyncOutcome.NoChanges
+        }
 
         if (diff.addedCourses.isNotEmpty()) {
             val used = db.courses().usedColorIndices().toMutableSet()
@@ -99,7 +101,13 @@ class RemoteScheduleWriter(private val db: CadenceDatabase, private val repo: Sc
                 else -> db.overrides().bySessions(ids).associateBy { it.sessionId }
             }
         }
-        return SyncOutcome.Applied(diff, applyCourseChanges(diff.changedCourses, overrides))
+        // 同步报告只计实际调课，补录的编号与调课共用一次批量写入。
+        val updates = when {
+            diff.identityUpdates.isEmpty() -> diff.changedCourses
+            diff.changedCourses.isEmpty() -> diff.identityUpdates
+            else -> diff.identityUpdates + diff.changedCourses
+        }
+        return SyncOutcome.Applied(diff, applyCourseChanges(updates, overrides))
     }
 
     private fun newCourse(sourceId: String, remote: NormalizedCourse, used: Set<Int>): Course {
