@@ -61,10 +61,9 @@ object ProviderLog {
     }
 
     private val REDACTIONS: List<Pair<Regex, String>> = listOf(
-        Regex("""(?i)\b(JSESSIONID|SESSION|TOKEN|TICKET|Authorization|Cookie|Set-Cookie)\s*[:=]\s*[^;,\s]+""")
+        // 认证头可能含空格和多个 Cookie，敏感字段之后隐藏到行尾。
+        Regex("""(?i)\b(JSESSIONID|SESSION|(?:LOGIN[_-]?|GATEWAY[_-]?|ACCESS[_-]?|REFRESH[_-]?)?TOKEN|TICKET|Authorization|Cookie|Set-Cookie|password|pwd)["']?[ \t]*[:=][^\r\n]*""")
             to "$1=<redacted>",
-        // CAS ticket 出现在 URL 里
-        Regex("""(?i)([?&]ticket=)[^&\s]+""") to "$1<redacted>",
         // 瑞数下发的那种随机名长 cookie
         Regex("""\b[A-Za-z0-9]{8,}=[A-Za-z0-9_\-]{40,}""") to "<redacted>",
     )
