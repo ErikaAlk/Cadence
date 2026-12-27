@@ -28,9 +28,20 @@ internal class ForegroundRequests {
 internal class ForegroundTasks {
     private val requests = ForegroundRequests()
     private val registrations = ForegroundRequests()
+    private val transfers = ForegroundRequests()
 
-    fun submit(scope: CoroutineScope, revision: Long, register: suspend () -> Unit, sync: suspend (Long) -> Unit) {
-        requests.submit(scope, revision, sync)
+    fun submit(
+        scope: CoroutineScope,
+        revision: Long,
+        register: suspend () -> Unit,
+        couple: suspend () -> Unit,
+        sync: suspend (Long) -> Unit,
+    ) {
+        requests.submit(scope, revision) {
+            sync(it)
+            // 每轮先完成教务读取，再按顺序上传。上传无需占用下一轮教务同步。
+            transfers.submit(scope, it) { couple() }
+        }
         registrations.submit(scope, revision) { register() }
     }
 }
@@ -55,7 +66,7 @@ object ForegroundSync {
                     }
                 }
             }
-        }) { revision ->
+        }, couple = { syncCouple(app) }) { revision ->
             for (source in graph.repository.currentSources()) {
                 when (val outcome = graph.sync.syncOnOpen(source, revision)) {
                     is SyncOutcome.Applied -> ProviderLog.d(
@@ -67,7 +78,6 @@ object ForegroundSync {
                     SyncOutcome.NoChanges, SyncOutcome.NotConnected, SyncOutcome.SessionChanged, SyncOutcome.ScheduleRestored -> Unit
                 }
             }
-            syncCouple(app)
         }
     }
 

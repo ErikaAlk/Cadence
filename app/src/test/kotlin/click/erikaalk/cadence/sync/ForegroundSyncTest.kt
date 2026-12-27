@@ -15,12 +15,36 @@ class ForegroundSyncTest {
             ForegroundTasks().submit(this, 7L, register = {
                 registering.complete(Unit)
                 release.await()
-            }) { started.complete(it) }
+            }, couple = {}) { started.complete(it) }
             registering.await()
             val revision = kotlinx.coroutines.withTimeoutOrNull(1_000) { started.await() }
             release.complete(Unit)
             assertEquals(7L, revision)
         }
+    }
+
+    @Test fun `网盘上传等待期间重新打开应用可以同步教务并按顺序上传`() = runBlocking {
+        val tasks = ForegroundTasks()
+        val uploading = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val checked = CompletableDeferred<Long>()
+        val order = mutableListOf<String>()
+        coroutineScope {
+            tasks.submit(this, 1, register = {}, couple = {
+                uploading.complete(Unit)
+                release.await()
+                order += "上传1"
+            }) { order += "教务1" }
+            uploading.await()
+            tasks.submit(this, 2, register = {}, couple = { order += "上传2" }) {
+                order += "教务2"
+                checked.complete(it)
+            }
+            val revision = kotlinx.coroutines.withTimeoutOrNull(1_000) { checked.await() }
+            release.complete(Unit)
+            assertEquals(2L, revision)
+        }
+        assertEquals(listOf("教务1", "教务2", "上传1", "上传2"), order)
     }
 
     @Test fun `前台同步期间再次触发只保留最后一轮`() = runBlocking {
