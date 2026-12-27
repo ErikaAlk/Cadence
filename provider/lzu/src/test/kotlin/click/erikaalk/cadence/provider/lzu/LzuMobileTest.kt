@@ -62,7 +62,8 @@ class LzuMobileTest {
             var active = 0
             var peak = 0
             val requested = mutableListOf<Int>()
-            suspend fun readWeeks() = LzuMobile.readSemester(20) { week ->
+            val progress = mutableListOf<Pair<Int, Int>>()
+            suspend fun readWeeks() = LzuMobile.readSemester(20, { done, total -> progress += done to total }) { week ->
                 requested += week
                 peak = maxOf(peak, ++active)
                 val response = mobile.execute(request)
@@ -75,14 +76,17 @@ class LzuMobileTest {
             val schedule = readWeeks()
             assertEquals((1..20).toList(), requested.sorted())
             assertEquals(3, peak)
+            assertEquals((0..20).map { it to 20 }, progress)
             val course = assertIs<ProviderResult.Success<click.erikaalk.cadence.model.NormalizedSchedule>>(schedule)
                 .value.courses.single()
             assertEquals(WeekSet.range(1, 3), course.sessions.single().weeks)
             requested.clear()
+            progress.clear()
             Files.writeString(input, """{"code":1,"data":[{}]}""")
             val failure = assertIs<ProviderResult.Failure>(readWeeks())
             assertIs<ProviderError.ParseFailed>(failure.error)
             assertTrue(requested.isNotEmpty() && requested.all { it <= 3 })
+            assertEquals(listOf(0 to 20), progress)
         } finally {
             server.stop(0)
             Files.delete(input)

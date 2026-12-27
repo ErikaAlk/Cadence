@@ -41,7 +41,10 @@ class LzuMobile : AccountAdapter {
             }
         }
 
-    suspend fun schedule(session: ProviderSession): ProviderResult<NormalizedSchedule> = withContext(Dispatchers.IO) {
+    suspend fun schedule(
+        session: ProviderSession,
+        onProgress: ((Int, Int) -> Unit)? = null,
+    ): ProviderResult<NormalizedSchedule> = withContext(Dispatchers.IO) {
         val calendar = request("/api/lzu-teaching-research/kcb/getXlxx", session, post = true)
         if (calendar is ProviderResult.Failure) return@withContext calendar
         val info = (calendar as ProviderResult.Success).value
@@ -49,7 +52,7 @@ class LzuMobile : AccountAdapter {
         if (calendarResult is ProviderResult.Failure) return@withContext calendarResult
         val totalWeeks = (calendarResult as ProviderResult.Success).value
         ProviderLog.d("LzuMobile", "开始读取完整学期，共 $totalWeeks 周")
-        readSemester(totalWeeks) { week ->
+        readSemester(totalWeeks, onProgress) { week ->
             request("/api/lzu-teaching-research/kcb/getZdyCourse", session,
                 query = mapOf("zc" to week.toString(), "qsbz" to "0"))
         }
@@ -91,14 +94,16 @@ class LzuMobile : AccountAdapter {
 
         internal suspend fun readSemester(
             totalWeeks: Int,
+            onProgress: ((Int, Int) -> Unit)?,
             load: suspend (Int) -> ProviderResult<JsonObject>,
         ): ProviderResult<NormalizedSchedule> = coroutineScope {
             require(totalWeeks in 1..WeekSet.MAX_WEEK)
             val semester = SemesterRows()
+            onProgress?.invoke(0, totalWeeks)
             // 同批请求并行，按周序合并。整批校验通过后再读取下一批。
             for (batch in (1..totalWeeks).chunked(WEEKS_PER_BATCH)) {
                 val pending = batch.map { week -> async { load(week) } }
-                for (task in pending) {
+                for ((index, task) in pending.withIndex()) {
                     val parsed = when (val response = task.await()) {
                         is ProviderResult.Failure -> response
                         is ProviderResult.Success -> when (val rows = scheduleResponse(response.value)) {
@@ -110,6 +115,7 @@ class LzuMobile : AccountAdapter {
                         pending.forEach { it.cancel() }
                         return@coroutineScope parsed
                     }
+                    onProgress?.invoke(batch[index], totalWeeks)
                 }
             }
             semester.finish()

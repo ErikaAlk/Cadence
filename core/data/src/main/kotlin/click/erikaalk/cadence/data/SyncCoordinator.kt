@@ -48,11 +48,22 @@ sealed interface SyncOutcome {
     data class Failed(val error: ProviderError) : SyncOutcome
 }
 
+data class ScheduleProgress(val completed: Int, val total: Int)
+
 internal class ScheduleRequests(private val scope: CoroutineScope) {
     private data class Key(val source: String, val revision: Long, val restoreRevision: Long)
     private val tasks = mutableMapOf<Key, Deferred<SyncOutcome?>>()
-    private val sources = MutableStateFlow<Set<String>>(emptySet())
+    private val sources = MutableStateFlow<Map<String, ScheduleProgress?>>(emptyMap())
     val running = sources.asStateFlow()
+
+    fun progress(source: String, revision: Long, restoreRevision: Long, value: ScheduleProgress) {
+        synchronized(tasks) {
+            val current = tasks.keys.lastOrNull { it.source == source }
+            if (current == Key(source, revision, restoreRevision)) {
+                sources.value = sources.value + (source to value)
+            }
+        }
+    }
 
     fun start(source: String, revision: Long, restoreRevision: Long, read: suspend () -> SyncOutcome?): Deferred<SyncOutcome?> {
         val key = Key(source, revision, restoreRevision)
@@ -60,7 +71,7 @@ internal class ScheduleRequests(private val scope: CoroutineScope) {
             tasks[key]?.takeUnless { it.isCompleted }?.let { return it }
             val next = scope.async(start = CoroutineStart.LAZY) { read() }
             tasks[key] = next
-            sources.value = sources.value + source
+            sources.value = sources.value + (source to null)
             next.invokeOnCompletion {
                 synchronized(tasks) {
                     if (tasks[key] === next) tasks.remove(key)
@@ -137,7 +148,9 @@ class SyncCoordinator(
         // 服务端中途换会话时把新的存回去，否则下次同步还拿着作废的那个
         var refreshed: click.erikaalk.cadence.provider.ProviderSession? = null
         val fetched = accounts.readSchedule(sourceId, revision) {
-            provider.fetchSchedule(access.session) { refreshed = it }
+            provider.fetchSchedule(access.session, onWeekProgress = { completed, total ->
+                requests.progress(sourceId, revision, restoreRevision, ScheduleProgress(completed, total))
+            }) { refreshed = it }
         } ?: return SyncOutcome.SessionChanged
         return accounts.withSourceLock(sourceId) {
             if (!accounts.canApplySchedule(sourceId, access)) return@withSourceLock SyncOutcome.SessionChanged

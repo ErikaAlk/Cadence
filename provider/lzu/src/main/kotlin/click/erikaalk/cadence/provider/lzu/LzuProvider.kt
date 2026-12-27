@@ -59,9 +59,10 @@ class LzuProvider(
         session: ProviderSession,
         remoteTermId: String?,
         onDiagnosticPage: ((String) -> Unit)?,
+        onWeekProgress: ((Int, Int) -> Unit)?,
         onSessionRefreshed: (ProviderSession) -> Unit,
     ): ProviderResult<NormalizedSchedule> = withContext(Dispatchers.IO) {
-        if (LzuMobile.hasSession(session)) return@withContext mobile.schedule(session)
+        if (LzuMobile.hasSession(session)) return@withContext mobile.schedule(session, onWeekProgress)
         val jar = SessionJar(session)
         val page = locateSchedulePage(jar)
         // 解析成不成功都要把换发的会话存回去——会话是会话，解析是解析

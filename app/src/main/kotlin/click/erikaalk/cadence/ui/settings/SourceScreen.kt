@@ -63,6 +63,7 @@ fun SourceScreen(sourceId: String, onBack: () -> Unit) {
     val schedule by graph.uiSchedule.collectAsStateWithLifecycle()
     val running by graph.sync.running.collectAsStateWithLifecycle()
     val syncing = sourceId in running
+    val progress = running[sourceId]
     var confirmLogout by remember { mutableStateOf(false) }
     var showDiagnostics by remember { mutableStateOf(false) }
     var showConflicts by remember { mutableStateOf(false) }
@@ -107,7 +108,12 @@ fun SourceScreen(sourceId: String, onBack: () -> Unit) {
                         source.authState == AuthState.AUTH_EXPIRED -> "登录已失效"
                         else -> source.lastSyncTime?.let { Format.ago(it) + "同步" }
                     },
-                    trailing = if (syncing) CoTrailing.Status("正在同步…", arrow = false) else CoTrailing.None,
+                    trailing = when {
+                        progress != null && progress.completed == progress.total -> CoTrailing.Status("正在更新课表…", arrow = false)
+                        progress != null -> CoTrailing.Status("已读取 ${progress.completed}/${progress.total} 周", arrow = false)
+                        syncing -> CoTrailing.Status("正在同步…", arrow = false)
+                        else -> CoTrailing.None
+                    },
                     enabled = connected && !syncing,
                     onClick = {
                         scope.launch {

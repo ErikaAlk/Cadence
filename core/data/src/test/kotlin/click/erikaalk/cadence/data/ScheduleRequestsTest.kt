@@ -22,7 +22,10 @@ class ScheduleRequestsTest {
         val other = requests.start("other", 1, 0, gate::await)
         val restored = requests.start("school", 1, 1, gate::await)
         assertNotSame(first, restored)
-        assertEquals(setOf("school", "other"), requests.running.value)
+        assertEquals(setOf("school", "other"), requests.running.value.keys)
+        requests.progress("school", 1, 1, ScheduleProgress(5, 20))
+        requests.progress("school", 1, 0, ScheduleProgress(10, 20))
+        assertEquals(ScheduleProgress(5, 20), requests.running.value["school"])
         gate.complete(SyncOutcome.NoChanges)
         assertSame(first, second)
         assertNotSame(first, another)
@@ -31,7 +34,7 @@ class ScheduleRequestsTest {
         another.await()
         other.await()
         restored.await()
-        assertEquals(emptySet(), requests.running.value)
+        assertEquals(emptyMap(), requests.running.value)
         assertNotSame(first, requests.start("school", 1, 0, gate::await))
     }
 }
