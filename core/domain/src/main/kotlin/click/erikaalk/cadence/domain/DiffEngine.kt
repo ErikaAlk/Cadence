@@ -351,9 +351,9 @@ object DiffEngine {
         return copy(sessions = expanded.flatMap { remote ->
             val modified = splitParts[remote] ?: return@flatMap listOf(remote)
             val required = modified.groupBy { it.startPeriod..it.endPeriod }
-            val key = remote.key()
-            val alreadyCombined = existing.any {
-                it.copy(weeks = key.weeks) == key && (it.weeks intersect key.weeks).isNotEmpty
+            val time = remote.key().time()
+            val alreadyCombined = localCounts.keys.any {
+                it.copy(weeks = time.weeks) == time && (it.weeks intersect time.weeks).isNotEmpty
             }
             val periods = remote.originalPeriods.distinct()
             val retained = periods.flatMap { range ->

@@ -415,6 +415,23 @@ class RemoteScheduleWriterTest {
     }
 
     @Test
+    fun `全学期统一连排同时更换教师时单周个人教室仅保留在原周次`() = runTest {
+        val first = monday.copy(sourceSessionId = null, startPeriod = 1, endPeriod = 2, weeks = WeekSet.of(1))
+        val combined = first.copy(endPeriod = 4, weeks = WeekSet.range(2, 16))
+        sync(first, combined)
+        val id = db.sessions().getAll().single { it.endPeriod == 2 }.id
+        repo.setOverride(SessionOverride(id, location = "A101"))
+        val incoming = remote(combined.copy(
+            teacher = "李", weeks = WeekSet.range(1, 16), originalPeriods = listOf(1..2, 3..4),
+        ))
+        writer.commit(incoming)
+        assertEquals(first.weeks, db.sessions().byId(id)!!.toModel().weeks)
+        assertEquals(overriddenAt503(id), override(id))
+        assertEquals(setOf("李"), db.sessions().getAll().map { it.teacher }.toSet())
+        assertEquals(SyncOutcome.NoChanges, writer.commit(incoming))
+    }
+
+    @Test
     fun `全学期改成统一连排后原先整段上课的周次不继承分段教室`() = runTest {
         val first = monday.copy(sourceSessionId = null, startPeriod = 1, endPeriod = 2, weeks = WeekSet.of(1))
         val combined = first.copy(endPeriod = 4, weeks = WeekSet.range(2, 16))
