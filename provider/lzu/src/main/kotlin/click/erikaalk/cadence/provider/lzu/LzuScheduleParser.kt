@@ -776,7 +776,8 @@ object LzuScheduleParser {
     private fun isWeekRange(raw: String, explicit: Boolean = false): Boolean {
         val text = raw.weekSpacing()
         val line = text.replaceFirst(WEEK_FIELD, "")
-        return (explicit || line != text || '周' in line || WEEK_RANGE_SEPARATOR.containsMatchIn(line)) &&
+        return (explicit || line != text || '周' in line || WEEK_RANGE_SEPARATOR.containsMatchIn(line) ||
+            LIST_SIGN_REGEX.containsMatchIn(line)) &&
             WEEK_EXPRESSION.matches(line) && NUMBER.containsMatchIn(line) &&
             '单' !in line && '双' !in line && '全' !in line
     }
