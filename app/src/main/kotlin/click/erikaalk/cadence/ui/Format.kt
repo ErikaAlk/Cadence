@@ -17,8 +17,10 @@ object Format {
     fun ago(then: Instant, now: Instant = Instant.now(), zone: ZoneId = ZoneId.systemDefault()): String {
         val elapsed = Duration.between(then, now)
         val today = now.atZone(zone).toLocalDate()
-        val day = then.atZone(zone).toLocalDate()
+        val recorded = then.atZone(zone)
+        val day = recorded.toLocalDate()
         return when {
+            elapsed.isNegative -> date(day, today) + " " + PlanText.time(recorded.toLocalTime())
             elapsed.toMinutes() < 1 -> "刚刚"
             elapsed.toHours() < 1 -> "${elapsed.toMinutes()} 分钟前"
             day == today -> "${elapsed.toHours()} 小时前"
