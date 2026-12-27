@@ -78,13 +78,15 @@ fun CourseDetailSheet(
     val end = periods.endOf(session.endPeriod)
     // 教务改了这节课覆盖过的项：覆盖那一行写出教务现在的值（异常状态，只在出现时写）
     val conflicts = remember(session) { OverrideConflicts.pending(listOf(session)).associateBy { it.field } }
-    fun remoteChanged(field: OverrideField) = conflicts[field]?.let { "教务已改为 " + it.remote }
+    fun remoteChanged(field: OverrideField) = conflicts[field]?.let {
+        if (course.isManual) "原值已改为 " + it.remote else "教务已改为 " + it.remote
+    }
 
     CoBottomSheet(onDismissRequest = onDismiss, grouped = true) {
         val close = LocalCoBottomSheetClose.current
         CoPanelTitleBar(course.shownName, dismiss = CoBarAction("关闭", onClick = close, text = "关闭"))
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = CadencePadding.listBottom)) {
-            // 改过显示名的话，教务上的原名还得看得到，不然对不上号
+            // 修改显示名后仍保留原名供核对。
             if (course.displayName != null && course.displayName != course.officialName) {
                 CadenceText(
                     course.officialName,
@@ -95,7 +97,7 @@ fun CourseDetailSheet(
                 )
             }
 
-            CardGroup(footer = "这节课有本地覆盖，教务同步不会把它改回去".takeIf { session.isOverridden }) {
+            CardGroup(footer = "这节课有本地覆盖，教务同步不会把它改回去".takeIf { session.isOverridden && !course.isManual }) {
                 fun value(title: String, text: String) = row { p ->
                     CoListItem(title, p, trailing = CoTrailing.Status(text, arrow = false))
                 }
@@ -119,7 +121,9 @@ fun CourseDetailSheet(
                     CoListItem(
                         "显示名称",
                         p,
-                        trailing = CoTrailing.Status(course.displayName.orEmpty().ifBlank { "跟随教务" }),
+                        trailing = CoTrailing.Status(course.displayName.orEmpty().ifBlank {
+                            if (course.isManual) "使用原名" else "跟随教务"
+                        }),
                         onClick = { editing = EditTarget.DisplayName },
                     )
                 }
@@ -156,7 +160,11 @@ fun CourseDetailSheet(
                 }
             }
 
-            CardGroup(title = "本地覆盖", footer = "只改这台手机上显示和提醒用的值，教务的原始数据不变") {
+            CardGroup(
+                title = "本地覆盖",
+                footer = if (course.isManual) "清除覆盖后，恢复添加课程时填写的教室和教师"
+                    else "只改这台手机上显示和提醒用的值，教务的原始数据不变",
+            ) {
                 row { p ->
                     CoListItem(
                         "教室",
@@ -205,7 +213,7 @@ fun CourseDetailSheet(
         else -> TextSheet(
             title = target.title,
             initial = target.initial(course, session),
-            label = target.label,
+            label = if (course.isManual) target.manualLabel else target.label,
             onDismiss = { editing = null },
             onSave = { value ->
                 when (target) {
@@ -244,12 +252,12 @@ fun CourseDetailSheet(
     }
 }
 
-private enum class EditTarget(val title: String, val label: String) {
-    DisplayName("显示名称", "留空则跟随教务"),
+private enum class EditTarget(val title: String, val label: String, val manualLabel: String = label) {
+    DisplayName("显示名称", "留空则跟随教务", "留空则使用原名"),
     Note("备注", "备注"),
     Color("颜色", ""),
-    OverrideLocation("覆盖教室", "留空则用教务的教室"),
-    OverrideTeacher("覆盖教师", "留空则用教务的教师"),
+    OverrideLocation("覆盖教室", "留空则用教务的教室", "留空则使用原教室"),
+    OverrideTeacher("覆盖教师", "留空则用教务的教师", "留空则使用原教师"),
     ;
 
     fun initial(course: Course, session: EffectiveSession): String = when (this) {
