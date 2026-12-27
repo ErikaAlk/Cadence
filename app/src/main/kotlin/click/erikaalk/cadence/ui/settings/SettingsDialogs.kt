@@ -138,9 +138,15 @@ fun SemesterSheet(onDismiss: () -> Unit) {
                     dateError = "学期超出系统日期范围"
                     return@CoBarAction
                 }
-                saving = true
                 val initial = original
                 val semesterName = if (name == initial?.name) name else name.trim().ifBlank { "当前学期" }
+                if (initial != null && semesterName == initial.name &&
+                    date == initial.firstMonday && weeks == initial.totalWeeks
+                ) {
+                    close()
+                    return@CoBarAction
+                }
+                saving = true
                 scope.launch {
                     val saved = withContext(NonCancellable) {
                         if (!graph.repository.saveSemester(initial, semesterName, date, weeks)) return@withContext false
