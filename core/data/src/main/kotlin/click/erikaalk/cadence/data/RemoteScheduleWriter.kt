@@ -117,16 +117,30 @@ class RemoteScheduleWriter(private val db: CadenceDatabase, private val repo: Sc
         if (added.isEmpty()) return emptyList()
         val teacher = old.teacher.orEmpty().trim()
         val location = old.location.orEmpty().trim()
+        val byWeeks = retained.weeks != old.weeks
         fun matches(part: CourseSession) =
-            part.startPeriod >= old.startPeriod && part.endPeriod <= old.endPeriod &&
-                part.dayOfWeek == old.dayOfWeek && part.weeks == old.weeks &&
-                part.teacher.orEmpty().trim() == teacher && part.location.orEmpty().trim() == location
+            part.dayOfWeek == old.dayOfWeek && part.teacher.orEmpty().trim() == teacher &&
+                part.location.orEmpty().trim() == location && if (byWeeks) {
+                    part.startPeriod == old.startPeriod && part.endPeriod == old.endPeriod &&
+                        part.weeks.isNotEmpty && (part.weeks - old.weeks).isEmpty
+                } else {
+                    part.startPeriod >= old.startPeriod && part.endPeriod <= old.endPeriod && part.weeks == old.weeks
+                }
         if (!matches(retained)) return emptyList()
         val children = added.filter(::matches)
         if (children.isEmpty()) return emptyList()
-        val parts = (children + retained).sortedBy { it.startPeriod }
+        val parts = children.toMutableList().apply { add(retained) }
         val ids = parts.mapNotNull { it.sourceSessionId?.takeIf(String::isNotBlank) }.distinct()
         if (ids.size > 1) return emptyList()
+        if (byWeeks) {
+            var remaining = old.weeks
+            for (part in parts) {
+                if ((part.weeks - remaining).isNotEmpty) return emptyList()
+                remaining -= part.weeks
+            }
+            return if (remaining.isEmpty) children else emptyList()
+        }
+        parts.sortBy { it.startPeriod }
         if (parts.first().startPeriod != old.startPeriod || parts.last().endPeriod != old.endPeriod ||
             parts.zipWithNext().any { (a, b) -> a.endPeriod + 1 != b.startPeriod }
         ) return emptyList()
@@ -159,6 +173,8 @@ class RemoteScheduleWriter(private val db: CadenceDatabase, private val repo: Sc
                 updated += merged.toEntity()
                 val override = overrides[merged.id]?.toModel() ?: continue
                 edited += EffectiveSession(merged, course, override)
+                // 已自定义周次时，拆周后的个人范围由用户在原记录上确认。
+                if (override.weeks != null && sc.local.weeks != merged.weeks) continue
                 for (part in splitChildren(sc.local, merged, newSessions)) {
                     val copy = override.copy(
                         sessionId = part.id, startPeriod = null, endPeriod = null,

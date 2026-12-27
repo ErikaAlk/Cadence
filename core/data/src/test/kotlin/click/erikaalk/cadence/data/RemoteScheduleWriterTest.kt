@@ -118,6 +118,34 @@ class RemoteScheduleWriterTest {
     }
 
     @Test
+    fun `整学期原样拆成互不重叠的周段时各周段继承个人教室`() = runTest {
+        val whole = monday.copy(sourceSessionId = null)
+        sync(whole)
+        val id = db.sessions().getAll().single().id
+        repo.setOverride(SessionOverride(id, location = "A101"))
+        val incoming = remote(whole.copy(weeks = WeekSet.odd(1, 16)), whole.copy(weeks = WeekSet.even(1, 16)))
+        writer.commit(incoming)
+        val parts = db.sessions().getAll()
+        assertEquals(2, parts.size)
+        for (part in parts) assertEquals(overriddenAt503(part.id), override(part.id))
+        assertEquals(SyncOutcome.NoChanges, writer.commit(incoming))
+    }
+
+    @Test
+    fun `拆周时有重叠或缺周的新增排课不继承个人教室`() = runTest {
+        val whole = monday.copy(sourceSessionId = null)
+        sync(whole)
+        val id = db.sessions().getAll().single().id
+        repo.setOverride(SessionOverride(id, location = "A101"))
+        for (start in listOf(8, 10)) {
+            sync(whole.copy(weeks = WeekSet.range(1, 8)), whole.copy(weeks = WeekSet.range(start, 16)))
+            assertNull(override(db.sessions().getAll().single { it.id != id }.id))
+            sync(whole)
+            assertEquals(overriddenAt503(id), override(id))
+        }
+    }
+
+    @Test
     fun `整段拆成三段时新增两段一起保留个人教室`() = runTest {
         val whole = monday.copy(sourceSessionId = null, startPeriod = 1, endPeriod = 6)
         sync(whole)
