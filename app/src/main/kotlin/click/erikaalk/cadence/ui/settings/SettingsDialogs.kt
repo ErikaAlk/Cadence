@@ -41,7 +41,6 @@ import click.erikaalk.cadence.designsystem.CadenceType
 import click.erikaalk.cadence.designsystem.cadenceColors
 import click.erikaalk.cadence.designsystem.component.CadenceFooter
 import click.erikaalk.cadence.designsystem.component.CadenceText
-import click.erikaalk.cadence.domain.ActiveSessionResolver
 import click.erikaalk.cadence.domain.TeachingWeeks
 import click.erikaalk.cadence.domain.scheduleDescription
 import click.erikaalk.cadence.graph
@@ -200,7 +199,9 @@ fun CurrentWeekDialog(onDismiss: () -> Unit, onPickDate: () -> Unit) {
     val current = schedule ?: return
     val semester = current.semester
     val today = LocalToday.current
-    val shownWeek = remember(current, today) { ActiveSessionResolver(current).teachingWeekOf(today) }
+    val shownWeek = remember(semester, today) {
+        graph.repository.calendarResolver(semester).teachingWeekOf(today)
+    }
     if (semester == null || shownWeek == null) {
         LaunchedEffect(Unit) { onPickDate() }
         return

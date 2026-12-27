@@ -29,7 +29,6 @@ import click.erikaalk.cadence.data.ScheduleRepository.EventSourceConflict
 import click.erikaalk.cadence.designsystem.component.CadencePage
 import click.erikaalk.cadence.designsystem.component.CardGroup
 import click.erikaalk.cadence.designsystem.component.MenuRow
-import click.erikaalk.cadence.domain.ActiveSessionResolver
 import click.erikaalk.cadence.domain.IcsExport
 import click.erikaalk.cadence.graph
 import click.erikaalk.cadence.model.AuthState
@@ -206,8 +205,8 @@ fun SettingsScreen(
             // ── 学期 ──
             val semester = schedule?.semester
             val today = LocalToday.current
-            val currentWeek = remember(schedule, today) {
-                schedule?.let { ActiveSessionResolver(it).teachingWeekOf(today) }
+            val currentWeek = remember(semester, today) {
+                graph.repository.calendarResolver(semester).teachingWeekOf(today)
             }
             CardGroup {
                 row { p ->
