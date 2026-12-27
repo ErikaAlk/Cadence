@@ -70,7 +70,7 @@ fun CourseDetailSheet(
     val colors = cadenceColors
 
     var editing by rememberSaveable(session.id) { mutableStateOf<EditTarget?>(null) }
-    var confirmDelete by remember { mutableStateOf(false) }
+    var confirmDelete by remember(session.course) { mutableStateOf(false) }
 
     val course = session.course
     val periods = schedule.periodsFor(session)
@@ -242,8 +242,7 @@ fun CourseDetailSheet(
                 CoDialogButton("删除", CoDialogButtonRole.Danger) {
                     // 面板马上就关，它的作用域一取消，删到一半或者后处理没跑完。所以放在 App 级的作用域里
                     graph.scope.launch {
-                        graph.repository.deleteCourse(course.id)
-                        graph.postCommit.onScheduleChanged()
+                        if (graph.repository.deleteManualCourse(course)) graph.postCommit.onScheduleChanged()
                     }
                     onDismiss()
                 },

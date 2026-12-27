@@ -426,7 +426,10 @@ class ScheduleRepository(
     suspend fun renameCourse(courseId: String, officialName: String) =
         updateCourse(courseId) { it.copy(officialName = officialName) }
 
-    suspend fun deleteCourse(courseId: String) = db.courses().deleteByIds(listOf(courseId))
+    suspend fun deleteManualCourse(expected: Course): Boolean =
+        expected.isManual && db.courses().deleteIfCurrent(
+            expected.id, Course.SOURCE_MANUAL, expected.createdAt.toEpochMilli(), expected.updatedAt.toEpochMilli(),
+        ) > 0
 
     // ── 学期 ────────────────────────────────────────────────
 

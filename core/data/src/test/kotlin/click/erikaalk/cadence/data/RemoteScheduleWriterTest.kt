@@ -1483,6 +1483,30 @@ class RemoteScheduleWriterTest {
     }
 
     @Test
+    fun `手动删除入口不能删除教务课和对应的个人覆盖`() = runTest {
+        val session = importWithOverride()
+        val school = db.courses().getAll().single()
+        assertEquals(false, repo.deleteManualCourse(school.toModel()))
+        assertEquals(false, repo.deleteManualCourse(school.toModel().copy(sourceId = "manual")))
+        assertEquals(school, db.courses().byId(school.id))
+        assertEquals(overriddenAt503(session), override(session))
+    }
+
+    @Test
+    fun `旧详情不能删除修改后的手动课且最新详情只能删除一次`() = runTest {
+        val draft = ManualSessionDraft(dayOfWeek = DayOfWeek.MONDAY, startPeriod = 3, endPeriod = 4, weeks = WeekSet.of(7))
+        val id = repo.addManualCourse("自习", sessions = listOf(draft))
+        val original = checkNotNull(db.courses().byId(id))
+        val changed = original.copy(updatedAt = original.updatedAt + 1000, note = "带书")
+        db.courses().update(changed)
+        assertEquals(false, repo.deleteManualCourse(original.toModel()))
+        assertEquals(changed, db.courses().byId(id))
+        assertEquals(true, repo.deleteManualCourse(changed.toModel()))
+        assertNull(db.sessions().byId(draft.id))
+        assertEquals(false, repo.deleteManualCourse(changed.toModel()))
+    }
+
+    @Test
     fun `重复保存课程个人设置不会更新课程记录`() = runTest {
         sync(monday)
         val course = db.courses().getAll().single()
