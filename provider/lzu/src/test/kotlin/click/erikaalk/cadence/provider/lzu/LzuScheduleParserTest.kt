@@ -164,7 +164,11 @@ class LzuScheduleParserTest {
     }
 
     @Test fun `周次字段为空或待定时不能按整学期导入`() {
-        for (weeks in listOf("周次：", "周次：null", "上课周次: 待定", "教学周：暂无", "周次：<br>教室：A101")) {
+        val incomplete = listOf(
+            "周次：", "周次：null", "上课周次: 待定", "教学周：暂无", "周次：<br>教室：A101",
+            "单周：", "双周: 待定", "全周：暂无", "单周：<br>教室：A101", "双周：<br>待定",
+        )
+        for (weeks in incomplete) {
             val outcome = LzuScheduleParser.parse(gridHtml.replaceFirst("1-16周", weeks))
             assertTrue(weeks, outcome is LzuScheduleParser.Outcome.NotASchedule && outcome.tableFound)
         }

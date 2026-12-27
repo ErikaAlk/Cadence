@@ -713,7 +713,8 @@ object LzuScheduleParser {
     }
 
     private fun isWeeks(line: String): Boolean =
-        (line.startsWith("全周") && line.replace(PAREN_GROUP, "").trim() == "全周") ||
+        (line.startsWith("全周") && (MODIFIER_LABEL.matchesAt(line.weekSpacing(), 0) ||
+            line.replace(PAREN_GROUP, "").trim() == "全周")) ||
         (WEEK_MARKER.containsMatchIn(line.weekSpacing()) && NUMBER.containsMatchIn(line)) ||
             line.contains("单周") || line.contains("双周")
 
@@ -759,6 +760,7 @@ object LzuScheduleParser {
         }
         if (EMPTY_WEEK_ITEM.containsMatchIn(normalized)) return WeekSet.EMPTY
         val schedule = if ("学时" in normalized) normalized.replace(TEACHING_HOURS, "") else normalized
+        if (INCOMPLETE_MODIFIER.containsMatchIn(schedule)) return WeekSet.EMPTY
         return scheduledWeeks(schedule.replace(MODIFIER_LABEL, "$1"))
     }
 
@@ -829,6 +831,7 @@ object LzuScheduleParser {
     private val COURSE_TITLE = Regex("""(?:<<.+>>|《.+》|〈.+〉)\s*(?:[;；].*)?""")
     private val COURSE_FIELD = Regex("""^(课程名称|课名|(?:任课|授课)?教师|(?:上课)?(?:教室|地点))[\s　]*[:：]""")
     private val MODIFIER_LABEL = Regex("""([单双全]周)\s*[:：]\s*""")
+    private val INCOMPLETE_MODIFIER = Regex("""[单双全]周\s*[:：](?!\s*[(（]?\s*第?\s*$DIGIT)""")
     // 「1,3,5周」共用一个标记，只有完整周次之后才开始下一组。
     private val WEEK_PREFIX = Regex("""([,，、;；]\s*[单双全]周)\s+(?=第?\s*$DIGIT)""")
     private val WEEK_SEPARATOR = Regex("""(?<=[周单双）)])(?:\s*[,，、;；]\s*(?=(?:[单双全]周(?:\s*[(（]\s*)?)?第?\s*$DIGIT)|\s+(?=第?\s*$DIGIT))""")
