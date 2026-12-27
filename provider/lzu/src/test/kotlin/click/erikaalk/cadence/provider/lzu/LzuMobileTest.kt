@@ -166,6 +166,17 @@ class LzuMobileTest {
         }
     }
 
+    @Test fun `同一教学安排的多条记录重叠时合并为完整时段`() {
+        val rows = listOf("11100000000000", "00110000000000", "01000000000000").map { mask ->
+            Json.parseToJsonElement("""{"kcmc":"通信原理","jc":"$mask","skxql":2,"week":"1,3"}""").jsonObject
+        }
+        val semester = LzuMobile.SemesterRows()
+        assertIs<ProviderResult.Success<Unit>>(semester.append(rows))
+        val session = semester.finish().value.courses.single().sessions.single()
+        assertEquals(1..4, session.startPeriod..session.endPeriod)
+        assertEquals(WeekSet.parse("1,3"), session.weeks)
+    }
+
     @Test fun `同一课程分教室连排时每间教室各自合并`() {
         val rows = listOf("10000000000000", "01000000000000").flatMap { mask ->
             listOf("A101", "B202").map { room ->

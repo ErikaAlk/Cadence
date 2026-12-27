@@ -118,7 +118,7 @@ object LzuScheduleParser {
 
     /**
      * 大节课表把连排的两小节写成**两行**（没有 rowspan），同一堂课于是被读成
-     * 「第1节」「第2节」两条。相邻且其余字段都一样的合并回一条，
+     * 「第1节」「第2节」两条。相邻或重叠且其余字段都一样的合并回一条，
      * 否则课表画成两块、提醒也会响两遍。
      */
     private fun mergeAdjacent(sessions: List<NormalizedSession>): List<NormalizedSession> {
@@ -135,9 +135,9 @@ object LzuScheduleParser {
                 last.weeks == s.weeks &&
                 last.teacher == s.teacher &&
                 last.location == s.location &&
-                last.endPeriod + 1 == s.startPeriod
+                s.startPeriod <= last.endPeriod + 1
             if (continues) {
-                out[out.lastIndex] = last.copy(endPeriod = s.endPeriod)
+                out[out.lastIndex] = last.copy(endPeriod = maxOf(last.endPeriod, s.endPeriod))
             } else {
                 out += s
             }
