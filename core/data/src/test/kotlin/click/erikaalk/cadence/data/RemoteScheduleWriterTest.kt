@@ -633,6 +633,49 @@ class RemoteScheduleWriterTest {
     }
 
     @Test
+    fun `独立编号或中间有空档的排课不把整段拆回旧时段`() = runTest {
+        val first = monday.copy(startPeriod = 1, endPeriod = 2)
+        val other = monday.copy(dayOfWeek = DayOfWeek.TUESDAY, sourceSessionId = null)
+        sync(first, monday.copy(sourceSessionId = "s2"), other.copy(startPeriod = 1, endPeriod = 1), other)
+        for (row in db.sessions().getAll().filter { it.startPeriod == 3 }) {
+            repo.setOverride(SessionOverride(row.id, location = "C303"))
+        }
+        val merged = remote(monday.copy(startPeriod = 1), other.copy(startPeriod = 1))
+        writer.commit(merged)
+        assertEquals(listOf(1..4, 1..4), db.sessions().getAll().map { it.startPeriod..it.endPeriod })
+        assertEquals(SyncOutcome.NoChanges, writer.commit(merged))
+    }
+
+    @Test
+    fun `前半学期已有整段不影响后半学期的分段修改`() = runTest {
+        val full = monday.copy(sourceSessionId = null, startPeriod = 1, weeks = WeekSet.range(1, 8))
+        val later = full.copy(weeks = WeekSet.range(9, 16))
+        sync(full, later.copy(endPeriod = 2), later.copy(startPeriod = 3))
+        val id = db.sessions().getAll().single { it.startPeriod == 3 }.id
+        repo.setOverride(SessionOverride(id, location = "C303"))
+        assertEquals(SyncOutcome.NoChanges, writer.commit(remote(full, later)))
+        assertEquals("C303", override(id)?.location)
+    }
+
+    @Test
+    fun `学校直接将两段课合为整段时自定义教室仍只用于后两节`() = runTest {
+        val first = monday.copy(startPeriod = 1, endPeriod = 2)
+        sync(first, monday)
+        val id = db.sessions().getAll().single { it.startPeriod == 3 }.id
+        repo.setOverride(SessionOverride(id, location = "C303"))
+        val merged = remote(monday.copy(startPeriod = 1, location = "B201"))
+        val result = writer.commit(merged) as SyncOutcome.Applied
+        assertEquals(id, result.conflicts.single().sessionId)
+        val saved = repo.currentSchedule().sessions.sortedBy { it.startPeriod }
+        assertEquals(listOf(1..2, 3..4), saved.map { it.startPeriod..it.endPeriod })
+        assertEquals(listOf("B201", "C303"), saved.map { it.location })
+        assertEquals(SyncOutcome.NoChanges, writer.commit(merged))
+        repo.clearOverride(id)
+        assertEquals(true, writer.commit(merged) is SyncOutcome.Applied)
+        assertEquals(1, db.sessions().getAll().size)
+    }
+
+    @Test
     fun `教务合并周次时不同周的个人备注仍各自保留`() = runTest {
         sync(monday.copy(weeks = WeekSet.range(1, 8)), monday.copy(weeks = WeekSet.range(9, 16)))
         val saved = db.sessions().getAll().map { it.copy(note = "上课周次 ${it.toModel().weeks}") }

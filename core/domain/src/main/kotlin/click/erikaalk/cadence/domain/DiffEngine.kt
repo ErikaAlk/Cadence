@@ -158,6 +158,13 @@ object DiffEngine {
         }
     }
 
+    fun hasAdjacentPeriods(course: CourseWithSessions): Boolean {
+        val rows = course.sessions
+        if (rows.size < 2) return false
+        val starts = rows.mapTo(hashSetOf()) { Triple(it.dayOfWeek, it.weeks, it.startPeriod) }
+        return rows.any { Triple(it.dayOfWeek, it.weeks, it.endPeriod + 1) in starts }
+    }
+
     fun diff(
         local: List<CourseWithSessions>,
         remote: NormalizedSchedule,
@@ -180,7 +187,8 @@ object DiffEngine {
                 added += rc
                 continue
             }
-            val adjusted = rc.preserveLocalWeeks(match, overriddenSessionIds)
+            val adjusted = rc.preserveLocalPeriods(match, overriddenSessionIds)
+                .preserveLocalWeeks(match, overriddenSessionIds)
                 .preserveOverriddenPeriods(match, overriddenSessionIds)
             val d = diffCourse(match, adjusted)
             if (d.hasChanges) changed += d else {
@@ -276,6 +284,34 @@ object DiffEngine {
     private fun CourseSession.hasPersonalChanges(overriddenIds: Set<String>) =
         !note.isNullOrBlank() || id in overriddenIds
 
+    /** 学校直接返回整段时，仅恢复能完整拼成该段、没有重叠和独立编号的原排课。 */
+    private fun NormalizedCourse.preserveLocalPeriods(
+        local: CourseWithSessions,
+        overriddenIds: Set<String>,
+    ): NormalizedCourse {
+        if (local.sessions.size < 2 || local.sessions.none { it.hasPersonalChanges(overriddenIds) }) return this
+        val byDay = local.sessions.groupBy { it.dayOfWeek }
+        val intact = local.sessions.mapTo(hashSetOf()) { it.key().time() }
+        return copy(sessions = sessions.flatMap { remote ->
+            if (remote.hasMergedPeriods || remote.startPeriod == remote.endPeriod || remote.key().time() in intact)
+                return@flatMap listOf(remote)
+            fun overlaps(day: DayOfWeek, start: Int, end: Int, weeks: WeekSet) =
+                day == remote.dayOfWeek && start <= remote.endPeriod && end >= remote.startPeriod &&
+                    (weeks intersect remote.weeks).isNotEmpty
+            val parts = byDay[remote.dayOfWeek].orEmpty()
+                .filter { overlaps(it.dayOfWeek, it.startPeriod, it.endPeriod, it.weeks) }
+                .sortedBy { it.startPeriod }
+            if (parts.size < 2 || parts.none { it.hasPersonalChanges(overriddenIds) } ||
+                parts.first().startPeriod != remote.startPeriod || parts.last().endPeriod != remote.endPeriod ||
+                parts.any { it.weeks != remote.weeks ||
+                    (!it.sourceSessionId.isNullOrBlank() && it.sourceSessionId != remote.sourceSessionId) } ||
+                parts.zipWithNext().any { (a, b) -> a.endPeriod + 1 != b.startPeriod } ||
+                sessions.count { overlaps(it.dayOfWeek, it.startPeriod, it.endPeriod, it.weeks) } != 1
+            ) listOf(remote)
+            else parts.map { remote.copy(startPeriod = it.startPeriod, endPeriod = it.endPeriod) }
+        })
+    }
+
     /** 学校直接给出整段周次时，只在原有排课恰好覆盖新记录且没有平行班次时拆回原周段。 */
     private fun NormalizedCourse.preserveLocalWeeks(
         local: CourseWithSessions,
@@ -307,7 +343,6 @@ object DiffEngine {
         val unmatched = overrides.filterNot { it.key() in intact }
         if (unmatched.isEmpty()) return this
         // 合并后的时间仍一一对应时，教师和教室变化只参与字段比较。
-        fun SessionKey.time() = copy(teacher = "", location = "")
         val mergedTimes = sessions.filter { it.beforeWeekMerge.isNotEmpty() }.mapTo(hashSetOf()) { it.key().time() }
         val remoteCounts = sessions.groupingBy { it.key().time() }.eachCount()
         val localCounts = local.sessions.groupingBy { it.key().time() }.eachCount()
@@ -538,6 +573,8 @@ object DiffEngine {
         val teacher: String,
         val location: String,
     )
+
+    private fun SessionKey.time() = copy(teacher = "", location = "")
 
     private fun CourseSession.key() =
         SessionKey(dayOfWeek, startPeriod, endPeriod, weeks, teacher.orEmpty().trim(), location.orEmpty().trim())
