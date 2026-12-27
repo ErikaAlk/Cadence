@@ -260,27 +260,40 @@ object DiffEngine {
             time !in mergedTimes || remoteCounts[time] != 1 || localCounts[time] != 1
         }
         if (edited.isEmpty()) return this
+        // 一条个人修改只恢复一组排课。优先选择原教室、教师及完整周次都一致的分段。
+        fun candidate(old: CourseSession, parts: List<NormalizedSession>): NormalizedSession? {
+            val key = old.key()
+            return parts.asSequence().filter { part ->
+                old.dayOfWeek == part.dayOfWeek && (old.weeks intersect part.weeks).isNotEmpty &&
+                    (old.startPeriod == part.startPeriod && old.endPeriod == part.endPeriod ||
+                        (old.startPeriod..old.endPeriod) in part.originalPeriods)
+            }.maxByOrNull { part ->
+                val other = part.key()
+                (if (key.location == other.location) 4 else 0) +
+                    (if (key.teacher == other.teacher) 2 else 0) +
+                    (if (key.weeks == other.weeks) 1 else 0)
+            }
+        }
+        val groups = sessions.map { it.beforeWeekMerge }.filter { it.isNotEmpty() }.distinct()
+        val parts = groups.flatten()
+        val matching = edited.mapNotNullTo(hashSetOf()) { candidate(it, parts) }
+        val restore = groups.filterTo(hashSetOf()) { group -> group.any { it in matching } }
         val restored = mutableSetOf<List<NormalizedSession>>()
         val expanded = sessions.flatMap { remote ->
             val group = remote.beforeWeekMerge
             when {
-                group.isEmpty() -> listOf(remote)
-                group in restored -> emptyList()
-                group.any { part -> edited.any { old ->
-                    old.dayOfWeek == part.dayOfWeek && (old.weeks intersect part.weeks).isNotEmpty &&
-                        (old.startPeriod == part.startPeriod && old.endPeriod == part.endPeriod ||
-                            (old.startPeriod..old.endPeriod) in part.originalPeriods)
-                } } -> group.also { restored.add(it) }
-                else -> listOf(remote)
+                group !in restore -> listOf(remote)
+                restored.add(group) -> group
+                else -> emptyList()
+            }
+        }
+        val splitParts = edited.mapNotNullTo(hashSetOf()) { old ->
+            candidate(old, expanded)?.takeIf { remote ->
+                old.startPeriod != remote.startPeriod || old.endPeriod != remote.endPeriod
             }
         }
         return copy(sessions = expanded.flatMap { remote ->
-            val split = remote.originalPeriods.isNotEmpty() && edited.any { old ->
-                old.dayOfWeek == remote.dayOfWeek && (old.weeks intersect remote.weeks).isNotEmpty &&
-                    (old.startPeriod != remote.startPeriod || old.endPeriod != remote.endPeriod) &&
-                    (old.startPeriod..old.endPeriod) in remote.originalPeriods
-            }
-            if (split) remote.originalPeriods.map { range ->
+            if (remote in splitParts) remote.originalPeriods.map { range ->
                 remote.copy(startPeriod = range.first, endPeriod = range.last, originalPeriods = emptyList())
             } else listOf(remote)
         })

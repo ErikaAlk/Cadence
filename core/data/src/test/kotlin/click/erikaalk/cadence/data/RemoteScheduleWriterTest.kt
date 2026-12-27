@@ -114,6 +114,23 @@ class RemoteScheduleWriterTest {
     }
 
     @Test
+    fun `同一时段多个教室只有被修改的教室保留跨周分段`() = runTest {
+        val full = monday.copy(sourceSessionId = null, startPeriod = 1, weeks = WeekSet.of(1, 2))
+        val part = full.copy(startPeriod = 2, endPeriod = 2, weeks = WeekSet.of(2))
+        val other = full.copy(location = "B202")
+        val otherPart = part.copy(location = "B202")
+        sync(full, part, other, otherPart)
+        val id = db.sessions().getAll().single { it.startPeriod == 2 && it.location == full.location }.id
+        repo.setOverride(SessionOverride(id, location = "A101"))
+        val merged = remote(other.copy(beforeWeekMerge = listOf(other, otherPart)), full.copy(beforeWeekMerge = listOf(full, part)))
+        writer.commit(merged)
+        assertEquals(3, db.sessions().getAll().size)
+        assertEquals(id, db.sessions().getAll().single { it.startPeriod == 2 }.id)
+        assertEquals(overriddenAt503(id), override(id))
+        assertEquals(SyncOutcome.NoChanges, writer.commit(merged))
+    }
+
+    @Test
     fun `跨周合并后学校仅更换教师不会扩大个人教室的生效周次`() = runTest {
         val first = monday.copy(sourceSessionId = null, startPeriod = 1, endPeriod = 2, weeks = WeekSet.of(1))
         val second = first.copy(endPeriod = 3, weeks = WeekSet.of(2))
