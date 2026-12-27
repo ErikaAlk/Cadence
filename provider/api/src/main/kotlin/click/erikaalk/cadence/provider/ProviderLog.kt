@@ -28,6 +28,7 @@ object ProviderLog {
     /** Retrofit 回调不在请求协程中，发起请求时绑定本次诊断。 */
     fun requestLogger(tag: String, elapsedMillis: (() -> Long)? = null): (String) -> Unit {
         val trace = active.get()
+        if (trace == null && sink == null) return {}
         return { message ->
             val elapsed = elapsedMillis?.invoke()
             val line = if (elapsed == null) message else "$message $elapsed 毫秒"
@@ -36,6 +37,7 @@ object ProviderLog {
     }
 
     private fun write(tag: String, message: String, warning: Boolean, trace: Trace?, elapsed: Long? = null) {
+        if (trace == null && sink == null) return
         val clean = sanitize(message)
         trace?.record(if (warning) "$tag  警告 · $clean" else "$tag  $clean", elapsed)
         sink?.log(tag, clean, warning)
