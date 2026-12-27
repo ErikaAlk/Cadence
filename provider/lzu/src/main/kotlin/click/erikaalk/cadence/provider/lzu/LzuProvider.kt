@@ -185,9 +185,12 @@ class LzuProvider(
 
     /** 这一页上值得继续跟的地址，按「像不像课表」分三档。 */
     private fun followables(page: LzuHttp.Page, doc: Document): Followables {
+        val anchors = doc.select("a[href], area[href]")
+        val personal = anchors.filter { it.attr("href").contains("showTimetable.do?") }
+            .map { it.absUrl("href") }
         val found = Followables(
-            timetable = timetableUrlsIn(page.html, page.url).sameSite(),
-            menu = doc.select("a[href]")
+            timetable = (personal + timetableUrlsIn(page.html, doc.baseUri())).sameSite(),
+            menu = anchors
                 .filter { it.text().contains("课表") }
                 .map { it.absUrl("href") }
                 .sameSite(),
@@ -242,4 +245,4 @@ private fun String.academicRequestUrl(): String? {
 }
 
 // 只从页面开头或分隔符后尝试匹配，避免在长脚本中逐字符重复扫描其余内容。
-private val TIMETABLE_RE = Regex("""(?:^|["'\s<>()])([^"'\s<>()]*showTimetable\.do\?[^"'\s<>()]+)""")
+private val TIMETABLE_RE = Regex("""(?:^|["'\s<>()])([^"'\s<>()=?#]*showTimetable\.do\?[^"'\s<>()]+)""")

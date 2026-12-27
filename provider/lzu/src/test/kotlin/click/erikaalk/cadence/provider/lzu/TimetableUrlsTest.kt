@@ -79,6 +79,29 @@ class TimetableUrlsTest {
     }
 
     @Test
+    fun `个人课表图片链接按页面声明的目录解析且不请求属性名开头的地址`() {
+        val links = LzuProvider().ScheduleLinks()
+        val home = checkNotNull(links.next())
+        val html = """<base href="/academic/manager/coursearrange/"><a href=showTimetable.do?id=2><img alt="查看"></a>"""
+        links.follow(LzuHttp.Page(home, html), org.jsoup.Jsoup.parse(html, home))
+        assertEquals(LzuEndpoints.BASE + LzuEndpoints.TIMETABLE_PATH + "?id=2", links.next())
+        assertEquals(LzuEndpoints.SCHEDULE_CANDIDATES.single(), links.next())
+        assertEquals(null, links.next())
+    }
+
+    @Test
+    fun `页面目录指向校外时跳过相对链接并保留校内绝对地址`() {
+        val links = LzuProvider().ScheduleLinks()
+        val home = checkNotNull(links.next())
+        val direct = LzuEndpoints.BASE + LzuEndpoints.TIMETABLE_PATH + "?id=3"
+        val html = """<base href="https://example.org/"><a href="showTimetable.do?id=2">课表</a><area href="$direct">"""
+        links.follow(LzuHttp.Page(home, html), org.jsoup.Jsoup.parse(html, home))
+        assertEquals(direct, links.next())
+        assertEquals(LzuEndpoints.SCHEDULE_CANDIDATES.single(), links.next())
+        assertEquals(null, links.next())
+    }
+
+    @Test
     fun `课表链接中的数字实体不会截断学期参数`() {
         for (separator in listOf("&#38;", "&#x26;", "&amp;", "&AMP;")) {
             val html = """<a href="showTimetable.do?id=1${separator}termid=2">课表</a>"""
