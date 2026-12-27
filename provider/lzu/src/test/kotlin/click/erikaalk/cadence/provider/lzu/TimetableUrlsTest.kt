@@ -1,10 +1,25 @@
 package click.erikaalk.cadence.provider.lzu
 
+import click.erikaalk.cadence.provider.ProviderError
+
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 class TimetableUrlsTest {
+    @Test
+    fun `网络中断或学校限制访问后停止查找其他课表入口`() {
+        for (error in listOf(ProviderError.Network("SocketTimeoutException"), ProviderError.AuthExpired,
+            ProviderError.Server(429), ProviderError.Server(503))) {
+            val links = LzuProvider().ScheduleLinks()
+            assertEquals(LzuEndpoints.HOME, links.next())
+            assertEquals(null, links.next(error))
+        }
+        val links = LzuProvider().ScheduleLinks()
+        assertEquals(LzuEndpoints.HOME, links.next())
+        assertEquals(LzuEndpoints.SCHEDULE_CANDIDATES.single(), links.next(ProviderError.Server(404)))
+    }
+
 
     @Test
     fun `重定向后菜单自身的链接不占用下一次访问`() {

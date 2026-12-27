@@ -117,14 +117,10 @@ class LzuProvider(
         var lastFailure: ProviderResult.Failure? = null
 
         while (true) {
-            val url = links.next() ?: break
+            val url = links.next(lastFailure?.error) ?: break
 
             when (val page = web.get(url, jar)) {
-                // 登录态没了就直接往上报，别继续试一堆路径把学校请求量刷上去
-                is ProviderResult.Failure -> {
-                    if (page.error is ProviderError.AuthExpired) return page
-                    lastFailure = page
-                }
+                is ProviderResult.Failure -> lastFailure = page
 
                 is ProviderResult.Success -> {
                     val doc = Jsoup.parse(page.value.html, page.value.url)
@@ -149,7 +145,10 @@ class LzuProvider(
         private val structure = ArrayDeque<String>(listOf(LzuEndpoints.HOME))
         private val terms = ArrayDeque(LzuEndpoints.SCHEDULE_CANDIDATES)
 
-        fun next(): String? {
+        fun next(error: ProviderError? = null): String? {
+            // 所有入口共用一个教务站点。连接失败、被限流或暂停服务时不再逐页等待。
+            if (error is ProviderError.AuthExpired || error is ProviderError.Network) return null
+            if (error is ProviderError.Server && (error.code == 429 || error.code == 503)) return null
             while (requested < MAX_PAGES) {
                 // 菜单层级过多时，给本学期入口和它指向的个人课表留出请求次数。
                 val reserve = MAX_PAGES - requested <= terms.size + 1
