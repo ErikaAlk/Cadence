@@ -11,6 +11,7 @@ import org.jsoup.nodes.TextNode
 import org.jsoup.select.NodeVisitor
 import java.time.DayOfWeek
 import java.time.format.TextStyle
+import java.util.EnumSet
 import java.util.Locale
 
 /**
@@ -153,8 +154,13 @@ object LzuScheduleParser {
      *
      * 地点或教师不一样就**不合**——那是真的两次不同安排。
      */
-    internal fun normalizeSessions(sessions: List<NormalizedSession>): List<NormalizedSession> {
-        if (sessions.size < 2) return sessions
+    internal fun normalizeSessions(sessions: Collection<NormalizedSession>): List<NormalizedSession> {
+        if (sessions.size < 2) return sessions.toList()
+        // 每个星期几只排一次时，没有同一时段可供合并。
+        if (sessions.size <= 7) {
+            val days = EnumSet.noneOf(DayOfWeek::class.java)
+            if (sessions.all { days.add(it.dayOfWeek) }) return sessions.sortedBy { it.dayOfWeek }
+        }
         val slots = mergeSameSlot(sessions)
         if (slots.size == 1) return slots
         return mergePeriodsAndWeeks(slots)
@@ -246,7 +252,7 @@ object LzuScheduleParser {
         val location: String?,
     )
 
-    private fun mergeSameSlot(sessions: List<NormalizedSession>): List<NormalizedSession> {
+    private fun mergeSameSlot(sessions: Collection<NormalizedSession>): List<NormalizedSession> {
         val bySlot = sessions.groupBy { Slot(it.dayOfWeek, it.startPeriod, it.endPeriod, it.teacher, it.location) }
         return bySlot.values.map { group ->
             val first = group.first()

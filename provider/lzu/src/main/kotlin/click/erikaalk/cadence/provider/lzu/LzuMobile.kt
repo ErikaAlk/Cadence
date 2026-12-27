@@ -252,7 +252,7 @@ class LzuMobile : AccountAdapter {
 
         fun finish(): ProviderResult.Success<NormalizedSchedule> {
             val courses = byName.map { (name, sessions) ->
-                NormalizedCourse(null, name, LzuScheduleParser.normalizeSessions(sessions.toList()))
+                NormalizedCourse(null, name, LzuScheduleParser.normalizeSessions(sessions))
             }
             return ProviderResult.Success(NormalizedSchedule(LzuProvider.PROVIDER_ID, null, courses, LzuPeriods.schedule))
         }
