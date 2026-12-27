@@ -246,7 +246,7 @@ private val REPORT_MAX_HEIGHT = 360.dp
 private suspend fun buildReport(graph: CadenceGraph, filesDir: File, sourceId: String): String {
     var pageInfo = ""
     var started = false
-    val report = describe(graph.accounts.fetchSchedule(sourceId,
+    val report = describeSchedule(graph.accounts.fetchSchedule(sourceId,
         onDiagnosticStart = {
             started = true
             if (BuildConfig.DEBUG) dumpPage(filesDir)
@@ -274,7 +274,7 @@ private fun trace(): String {
     return "\n\n请求轨迹：\n" + lines.joinToString("\n") { "  " + it }
 }
 
-private fun describe(result: ProviderResult<NormalizedSchedule>): String {
+internal fun describeSchedule(result: ProviderResult<NormalizedSchedule>): String {
     return when (result) {
         is ProviderResult.Success -> {
             val schedule = result.value
@@ -282,7 +282,7 @@ private fun describe(result: ProviderResult<NormalizedSchedule>): String {
                 appendLine("解析成功")
                 appendLine("课程数：" + schedule.courses.size)
                 appendLine()
-                schedule.courses.take(20).forEach { c ->
+                schedule.courses.forEach { c ->
                     appendLine(c.officialName)
                     c.sessions.forEach { s ->
                         appendLine(
