@@ -94,11 +94,12 @@ object LzuScheduleParser {
         if (cells.isEmpty()) return Outcome.NoCourses
 
         val byName = LinkedHashMap<String, MutableList<NormalizedSession>>()
+        val weeksByText = mutableMapOf<String, WeekSet>()
         for (cell in cells) {
             var hasCourse = false
             for (lines in cell.groups) {
                 if (lines.all(::isNoise)) continue
-                val entries = splitEntries(lines)
+                val entries = splitEntries(lines, weeksByText)
                     ?: return Outcome.NotASchedule("${cell.label()}的课程周次无效", tableFound = true)
                 if (entries.isEmpty()) return Outcome.NotASchedule("${cell.label()}的课程无法识别", tableFound = true)
                 for (entry in entries) {
@@ -607,7 +608,7 @@ object LzuScheduleParser {
      * 单双周共用一格时，一个格子里会有两门课。
      * 判据：已经收到过周次之后，又冒出一行不像教师/教室/周次的文本，那就是下一门课的课名。
      */
-    private fun splitEntries(raw: List<String>): List<Entry>? {
+    private fun splitEntries(raw: List<String>, weeksByText: MutableMap<String, WeekSet>): List<Entry>? {
         val lines = if (raw.any { it.startsWith("单双周") || it.isWeekLabel() }) normalizeWeekLabels(raw) ?: return null else raw
         val entries = mutableListOf<Entry>()
         var name: String? = null
@@ -703,7 +704,8 @@ object LzuScheduleParser {
                     val start = index
                     if (paired) index++
                     index = afterExclusions(lines, index)
-                    val parsed = parseWeeks(if (index == start) line else lines.subList(start, index).joinToString("", prefix = line))
+                    val text = if (index == start) line else lines.subList(start, index).joinToString("", prefix = line)
+                    val parsed = weeksByText.getOrPut(text) { parseWeeks(text) }
                     if (parsed.isEmpty) return null
                     weeks = (weeks ?: WeekSet.EMPTY) + parsed
                 }
