@@ -114,7 +114,7 @@ fun SettingsScreen(
     val icsLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/calendar")) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         val openedAt = graph.sync.restoreRevision
-        if (graph.sync.running.value.isNotEmpty()) snackBar.show("正在同步教务课表，结束后自动导出日历")
+        if (graph.sync.awaitingSchedule) snackBar.show("正在同步教务课表，保存后自动导出日历")
         val app = context.applicationContext
         graph.scope.launch(Dispatchers.Main.immediate) {
             val failure = runCatching {

@@ -90,7 +90,10 @@ internal class ScheduleRetryWindow {
 
 internal class ScheduleRequests(private val scope: CoroutineScope) {
     private data class Key(val source: String, val revision: Long, val restoreRevision: Long)
-    private val tasks = mutableMapOf<Key, Deferred<SyncOutcome?>>()
+    private class Request(val task: Deferred<SyncOutcome?>) {
+        val committed = CompletableDeferred<Unit>()
+    }
+    private val tasks = mutableMapOf<Key, Request>()
     private val visible = mutableMapOf<String, Key>()
     private val sources = MutableStateFlow<Map<String, ScheduleProgress>>(emptyMap())
     val running = sources.asStateFlow()
@@ -99,10 +102,10 @@ internal class ScheduleRequests(private val scope: CoroutineScope) {
         // 等到前台任务出队时，当前请求可能已经结束并从 tasks 移除。
         val active = synchronized(tasks) {
             if (tasks.isEmpty()) return null
-            tasks.filter { (key, task) -> key.restoreRevision == restoreRevision && !task.isCompleted }
+            tasks.filter { (key, request) -> key.restoreRevision == restoreRevision && !request.task.isCompleted }
         }
         if (active.isEmpty()) return null
-        return { source, revision -> active[Key(source, revision, restoreRevision)] }
+        return { source, revision -> active[Key(source, revision, restoreRevision)]?.task }
     }
 
     suspend fun forForegroundSharing(repo: ScheduleRepository, openedAt: Long, revision: (String) -> Long): Schedule? {
@@ -113,10 +116,11 @@ internal class ScheduleRequests(private val scope: CoroutineScope) {
     }
 
     suspend fun awaitCurrent(openedAt: Long, restored: Deferred<Unit>, revision: (String) -> Long): Boolean {
-        for (task in currentTasks(openedAt, revision)) {
+        for (request in currentTasks(openedAt, revision)) {
             select<Unit> {
                 restored.onAwait { }
-                task.onAwait { }
+                request.committed.onAwait { }
+                request.task.onAwait { }
             }
             if (restored.isCompleted) return false
         }
@@ -129,11 +133,14 @@ internal class ScheduleRequests(private val scope: CoroutineScope) {
         }
 
     fun progress(source: String, revision: Long, restoreRevision: Long, value: ScheduleProgress) {
-        synchronized(tasks) {
-            if (visible[source] == Key(source, revision, restoreRevision)) {
-                sources.value = sources.value + (source to value)
-            }
+        val key = Key(source, revision, restoreRevision)
+        val committed = synchronized(tasks) {
+            if (visible[source] != key) return
+            sources.value = sources.value + (source to value)
+            // 进入刷新阶段时数据库已经提交。导出可读取快照，其他同步仍复用完整任务。
+            if (value == ScheduleProgress.Refreshing) tasks[key]?.committed else null
         }
+        committed?.complete(Unit)
     }
 
     fun start(source: String, revision: Long, restoreRevision: Long, read: suspend () -> SyncOutcome?): Deferred<SyncOutcome?> {
@@ -146,14 +153,14 @@ internal class ScheduleRequests(private val scope: CoroutineScope) {
                     return CompletableDeferred(SyncOutcome.SessionChanged)
                 }
             }
-            tasks[key]?.takeUnless { it.isCompleted }?.let { return it }
+            tasks[key]?.task?.takeUnless { it.isCompleted }?.let { return it }
             val next = scope.async(start = CoroutineStart.LAZY) { read() }
-            tasks[key] = next
+            tasks[key] = Request(next)
             visible[source] = key
             sources.value = sources.value + (source to ScheduleProgress.Waiting)
             next.invokeOnCompletion {
                 synchronized(tasks) {
-                    if (tasks[key] === next) {
+                    if (tasks[key]?.task === next) {
                         tasks.remove(key)
                         if (visible[source] == key) {
                             visible.remove(source)
@@ -190,6 +197,7 @@ class SyncCoordinator(
     private val requests = ScheduleRequests(scope)
     private val retryWindow = accounts.retryWindow
     val running = requests.running
+    val awaitingSchedule get() = running.value.values.any { it != ScheduleProgress.Refreshing }
 
     private fun request(sourceId: String, revision: Long, restoreRevision: Long, automatic: Boolean) =
         requests.start(sourceId, revision, restoreRevision) {

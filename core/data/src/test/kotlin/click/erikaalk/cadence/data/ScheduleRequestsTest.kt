@@ -86,6 +86,29 @@ class ScheduleRequestsTest {
         old.complete(SyncOutcome.SessionChanged)
     }
 
+    @Test fun `课表提交后导出无需继续等待提醒刷新且同步任务仍被复用`() = runTest {
+        val requests = ScheduleRequests(this)
+        val refresh = CompletableDeferred<SyncOutcome>()
+        val sync = requests.start("school", 1, 2, refresh::await)
+        val restored = CompletableDeferred<Unit>()
+        requests.progress("school", 1, 2, ScheduleProgress.Updating)
+        val export = async(start = CoroutineStart.UNDISPATCHED) { requests.awaitCurrent(2, restored) { 1 } }
+        requests.progress("school", 0, 2, ScheduleProgress.Refreshing)
+        testScheduler.runCurrent()
+        assertEquals(false, export.isCompleted)
+        requests.progress("school", 1, 2, ScheduleProgress.Refreshing)
+        testScheduler.runCurrent()
+        assertEquals(true, export.isCompleted)
+        assertEquals(true, export.await())
+        assertEquals(true, requests.awaitCurrent(2, restored) { 1 })
+        assertEquals(false, sync.isCompleted)
+        assertSame(sync, requests.start("school", 1, 2, refresh::await))
+        restored.complete(Unit)
+        assertEquals(false, requests.awaitCurrent(2, restored) { 1 })
+        refresh.complete(SyncOutcome.NoChanges)
+        sync.await()
+    }
+
     @Test fun `刚完成的学校登录只供同来源首次读取使用且退出后失效`() {
         val logins = RecentSchoolLogins()
         logins.record("school", 100)
