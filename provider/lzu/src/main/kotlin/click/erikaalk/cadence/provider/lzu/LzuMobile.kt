@@ -6,6 +6,8 @@ import click.erikaalk.cadence.model.NormalizedSession
 import click.erikaalk.cadence.model.WeekSet
 import click.erikaalk.cadence.provider.*
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
 import okhttp3.MediaType.Companion.toMediaType
@@ -47,19 +49,10 @@ class LzuMobile : AccountAdapter {
         if (calendarResult is ProviderResult.Failure) return@withContext calendarResult
         val totalWeeks = (calendarResult as ProviderResult.Success).value
         ProviderLog.d("LzuMobile", "开始读取完整学期，共 $totalWeeks 周")
-        // 每周可能重复返回同一门课的整学期安排，只保留去重后的排课。
-        val semester = SemesterRows()
-        for (week in 1..totalWeeks) {
-            val result = request("/api/lzu-teaching-research/kcb/getZdyCourse", session,
+        readSemester(totalWeeks) { week ->
+            request("/api/lzu-teaching-research/kcb/getZdyCourse", session,
                 query = mapOf("zc" to week.toString(), "qsbz" to "0"))
-            if (result is ProviderResult.Failure) return@withContext result
-            val root = (result as ProviderResult.Success).value
-            val weekResult = scheduleResponse(root)
-            if (weekResult is ProviderResult.Failure) return@withContext weekResult
-            val parsed = semester.append((weekResult as ProviderResult.Success).value)
-            if (parsed is ProviderResult.Failure) return@withContext parsed
         }
-        semester.finish()
     }
 
     internal suspend fun request(
@@ -93,6 +86,34 @@ class LzuMobile : AccountAdapter {
         internal const val GATEWAY = "mobile_gateway_token"
         internal const val USER_AGENT = "Mozilla/5.0 (Linux; Android 12; wv) AppleWebKit/537.36 Chrome/101.0.4951.61 Mobile Safari/537.36 lzdx_ua JHZF_LZDXAPP"
         fun hasSession(session: ProviderSession) = session.extras.containsKey(GATEWAY)
+
+        private const val WEEKS_PER_BATCH = 3
+
+        internal suspend fun readSemester(
+            totalWeeks: Int,
+            load: suspend (Int) -> ProviderResult<JsonObject>,
+        ): ProviderResult<NormalizedSchedule> = coroutineScope {
+            require(totalWeeks in 1..WeekSet.MAX_WEEK)
+            val semester = SemesterRows()
+            // 同批请求并行，按周序合并。整批校验通过后再读取下一批。
+            for (batch in (1..totalWeeks).chunked(WEEKS_PER_BATCH)) {
+                val pending = batch.map { week -> async { load(week) } }
+                for (task in pending) {
+                    val parsed = when (val response = task.await()) {
+                        is ProviderResult.Failure -> response
+                        is ProviderResult.Success -> when (val rows = scheduleResponse(response.value)) {
+                            is ProviderResult.Failure -> rows
+                            is ProviderResult.Success -> semester.append(rows.value)
+                        }
+                    }
+                    if (parsed is ProviderResult.Failure) {
+                        pending.forEach { it.cancel() }
+                        return@coroutineScope parsed
+                    }
+                }
+            }
+            semester.finish()
+        }
 
         internal fun loginResponse(root: JsonObject): ProviderResult<ProviderSession> {
             val code = root.intOrNull("code") ?: return mobileParseFailure("登录响应缺少状态码")

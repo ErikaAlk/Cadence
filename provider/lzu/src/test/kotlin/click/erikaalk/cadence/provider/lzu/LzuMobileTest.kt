@@ -58,6 +58,31 @@ class LzuMobileTest {
                 val result = assertIs<ProviderResult.Success<MobileBody>>(mobile.execute(request))
                 assertEquals(1, result.value.json?.intOrNull("code"))
             }
+            Files.writeString(input, """{"code":1,"data":[{"kcmc":"通信原理","jc":"11000000000000","skxql":"2","week":"1,2,3"}]}""")
+            var active = 0
+            var peak = 0
+            val requested = mutableListOf<Int>()
+            suspend fun readWeeks() = LzuMobile.readSemester(20) { week ->
+                requested += week
+                peak = maxOf(peak, ++active)
+                val response = mobile.execute(request)
+                active--
+                when (response) {
+                    is ProviderResult.Failure -> response
+                    is ProviderResult.Success -> ProviderResult.Success(requireNotNull(response.value.json))
+                }
+            }
+            val schedule = readWeeks()
+            assertEquals((1..20).toList(), requested.sorted())
+            assertEquals(3, peak)
+            val course = assertIs<ProviderResult.Success<click.erikaalk.cadence.model.NormalizedSchedule>>(schedule)
+                .value.courses.single()
+            assertEquals(WeekSet.range(1, 3), course.sessions.single().weeks)
+            requested.clear()
+            Files.writeString(input, """{"code":1,"data":[{}]}""")
+            val failure = assertIs<ProviderResult.Failure>(readWeeks())
+            assertIs<ProviderError.ParseFailed>(failure.error)
+            assertTrue(requested.isNotEmpty() && requested.all { it <= 3 })
         } finally {
             server.stop(0)
             Files.delete(input)
