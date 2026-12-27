@@ -1,5 +1,8 @@
 package click.erikaalk.cadence.provider
 
+import kotlinx.coroutines.asContextElement
+import kotlinx.coroutines.withContext
+
 /**
  * Provider 层的日志出口。**日志里禁止出现 Cookie / Token / 密码 / 完整认证 header**，
  * Debug 也不行（设计需求 §40）。所以这里只收已经脱敏的文本，
@@ -18,38 +21,44 @@ object ProviderLog {
         this.sink = sink
     }
 
-    fun d(tag: String, message: String) {
-        val clean = sanitize(message)
-        record(tag, clean)
-        sink?.log(tag, clean, null)
+    fun d(tag: String, message: String) = write(tag, message, null, active.get())
+
+    fun w(tag: String, message: String, error: Throwable? = null) = write(tag, message, error, active.get())
+
+    /** Retrofit 回调不在请求协程中，发起请求时绑定本次诊断。 */
+    fun requestLogger(tag: String): (String) -> Unit {
+        val trace = active.get()
+        return { message -> write(tag, message, null, trace) }
     }
 
-    fun w(tag: String, message: String, error: Throwable? = null) {
+    private fun write(tag: String, message: String, error: Throwable?, trace: Trace?) {
         val clean = sanitize(message)
-        record(tag, clean)
+        trace?.record("$tag  $clean")
         sink?.log(tag, clean, error)
     }
 
-    /**
-     * 最近若干条，给「解析诊断」页用——同步失败时光有一句结论没法定位，
-     * 得看见请求实际走到了哪一步。存的是**已脱敏**的文本，只在内存里。
-     */
-    @Synchronized
-    fun recent(): List<String> = recent.toList()
+    private val active = ThreadLocal<Trace?>()
 
-    @Synchronized
-    fun clearRecent() {
-        recent.clear()
+    suspend fun <T> capture(block: suspend () -> T): Pair<T, List<String>> {
+        val trace = Trace()
+        val result = withContext(active.asContextElement(trace)) { block() }
+        return result to trace.lines()
     }
 
-    @Synchronized
-    private fun record(tag: String, message: String) {
-        recent.addLast("$tag  $message")
-        while (recent.size > MAX_RECENT) recent.removeFirst()
+    private class Trace {
+        private val recent = ArrayDeque<String>()
+
+        @Synchronized
+        fun record(message: String) {
+            recent.addLast(message)
+            while (recent.size > MAX_RECENT) recent.removeFirst()
+        }
+
+        @Synchronized
+        fun lines(): List<String> = recent.toList()
     }
 
     private const val MAX_RECENT = 60
-    private val recent = ArrayDeque<String>()
 
     /**
      * 最后一道防线：即使调用方不小心把 cookie 串拼进了消息，也不会落到日志里。

@@ -1,13 +1,52 @@
 package click.erikaalk.cadence.provider
 
 import java.util.UUID
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class ProviderLogTest {
     @Test
-    fun `认证信息在写入请求记录前整行隐藏`() {
+    fun `并发诊断各自保留请求且不混入其他任务`() = runBlocking {
+        val started = CompletableDeferred<Unit>()
+        val finish = CompletableDeferred<Unit>()
+        val first = async {
+            ProviderLog.capture {
+                ProviderLog.d("甲", "开始")
+                started.complete(Unit)
+                finish.await()
+                withContext(Dispatchers.IO) { ProviderLog.d("甲", "结束") }
+            }.second
+        }
+        started.await()
+        ProviderLog.d("其他", "自动同步")
+        val second = ProviderLog.capture { ProviderLog.d("乙", "完成") }.second
+        finish.complete(Unit)
+        assertEquals(listOf("乙  完成"), second)
+        assertEquals(listOf("甲  开始", "甲  结束"), first.await())
+    }
+
+    @Test
+    fun `跨线程回调归入发起请求的诊断并限制记录数量`() = runBlocking {
+        val (_, lines) = ProviderLog.capture {
+            val log = ProviderLog.requestLogger("课表")
+            val (_, other) = ProviderLog.capture {
+                withContext(Dispatchers.IO) { repeat(65) { log("请求 $it") } }
+            }
+            assertTrue(other.isEmpty())
+        }
+        assertEquals(60, lines.size)
+        assertEquals("课表  请求 5", lines.first())
+    }
+
+    @Test
+    fun `认证信息在写入请求记录前整行隐藏`() = runBlocking {
         val secret = UUID.randomUUID().toString()
         val messages = listOf(
             "Authorization: Bearer $secret",
@@ -20,8 +59,7 @@ class ProviderLogTest {
             "会话;jsessionid=$secret",
         )
         for (message in messages) {
-            ProviderLog.d("教务", "$message\n读取课表完成")
-            val record = ProviderLog.recent().last()
+            val record = ProviderLog.capture { ProviderLog.d("教务", "$message\n读取课表完成") }.second.single()
             assertFalse(secret in record)
             assertTrue("读取课表完成" in record)
         }

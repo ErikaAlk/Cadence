@@ -54,13 +54,14 @@ internal class MobileTransport(client: OkHttpClient, encrypted: Boolean = false)
 
     suspend fun execute(request: Request): ProviderResult<MobileBody> = suspendCancellableCoroutine { continuation ->
         val started = System.nanoTime()
+        val log = ProviderLog.requestLogger("SchoolRequest")
         val headers = request.headers.toMap()
         val call = if (request.method == "POST") endpoint.post(request.url.toString(), headers, checkNotNull(request.body))
             else endpoint.get(request.url.toString(), headers)
         continuation.invokeOnCancellation { call.cancel() }
         call.enqueue(object : Callback<MobileBody> {
             override fun onResponse(call: Call<MobileBody>, response: Response<MobileBody>) {
-                ProviderLog.d("SchoolRequest", "${request.url.encodedPath.substringAfterLast('/')} ${response.code()} ${(System.nanoTime() - started) / 1_000_000}ms")
+                log("${request.url.encodedPath.substringAfterLast('/')} ${response.code()} ${(System.nanoTime() - started) / 1_000_000}ms")
                 val body = response.body()
                 val result = when {
                     response.code() == 401 || response.code() == 403 -> ProviderResult.Failure(ProviderError.AuthExpired)

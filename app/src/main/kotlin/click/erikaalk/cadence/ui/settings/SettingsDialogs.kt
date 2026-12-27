@@ -309,19 +309,21 @@ private suspend fun buildReport(
 ): String {
     var pageInfo = ""
     var started = false
-    val report = describeSchedule(graph.accounts.fetchSchedule(sourceId,
-        onDiagnosticStart = {
-            started = true
-            onProgress("正在读取课表…")
-            if (BuildConfig.DEBUG) dumpPage(filesDir)
-            ProviderLog.clearRecent()
-        },
-        onDiagnosticPage = if (BuildConfig.DEBUG) { html -> pageInfo = dumpPage(filesDir, html) } else null,
-        onWeekProgress = { completed, total ->
-            onProgress(if (completed == total) "正在生成诊断报告…" else "已读取 $completed/$total 周")
-        },
-    ))
-    return if (started) report + trace() + pageInfo else report
+    val (result, lines) = ProviderLog.capture {
+        graph.accounts.fetchSchedule(sourceId,
+            onDiagnosticStart = {
+                started = true
+                onProgress("正在读取课表…")
+                if (BuildConfig.DEBUG) dumpPage(filesDir)
+            },
+            onDiagnosticPage = if (BuildConfig.DEBUG) { html -> pageInfo = dumpPage(filesDir, html) } else null,
+            onWeekProgress = { completed, total ->
+                onProgress(if (completed == total) "正在生成诊断报告…" else "已读取 $completed/$total 周")
+            },
+        )
+    }
+    val report = describeSchedule(result)
+    return if (started) report + trace(lines) + pageInfo else report
 }
 
 internal fun dumpPage(filesDir: File, html: String? = null): String {
@@ -335,8 +337,7 @@ internal fun dumpPage(filesDir: File, html: String? = null): String {
 }
 
 /** 请求实际走到哪一步。只有 host + path，没有 query、没有 cookie。 */
-private fun trace(): String {
-    val lines = ProviderLog.recent()
+private fun trace(lines: List<String>): String {
     if (lines.isEmpty()) return ""
     return "\n\n请求轨迹：\n" + lines.joinToString("\n") { "  " + it }
 }
