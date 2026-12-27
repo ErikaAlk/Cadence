@@ -34,6 +34,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import click.erikaalk.cadence.CadenceGraph
+import click.erikaalk.cadence.data.CoupleSettings
 import click.erikaalk.cadence.data.SyncOutcome
 import click.erikaalk.cadence.designsystem.CadenceGap
 import click.erikaalk.cadence.designsystem.CadencePadding
@@ -61,7 +62,7 @@ import click.erikaalk.coloroskit.components.CoDialogButton
 import click.erikaalk.coloroskit.components.CoDialogButtonRole
 import click.erikaalk.coloroskit.components.CoNumberPicker
 import click.erikaalk.coloroskit.components.CoPanelTitleBar
-import click.erikaalk.coloroskit.components.CoSegmentedButton
+import click.erikaalk.coloroskit.components.CoChoiceItem
 import click.erikaalk.coloroskit.components.CoTextField
 import click.erikaalk.coloroskit.components.LocalCoBottomSheetClose
 import click.erikaalk.coloroskit.tokens.CoTokens
@@ -428,40 +429,36 @@ internal fun describeSchedule(result: ProviderResult<NormalizedSchedule>, timing
  * 所以这一项是显式选的，不给默认猜；后果写在它下面。
  */
 @Composable
-fun CoupleConnectSheet(onDismiss: () -> Unit, onConnected: () -> Unit) {
+fun CoupleConnectSheet(initial: CoupleSettings, onDismiss: () -> Unit, onConnected: () -> Unit) {
     val graph = LocalContext.current.graph
     val colors = cadenceColors
     val scope = rememberCoroutineScope()
 
-    var user by remember { mutableStateOf("") }
+    var user by remember { mutableStateOf(initial.webdavUser) }
     var password by remember { mutableStateOf("") }
-    var myName by remember { mutableStateOf("") }
-    var slot by remember { mutableIntStateOf(1) }
+    var myName by remember { mutableStateOf(initial.myName) }
+    var slot by remember(user.trim()) {
+        mutableStateOf(initial.slot.takeIf { initial.connected && initial.webdavUser == user.trim() })
+    }
     var busy by remember { mutableStateOf(false) }
     var userError by remember { mutableStateOf<String?>(null) }
     var passwordError by remember { mutableStateOf<String?>(null) }
     var failure by remember { mutableStateOf<String?>(null) }
-
-    LaunchedEffect(Unit) {
-        val current = graph.settings.current().couple
-        user = current.webdavUser
-        myName = current.myName
-        slot = current.slot
-    }
 
     CoBottomSheet(onDismissRequest = onDismiss, grouped = true) {
         val close = LocalCoBottomSheetClose.current
         CoPanelTitleBar(
             "连接坚果云",
             dismiss = CoBarAction("取消", onClick = close, text = "取消", enabled = !busy),
-            confirm = CoBarAction(if (busy) "正在连接" else "连接", text = if (busy) "正在连接…" else "连接", enabled = !busy, onClick = {
+            confirm = CoBarAction(if (busy) "正在连接" else "连接", text = if (busy) "正在连接…" else "连接", enabled = !busy && slot != null, onClick = {
+                val selectedSlot = slot ?: return@CoBarAction
                 userError = "请输入坚果云账号".takeIf { user.isBlank() }
                 passwordError = "请输入应用密码".takeIf { password.isBlank() }
                 if (userError != null || passwordError != null) return@CoBarAction
                 busy = true
                 failure = null
                 scope.launch {
-                    val result = graph.couple.connect(user, password, slot, myName)
+                    val result = graph.couple.connect(user, password, selectedSlot, myName)
                     busy = false
                     if (result != null) {
                         failure = result
@@ -494,7 +491,7 @@ fun CoupleConnectSheet(onDismiss: () -> Unit, onConnected: () -> Unit) {
                 CoTextField(myName, { myName = it }, label = "我的名字（TA 那边看到的）", enabled = !busy)
             }
             // 不写这一句几乎必然填成登录密码，然后 401
-            CadenceFooter("应用密码在坚果云网页版“账户信息 - 安全选项”里生成，不是登录密码")
+            CadenceFooter("请在坚果云网页版“账户信息 → 安全选项”里生成应用密码")
             failure?.let {
                 CadenceText(
                     it,
@@ -511,13 +508,15 @@ fun CoupleConnectSheet(onDismiss: () -> Unit, onConnected: () -> Unit) {
                 color = colors.textSecondary,
                 modifier = Modifier.padding(start = CadencePadding.text, top = CoTokens.List.groupTop + CoTokens.List.categoryMarginV, bottom = CoTokens.List.categoryMarginV),
             )
-            CoSegmentedButton(
-                items = listOf("1 号", "2 号"),
-                selectedIndex = slot - 1,
-                onSelect = { if (!busy) slot = it + 1 },
-                modifier = Modifier.fillMaxWidth().padding(horizontal = CadencePadding.page),
-            )
-            CadenceFooter("两台手机要选不同的槽位，选成同一个会互相覆盖课表")
+            CoCard(contentPadding = PaddingValues(0.dp)) {
+                Column {
+                    for (number in 1..2) {
+                        CoChoiceItem("$number 号", selected = slot == number, onClick = { slot = number },
+                            enabled = !busy && user.isNotBlank())
+                    }
+                }
+            }
+            CadenceFooter("填写账号后请选择与对方不同的槽位，选成同一个会互相覆盖课表")
         }
     }
 }

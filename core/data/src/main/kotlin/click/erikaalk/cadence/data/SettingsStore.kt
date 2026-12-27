@@ -159,8 +159,9 @@ class SettingsStore(private val context: Context) {
     suspend fun setCampusCardAutoCode(enabled: Boolean) = edit { it[KEY_CARD_AUTO_CODE] = enabled }
 
     suspend fun setCoupleAccount(user: String, slot: Int, myName: String) = edit {
+        require(slot in 1..2) { "请选择 1 号或 2 号槽位" }
         it[KEY_COUPLE_USER] = user
-        it[KEY_COUPLE_SLOT] = if (slot == 2) 2 else 1
+        it[KEY_COUPLE_SLOT] = slot
         it[KEY_COUPLE_MY_NAME] = myName
         it[KEY_COUPLE_AUTO_PULL] = true
     }

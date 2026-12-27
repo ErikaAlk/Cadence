@@ -257,6 +257,7 @@ fun CoupleScreen(onBack: () -> Unit) {
 
     if (showConnect) {
         CoupleConnectSheet(
+            initial = couple,
             onDismiss = { showConnect = false },
             // 连上先跑一次，不然要等到下次打开 App 才有 TA 的课表
             onConnected = {

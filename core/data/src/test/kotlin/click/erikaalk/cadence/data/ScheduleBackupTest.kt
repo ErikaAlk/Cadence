@@ -481,6 +481,19 @@ class ScheduleBackupTest {
     }
 
     @Test
+    fun `网盘槽位无效时保留原账号和槽位`() = runTest {
+        val settings = SettingsStore(ApplicationProvider.getApplicationContext())
+        settings.setCoupleAccount("原账号", 2, "原课表")
+        val original = settings.current().couple
+        for (slot in listOf(0, 3)) {
+            assertFailsWith<IllegalArgumentException> {
+                settings.setCoupleAccount("新账号", slot, "新课表")
+            }
+            assertEquals(original, settings.current().couple)
+        }
+    }
+
+    @Test
     fun `情侣课表可以保存界面允许的全部周次偏移`() = runTest {
         val settings = SettingsStore(ApplicationProvider.getApplicationContext())
         for (offset in listOf(11, -11, 20, -20, 21, -21, 0)) {

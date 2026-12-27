@@ -102,6 +102,7 @@ class CoupleRepository(
      */
     suspend fun connect(user: String, password: String, slot: Int, myName: String): String? =
         withContext(Dispatchers.IO) {
+            require(slot in 1..2) { "请选择 1 号或 2 号槽位" }
             val auth = Credentials.basic(user.trim(), password)
             val probe = runCatching {
                 // PROPFIND 而不是 GET：网盘根目录多半不给 GET，但一定给 PROPFIND
