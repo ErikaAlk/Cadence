@@ -353,7 +353,7 @@ fun SettingsScreen(
 }
 
 @Composable
-private fun sourceSummary(source: ScheduleSource): String {
+internal fun sourceSummary(source: ScheduleSource): String {
     val state = when (source.authState) {
         AuthState.CONNECTED -> "已登录"
         AuthState.AUTH_EXPIRED -> "登录已失效"
