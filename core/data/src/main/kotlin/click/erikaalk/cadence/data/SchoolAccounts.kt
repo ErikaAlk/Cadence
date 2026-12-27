@@ -1,5 +1,6 @@
 package click.erikaalk.cadence.data
 
+import android.os.SystemClock
 import click.erikaalk.cadence.model.AuthState
 import click.erikaalk.cadence.model.NormalizedSchedule
 import click.erikaalk.cadence.provider.*
@@ -14,6 +15,24 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.ConcurrentHashMap
 
+/** 从登录页返回时，首个教务请求可以使用刚获得的认证。只记录时间，不保留凭据。 */
+internal class RecentSchoolLogins {
+    private val times = ConcurrentHashMap<String, Long>()
+
+    fun record(sourceId: String, now: Long) {
+        times[sourceId] = now
+    }
+
+    fun clear(sourceId: String) {
+        times.remove(sourceId)
+    }
+
+    fun consume(sourceId: String, now: Long): Boolean {
+        val login = times.remove(sourceId) ?: return false
+        return now - login in 0L until 30_000L
+    }
+}
+
 /** 认证写入共用来源锁；网络读取结束后核对账号代次，退出后的旧请求不能恢复数据。 */
 class SchoolAccounts(
     private val registry: ProviderRegistry,
@@ -24,6 +43,7 @@ class SchoolAccounts(
     private val syncLocks = ConcurrentHashMap<String, Mutex>()
     private val revisions = ConcurrentHashMap<String, Long>()
     private val accountChanges = ConcurrentHashMap<String, CompletableDeferred<Unit>>()
+    private val recentLogins = RecentSchoolLogins()
     private val walletCache = ConcurrentHashMap<String, CampusWalletSnapshot>()
 
     suspend fun <T> withSourceLock(sourceId: String, block: suspend () -> T): T =
@@ -66,7 +86,8 @@ class SchoolAccounts(
         if (expectedRevision != null && revision(sourceId) != expectedRevision) {
             return@withSourceLock ProviderResult.Failure(ProviderError.AuthExpired)
         }
-        when (val result = session(sourceId, fresh)) {
+        val refresh = fresh && !recentLogins.consume(sourceId, SystemClock.elapsedRealtime())
+        when (val result = session(sourceId, refresh)) {
             is ProviderResult.Failure -> result
             is ProviderResult.Success -> ProviderResult.Success(Access(result.value, revisions[sourceId] ?: 0))
         }
@@ -84,6 +105,7 @@ class SchoolAccounts(
         withContext(Dispatchers.IO) { authStore.clearDiagnosticPage() }
         revisions[sourceId] = (revisions[sourceId] ?: 0) + 1
         accountChanges.remove(sourceId)?.complete(Unit)
+        recentLogins.clear(sourceId)
         walletCache.remove(sourceId)
         registry[sourceId]?.campusCard?.clearSession()
     }
@@ -99,6 +121,7 @@ class SchoolAccounts(
                     clearCached(sourceId)
                     authStore.saveLogin(sourceId, result.value, username to password)
                     repository.recordLogin(sourceId)
+                    recentLogins.record(sourceId, SystemClock.elapsedRealtime())
                 }
             }
             result
@@ -120,6 +143,7 @@ class SchoolAccounts(
             repository.setAuthState(sourceId, AuthState.AUTH_EXPIRED)
             return@withContext ProviderResult.Failure(ProviderError.AuthExpired)
         }
+        recentLogins.clear(sourceId)
         val result = checkNotNull(registry[sourceId]?.account).login(credentials.first, credentials.second)
         if (result is ProviderResult.Success) authStore.save(sourceId, result.value)
         else if (result is ProviderResult.Failure && result.error == ProviderError.AuthExpired)

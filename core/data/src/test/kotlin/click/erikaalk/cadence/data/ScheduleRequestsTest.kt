@@ -11,6 +11,19 @@ import kotlin.test.assertSame
 import kotlin.test.assertEquals
 
 class ScheduleRequestsTest {
+    @Test fun `刚完成的学校登录只供同来源首次读取使用且退出后失效`() {
+        val logins = RecentSchoolLogins()
+        logins.record("school", 100)
+        assertEquals(false, logins.consume("other", 150))
+        assertEquals(true, logins.consume("school", 200))
+        assertEquals(false, logins.consume("school", 201))
+        logins.record("school", 500)
+        logins.clear("school")
+        assertEquals(false, logins.consume("school", 501))
+        logins.record("school", 1_000)
+        assertEquals(false, logins.consume("school", 31_000))
+    }
+
     @Test fun `同账号共享正在执行的任务且离开页面不取消读取`() = runTest {
         val requests = ScheduleRequests(this)
         val gate = CompletableDeferred<SyncOutcome>()
