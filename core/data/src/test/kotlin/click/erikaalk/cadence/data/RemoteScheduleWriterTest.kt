@@ -387,6 +387,31 @@ class RemoteScheduleWriterTest {
     }
 
     @Test
+    fun `共同上课的周次合并时个人教室仍只作用于原有后两节`() = runTest {
+        val first = monday.copy(sourceSessionId = null, startPeriod = 1, endPeriod = 2, weeks = WeekSet.range(1, 3))
+        val second = monday.copy(sourceSessionId = null, weeks = WeekSet.range(2, 4))
+        sync(first, second)
+        val id = db.sessions().getAll().single { it.startPeriod == 3 }.id
+        repo.setOverride(SessionOverride(id, location = "A101"))
+        val original = listOf(first, second)
+        val merged = remote(
+            first.copy(weeks = WeekSet.of(1), beforeWeekMerge = original),
+            first.copy(endPeriod = 4, weeks = WeekSet.of(2, 3), beforeWeekMerge = original),
+            second.copy(weeks = WeekSet.of(4), beforeWeekMerge = original),
+        )
+        writer.commit(merged)
+        assertEquals(overriddenAt503(id), override(id))
+        val stored = db.sessions().getAll()
+        assertEquals(2, stored.size)
+        assertEquals(second.weeks, stored.single { it.id == id }.toModel().weeks)
+        assertEquals(3, stored.single { it.id == id }.startPeriod)
+        assertEquals(SyncOutcome.NoChanges, writer.commit(merged))
+        repo.clearOverride(id)
+        writer.commit(merged)
+        assertEquals(3, db.sessions().getAll().size)
+    }
+
+    @Test
     fun `跨周重叠课程保留个人修改对应的原周次`() = runTest {
         val full = monday.copy(sourceSessionId = null, startPeriod = 1)
         val second = full.copy(startPeriod = 2, endPeriod = 2, weeks = WeekSet.of(2))

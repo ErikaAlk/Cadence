@@ -287,6 +287,22 @@ class LzuMobileTest {
             merged.beforeWeekMerge.map { (it.startPeriod..it.endPeriod) to it.weeks })
     }
 
+    @Test fun `只在共同上课的周次合并相邻节次并保留原排课`() {
+        val rows = listOf("11000000000000" to "1,2,3", "00110000000000" to "2,3,4").map { (mask, weeks) ->
+            Json.parseToJsonElement("""{"kcmc":"通信原理","jc":"$mask","skxql":2,"week":"$weeks"}""").jsonObject
+        }
+        for (order in listOf(rows, rows.reversed())) {
+            val semester = LzuMobile.SemesterRows()
+            assertIs<ProviderResult.Success<Unit>>(semester.append(order))
+            val sessions = semester.finish().value.courses.single().sessions
+            assertEquals(
+                listOf(1..2 to WeekSet.of(1), 1..4 to WeekSet.of(2, 3), 3..4 to WeekSet.of(4)),
+                sessions.map { (it.startPeriod..it.endPeriod) to it.weeks },
+            )
+            assertTrue(sessions.all { it.beforeWeekMerge.size == 2 })
+        }
+    }
+
     @Test fun `跨周重叠时保留前后两段原周次用于匹配个人教室`() {
         val rows = listOf(
             "11000000000000" to "1,2", "11000000000000" to "3,4", "01100000000000" to "2",

@@ -357,7 +357,11 @@ object DiffEngine {
         retained: List<NormalizedSession>,
     ): List<NormalizedSession> {
         val remaining = retained.fold(merged) { slots, part -> slots.flatMap { it.excluding(part) } }
-        return (retained + remaining).sortedBy { it.startPeriod }
+        // 扣除个人修改后，其余时段可能只剩周次不同，合并后保持原排课的身份。
+        val combined = remaining.groupBy { it.copy(weeks = WeekSet.EMPTY) }.values.map { parts ->
+            parts.reduce { left, right -> left.copy(weeks = left.weeks + right.weeks) }
+        }
+        return (retained + combined).sortedBy { it.startPeriod }
     }
 
     private fun NormalizedSession.excluding(part: NormalizedSession): List<NormalizedSession> {

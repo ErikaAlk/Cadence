@@ -127,15 +127,20 @@ object LzuScheduleParser {
         val replacements = mutableMapOf<NormalizedSession, List<NormalizedSession>>()
         for (group in groups.values.flatMap(::continuousBlocks)) {
             val occupied = mutableMapOf<Int, WeekSet>()
-            var overlaps = false
+            var needsMerge = false
             for (session in group) {
+                // 同组按起始节次排序，前一节有共同上课周时也构成连排。
+                val previous = session.startPeriod - 1
+                if (previous !in LzuPeriods.longBreaksAfter &&
+                    ((occupied[previous] ?: WeekSet.EMPTY) intersect session.weeks).isNotEmpty
+                ) needsMerge = true
                 for (period in session.startPeriod..session.endPeriod) {
                     val weeks = occupied[period] ?: WeekSet.EMPTY
-                    if ((weeks intersect session.weeks).isNotEmpty) overlaps = true
+                    if ((weeks intersect session.weeks).isNotEmpty) needsMerge = true
                     occupied[period] = weeks + session.weeks
                 }
             }
-            if (!overlaps) continue
+            if (!needsMerge) continue
             // 只有原记录明确跨过午休或晚饭时，才在对应周次连接两侧课时。
             val acrossBreak = LzuPeriods.longBreaksAfter.associateWith { period ->
                 group.fold(WeekSet.EMPTY) { total, session ->
