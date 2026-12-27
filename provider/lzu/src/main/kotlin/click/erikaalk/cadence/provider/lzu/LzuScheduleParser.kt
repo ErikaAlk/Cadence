@@ -216,9 +216,18 @@ object LzuScheduleParser {
                 val previous = if (extending) last.originalPeriods else listOf(last.startPeriod..last.endPeriod)
                 val original = previous + listOf(s.startPeriod..s.endPeriod)
                 val end = maxOf(last.endPeriod, s.endPeriod)
-                val parts = if (last.beforeWeekMerge.isNotEmpty() &&
-                    last.beforeWeekMerge.map { it.weeks }.toSet() == s.beforeWeekMerge.map { it.weeks }.toSet()
-                ) last.beforeWeekMerge.map { it.copy(endPeriod = end, originalPeriods = original) } else emptyList()
+                val left = last.beforeWeekMerge
+                val right = s.beforeWeekMerge
+                val parts = when {
+                    left.isEmpty() && right.isEmpty() -> emptyList()
+                    left.all { it.startPeriod == last.startPeriod && it.endPeriod == last.endPeriod } &&
+                        right.all { it.startPeriod == s.startPeriod && it.endPeriod == s.endPeriod } &&
+                        left.map { it.weeks }.toSet() == right.map { it.weeks }.toSet() ->
+                        left.map { it.copy(endPeriod = end, originalPeriods = original) }
+                    // 连排两侧按不同周次分段，分别保存原来的时段和周次。
+                    s.startPeriod == last.endPeriod + 1 -> left.ifEmpty { listOf(last) } + right.ifEmpty { listOf(s) }
+                    else -> emptyList()
+                }
                 out[out.lastIndex] = last.copy(endPeriod = end, originalPeriods = original, beforeWeekMerge = parts)
             } else {
                 out += s

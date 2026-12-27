@@ -272,6 +272,19 @@ class LzuMobileTest {
         assertEquals(listOf(WeekSet.range(1, 4), WeekSet.range(5, 8)), merged.beforeWeekMerge.map { it.weeks })
     }
 
+    @Test fun `前两节分周排课而后两节全学期连排时保留各自的上课周次`() {
+        val semester = LzuMobile.SemesterRows()
+        val rows = listOf("11000000000000" to "1,2", "11000000000000" to "3,4",
+            "00110000000000" to "1,2,3,4").map { (mask, weeks) ->
+            Json.parseToJsonElement("""{"kcmc":"通信原理","jc":"$mask","skxql":2,"week":"$weeks"}""").jsonObject
+        }
+        assertIs<ProviderResult.Success<Unit>>(semester.append(rows))
+        val merged = semester.finish().value.courses.single().sessions.single()
+        assertEquals(1..4, merged.startPeriod..merged.endPeriod)
+        assertEquals(listOf(1..2 to WeekSet.range(1, 2), 1..2 to WeekSet.range(3, 4), 3..4 to WeekSet.range(1, 4)),
+            merged.beforeWeekMerge.map { (it.startPeriod..it.endPeriod) to it.weeks })
+    }
+
     @Test fun `部分周次重叠的课时只保留一次且区分教室`() {
         fun read(room: String, mask: String) = LzuMobile.SemesterRows().apply {
             val rows = listOf(

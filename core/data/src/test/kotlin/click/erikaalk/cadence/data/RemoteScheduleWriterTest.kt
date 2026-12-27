@@ -114,6 +114,29 @@ class RemoteScheduleWriterTest {
     }
 
     @Test
+    fun `前两节合并教室后个人修改只保留在后半学期且不转移到新增连排`() = runTest {
+        val first = monday.copy(sourceSessionId = null, startPeriod = 1, endPeriod = 2, weeks = WeekSet.range(1, 8))
+        val second = first.copy(weeks = WeekSet.range(9, 16))
+        val added = monday.copy(sourceSessionId = null)
+        sync(first, second.copy(location = "B201"))
+        val id = db.sessions().getAll().single { it.location == "B201" }.id
+        repo.setOverride(SessionOverride(id, location = "C303"))
+        val incoming = remote(added.copy(startPeriod = 1, originalPeriods = listOf(1..2, 3..4),
+            beforeWeekMerge = listOf(first, second, added)))
+        val result = writer.commit(incoming) as SyncOutcome.Applied
+        assertEquals(id, result.conflicts.single().sessionId)
+        val saved = db.sessions().byId(id)!!.toModel()
+        assertEquals(1..2, saved.startPeriod..saved.endPeriod)
+        assertEquals(second.weeks, saved.weeks)
+        assertEquals("C303", override(id)?.location)
+        assertNull(override(db.sessions().getAll().single { it.startPeriod == 3 }.id))
+        assertEquals(SyncOutcome.NoChanges, writer.commit(incoming))
+        repo.clearOverride(id)
+        writer.commit(incoming)
+        assertEquals(4, db.sessions().getAll().single().endPeriod)
+    }
+
+    @Test
     fun `相邻课程周次扩展后保留后段的个人修改直到主动清除`() = runTest {
         val first = monday.copy(sourceSessionId = null, startPeriod = 1, endPeriod = 2)
         val second = monday.copy(sourceSessionId = null, weeks = WeekSet.range(9, 16))
