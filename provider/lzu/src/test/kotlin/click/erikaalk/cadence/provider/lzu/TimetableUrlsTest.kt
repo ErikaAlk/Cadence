@@ -257,6 +257,22 @@ class TimetableUrlsTest {
     }
 
     @Test
+    fun `明确标注本学期的框架优先于未标明学期的直达链接`() {
+        val links = LzuProvider().ScheduleLinks()
+        val home = checkNotNull(links.next())
+        val path = LzuEndpoints.TIMETABLE_PATH
+        val html = """
+            <a href="$path?termid=1">个人课表</a>
+            <iframe title="本学期个人课表" src="/academic/current.do"></iframe>
+        """.trimIndent()
+        links.follow(LzuHttp.Page(home, html), org.jsoup.Jsoup.parse(html, home))
+        assertEquals(LzuEndpoints.BASE + "/academic/current.do", links.next())
+        assertEquals(LzuEndpoints.BASE + path + "?termid=1", links.next())
+        assertEquals(LzuEndpoints.SCHEDULE_CANDIDATES.single(), links.next())
+        assertEquals(null, links.next())
+    }
+
+    @Test
     fun `本学期框架里的个人课表菜单优先于剩余框架`() {
         val links = LzuProvider().ScheduleLinks()
         fun follow(url: String, html: String) =

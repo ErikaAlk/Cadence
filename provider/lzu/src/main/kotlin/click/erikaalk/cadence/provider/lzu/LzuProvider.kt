@@ -228,8 +228,9 @@ class LzuProvider(
             }
             val current = names.any { currentSchedule.containsMatchIn(it) }
             if (current) currentTargets += targets else embedded += targets
-            if (frame) frames += link.absUrl("src")
-            else if (anchor && link.hasAttr("href")) {
+            if (frame) {
+                if (current) currentTerm += link.absUrl("src") else frames += link.absUrl("src")
+            } else if (anchor && link.hasAttr("href")) {
                 if (TIMETABLE_TARGET.containsMatchIn(link.attr("href"))) {
                     if (current) currentTargets += link.absUrl("href") else personal += link.absUrl("href")
                 } else if (current) currentTerm += link.absUrl("href")
