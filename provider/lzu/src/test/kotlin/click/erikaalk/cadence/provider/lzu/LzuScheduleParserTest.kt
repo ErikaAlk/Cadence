@@ -133,6 +133,7 @@ class LzuScheduleParserTest {
         for (label in listOf(
             "教 师 课 表", "教室课程表", "课表（班级）", "上学期个人课表", "学生历史课表",
             "上个学期个人课表", "学生课表（下一个学期）", "以往学期课表", "往年学生课表",
+            "上学年个人课表", "我的课表（下一学年）", "上一学年第二学期学生课表", "以往学年课表",
         )) {
             for (html in listOf(
                 personal.replace("学生个人课表", label),
