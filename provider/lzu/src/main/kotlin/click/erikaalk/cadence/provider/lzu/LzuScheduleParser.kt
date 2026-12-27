@@ -63,12 +63,12 @@ object LzuScheduleParser {
             val entries = cell.groups.flatMap { lines ->
                 splitEntries(lines).ifEmpty { return Outcome.NotASchedule("课表中有无法识别的课程") }
             }
-            for (entry in entries) {
+            for (entry in entries) for (range in cell.periods) {
                 byName.getOrPut(entry.name) { mutableListOf() } += NormalizedSession(
                     sourceSessionId = null,
                     dayOfWeek = cell.day,
-                    startPeriod = cell.startPeriod,
-                    endPeriod = cell.endPeriod,
+                    startPeriod = range.first,
+                    endPeriod = range.last,
                     weeks = entry.weeks,
                     teacher = entry.teacher,
                     location = entry.location,
@@ -224,8 +224,7 @@ object LzuScheduleParser {
 
     private data class GridCell(
         val day: DayOfWeek,
-        val startPeriod: Int,
-        val endPeriod: Int,
+        val periods: List<IntRange>,
         val groups: List<List<String>>,
     )
 
@@ -249,7 +248,8 @@ object LzuScheduleParser {
             if (cells.size == 1 && (cells.single().attr("colspan").toIntOrNull() ?: 1) > lastDayColumn) continue
 
             var column = 0
-            var periodsHere: IntRange? = null
+            var periodsHere: List<IntRange>? = null
+            fun rowPeriods() = periodsHere ?: listOf((rowPeriod + 1)..(rowPeriod + 1))
             var noon = false
             var continued = false
 
@@ -257,8 +257,7 @@ object LzuScheduleParser {
                 while ((occupied[column] ?: 0) > 0) {
                     spanning[column]?.let { index ->
                         continued = true
-                        val end = periodsHere?.last ?: (rowPeriod + 1)
-                        out[index] = out[index].copy(endPeriod = end)
+                        out[index] = out[index].copy(periods = out[index].periods + rowPeriods())
                     }
                     occupied[column] = occupied.getValue(column) - 1
                     if (occupied[column] == 0) spanning.remove(column)
@@ -280,11 +279,9 @@ object LzuScheduleParser {
                     } else 1
                     val groups = if (noon || !cell.hasText()) emptyList() else cellGroups(cell)
                     if (groups.isNotEmpty()) {
-                        val start = periodsHere?.first ?: (rowPeriod + 1)
-                        val rowLast = periodsHere?.last ?: start
-                        // 跨行课程的结束节次由最后一行决定，每行的小节数可能不同。
+                        // 跨行课程只追加实际列出的节次。
                         if (span > 1) spanning[column] = out.size
-                        out += GridCell(day, start, rowLast, groups)
+                        out += GridCell(day, rowPeriods(), groups)
                     }
                     if (span > 1) occupied[column] = span - 1
                 }
@@ -297,11 +294,10 @@ object LzuScheduleParser {
             }
             if (column != lastDayColumn + 1) return null
             // 空行同样决定整张表是否可信，跨行排课也不能补出页面缺失的节次。
-            val start = periodsHere?.first ?: (rowPeriod + 1)
-            val end = periodsHere?.last ?: start
-            if (LzuPeriods.schedule[start] == null || LzuPeriods.schedule[end] == null) return null
-            if (continued && start != rowPeriod + 1) return null
-            rowPeriod = end
+            val periods = rowPeriods()
+            if (periods.any { it.isEmpty() || LzuPeriods.schedule[it.first] == null || LzuPeriods.schedule[it.last] == null }) return null
+            if (continued && periods.first().first != rowPeriod + 1) return null
+            rowPeriod = periods.last().last
         }
         return out.takeIf { rowPeriod > 0 && occupied.values.none { it > 0 } }
     }
@@ -314,22 +310,18 @@ object LzuScheduleParser {
      * **必须先把时间抠掉**，否则 08 / 30 / 09 / 15 全被当成节次号，
      * 一行直接变成「1-15 节」，整张表跟着废掉。
      */
-    private fun parsePeriods(text: String): IntRange? {
+    private fun parsePeriods(text: String): List<IntRange>? {
         val t = text.replace(CLOCK, " ")
         // 「中午1节」「中午2节」在兰大作息里没有对应编号，交给上层跳过
         if (t.contains("中午")) return null
 
-        val explicit = PERIOD_TOKEN.findAll(t)
-            .flatMap { PERIOD_NUMBER.findAll(it.value) }
-            .map { it.value.toIntOrNull() ?: CN_DIGITS[it.value] ?: 0 }
-            .toList()
-        if (explicit.isNotEmpty()) return explicit.min()..explicit.max()
-
-        val nums = NUMBER.findAll(t).mapNotNull { it.value.toIntOrNull() }
-        val fromCn = CN_PERIOD.findAll(t).mapNotNull { CN_DIGITS[it.value] }
-        val all = (nums + fromCn).toList()
-        if (all.isEmpty()) return null
-        return all.min()..all.max()
+        val explicit = PERIOD_TOKEN.findAll(t).joinToString("、") { it.value }
+        fun number(value: String) = value.toIntOrNull() ?: CN_DIGITS[value] ?: 0
+        return PERIOD_RANGE.findAll(explicit.ifEmpty { t }).map { match ->
+            val start = number(match.groupValues[1])
+            val end = match.groups[2]?.value?.let(::number) ?: start
+            start..end
+        }.distinct().sortedBy { it.first }.toList().ifEmpty { null }
     }
 
     /** 在原有 DOM 上读取文本。换行分隔字段，水平线分隔课程。 */
@@ -503,11 +495,11 @@ object LzuScheduleParser {
     private val CLOCK = Regex("\\d{1,2}\\s*[:：]\\s*\\d{2}")
     private const val CHINESE_PERIOD = "[一二三四五六七八九十]+"
     private val PERIOD_NUMBER = Regex("""$CHINESE_PERIOD|\d+""")
-    private val PERIOD_TOKEN = Regex("""第?(?:$PERIOD_NUMBER)(?:\s*[-–—~～至、,，]\s*第?(?:$PERIOD_NUMBER))*\s*节""")
+    private val PERIOD_TOKEN = Regex("""第?(?:$PERIOD_NUMBER)(?:\s*节?\s*[-–—－~～至、,，]\s*第?(?:$PERIOD_NUMBER))*\s*节""")
+    private val PERIOD_RANGE = Regex("""($PERIOD_NUMBER)(?:\s*节?\s*[-–—－~～至]\s*第?($PERIOD_NUMBER))?""")
     private val WEEK_RANGE_SEPARATOR = Regex("""(?<=\d)\s*周?\s*[-–—－~～至]\s*第?\s*(?=\d)""")
     private val WEEK_TOKEN = Regex("""\d+(?:-\d+)?""")
     private val NOISE = Regex("^\\S{0,6}学时$")
-    private val CN_PERIOD = Regex(CHINESE_PERIOD)
     private val PAREN_GROUP = Regex("[（(][^）)]*[）)]")
     // 不要往里加「体育」这种既是地点又是课名的词：「体育选修」会被当成教室，
     // 同格的第二门课就永远拆不出来了。

@@ -110,6 +110,18 @@ class LzuScheduleParserTest {
         )) assertTrue(LzuScheduleParser.parse(html) is LzuScheduleParser.Outcome.NotASchedule)
     }
 
+    @Test fun `分散节次保留间隔并合并相邻部分`() {
+        for ((label, expected) in listOf(
+            "第1、3节" to listOf(1..1, 3..3),
+            "第1，3，5节" to listOf(1..1, 3..3, 5..5),
+            "第三至五、七、八节" to listOf(3..5, 7..8),
+            "第3节至第5节" to listOf(3..5),
+        )) {
+            val course = parsed(gridHtml.replace("第3-4节", label)).single { it.officialName == "工程制图" }
+            assertEquals(label, expected, course.sessions.map { it.startPeriod..it.endPeriod })
+        }
+    }
+
     @Test fun `中文节次保留完整编号和连排范围`() {
         for ((label, periods) in listOf(
             "一、二节" to 1..2, "第十一节" to 11..11, "第十一至十二节" to 11..12,
