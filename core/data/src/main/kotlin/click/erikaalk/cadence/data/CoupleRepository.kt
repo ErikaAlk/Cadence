@@ -51,7 +51,9 @@ class CoupleRepository(
     private val cacheFile = File(context.filesDir, PARTNER_FILE)
     private val cacheMutex = Mutex()
     private val uploadMutex = Mutex()
+    @Volatile
     private var revision = 0L
+    val partnerRevision: Long get() = revision
     // 拉取对方课表也会更新缓存版本，只有网盘连接变更才会使待上传的课表失效。
     @Volatile
     var connectionRevision = 0L
@@ -251,11 +253,12 @@ class CoupleRepository(
     }
 
     /** 拉对方的槽位。成功时刷新 [partner]。 */
-    suspend fun pull(automatic: Boolean = false, connection: Long = connectionRevision): String? = withContext(Dispatchers.IO) {
+    suspend fun pull(automaticAt: Long? = null): String? = withContext(Dispatchers.IO) {
         val (config, auth, expected) = cacheMutex.withLock {
-            if (automatic && connection != connectionRevision) return@withContext null
+            // 修改绑定和导入文件都会更新版本，早于这些操作的自动拉取到此结束。
+            if (automaticAt != null && automaticAt != revision) return@withContext null
             val current = settings.current().couple
-            if (automatic && !current.autoPull) return@withContext null
+            if (automaticAt != null && !current.autoPull) return@withContext null
             Triple(current, auth(current) ?: return@withContext NOT_CONNECTED, revision)
         }
         val text = runCatching {

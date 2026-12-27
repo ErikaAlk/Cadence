@@ -494,10 +494,11 @@ class ScheduleBackupTest {
         settings.setCoupleAccount("本机验收", 1, "课表")
         val openedAt = repo.restoreRevision
         val connection = couple.connectionRevision
+        val partner = couple.partnerRevision
         couple.disconnect()
         val upload = couple.push(repo.restoreSignal(openedAt), connection) { repo.currentSchedule() }
         assertEquals("网盘连接已更改，本次上传已取消", upload)
-        assertEquals(null, couple.pull(automatic = true, connection = connection))
+        assertEquals(null, couple.pull(automaticAt = partner))
     }
 
     @Test
@@ -512,6 +513,22 @@ class ScheduleBackupTest {
             repo.currentSchedule()
         }
         assertEquals("网盘连接已更改，本次上传已取消", result)
+    }
+
+    @Test
+    fun `等待教务期间导入对方课表后跳过原自动拉取`() = runTest {
+        seedLocal()
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val settings = SettingsStore(context)
+        val couple = CoupleRepository(context, settings, AuthStore(context))
+        settings.setCoupleAccount("本机验收", 1, "课表")
+        val connection = couple.connectionRevision
+        val partner = couple.partnerRevision
+        val text = couple.exportForPartner(repo.currentSchedule())
+        assertEquals(null, couple.importFromText(text))
+        assertEquals(true, settings.current().couple.autoPull)
+        assertEquals(connection, couple.connectionRevision)
+        assertEquals(null, couple.pull(automaticAt = partner))
     }
 
     @Test
