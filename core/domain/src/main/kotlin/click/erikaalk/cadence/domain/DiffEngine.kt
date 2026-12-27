@@ -422,6 +422,10 @@ object DiffEngine {
     private fun maximumWeightAssignment(weights: Array<LongArray>): IntArray {
         if (weights.isEmpty()) return IntArray(0)
         val width = weights.first().size
+        // 每行对所有候选的分数都相同时，任意一一配对的总分相等，沿用原始顺序。
+        if (weights.all { row -> row.all { it == row[0] } }) {
+            return IntArray(width) { if (it < weights.size) it else -1 }
+        }
         val rowPotential = LongArray(weights.size + 1)
         val colPotential = LongArray(width + 1)
         val owner = IntArray(width + 1)

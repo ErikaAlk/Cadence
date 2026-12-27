@@ -15,6 +15,19 @@ import java.time.DayOfWeek
 
 class DiffEngineTest {
     @Test
+    fun `整批无编号排课换教室且无法区分时保留原有顺序`() {
+        val records = (1..600).map { index ->
+            localSession("s$index", "c", location = "原教室$index", remoteId = null)
+        }
+        val incoming = (1..600).map { remoteSession(location = "新教室$it") }
+        val original = local("c", "实验", sessions = records)
+        val diff = DiffEngine.diff(listOf(original), remote(NormalizedCourse("c", "实验", incoming)))
+        val changed = diff.changedCourses.single().changedSessions
+        assertEquals(records, changed.map { it.local })
+        assertEquals(incoming, changed.map { it.remote })
+    }
+
+    @Test
     fun `上课日期和节次同时改变时忽略教师与教室首尾空白`() {
         for ((room, teacher) in listOf(" 实验室 " to null, " 实验室 " to " 张三 ")) {
             val prior = localSession("original", "c", location = room, teacher = teacher, remoteId = null)
