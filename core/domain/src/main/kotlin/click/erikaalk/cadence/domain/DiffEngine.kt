@@ -390,6 +390,15 @@ object DiffEngine {
         local: List<CourseSession>,
         remote: List<NormalizedSession>,
     ): SessionMatches {
+        if (local.isEmpty() || remote.isEmpty()) return SessionMatches(emptyList(), remote)
+        if (local.size == 1 && remote.size == 1) {
+            val old = local.single()
+            val incoming = remote.single()
+            val sameId = !old.sourceSessionId.isNullOrBlank() && old.sourceSessionId == incoming.sourceSessionId
+            return if (sameId || score(old.key(), incoming.key()) >= MIN_SCORE) {
+                SessionMatches(listOf(old to incoming), emptyList())
+            } else SessionMatches(emptyList(), remote)
+        }
         val pairs = mutableListOf<Pair<CourseSession, NormalizedSession>>()
         val takenLocal = BooleanArray(local.size)
         val takenRemote = BooleanArray(remote.size)
