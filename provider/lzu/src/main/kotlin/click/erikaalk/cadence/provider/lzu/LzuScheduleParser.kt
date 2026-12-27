@@ -829,6 +829,7 @@ object LzuScheduleParser {
      * 「第9周」这几种写法。
      */
     fun parseWeeks(text: String): WeekSet {
+        if ('定' in text && UNDECIDED_WEEKS.containsMatchIn(text)) return WeekSet.EMPTY
         // 备注里的日期、星期和标点不参与周次分组，停课说明交给后续校验。
         val normalized = text.weekSpacing().replace(PAREN_GROUP) { match ->
             val content = match.value.drop(1).dropLast(1)
@@ -906,6 +907,7 @@ object LzuScheduleParser {
     private val NUMBER = Regex("$DIGIT+")
     private val COURSE_TITLE = Regex("""(?:<<.+>>|《.+》|〈.+〉)\s*(?:[;；].*)?""")
     private val COURSE_FIELD = Regex("""^(课程名称|课名|(?:任课|授课)?教师|(?:上课)?(?:教室|地点))[\s　]*[:：]""")
+    private val UNDECIDED_WEEKS = Regex("""^(?:[单双全]周\s*)?[（(]?\s*(?:周次\s*[:：]?\s*)?[待未]定""")
     private val MODIFIER_LABEL = Regex("""([单双全]周)\s*[:：]\s*""")
     private val INCOMPLETE_MODIFIER = Regex("""[单双全]周\s*[:：](?!\s*[(（]?\s*第?\s*$DIGIT)""")
     // 「1,3,5周」共用一个标记，只有完整周次之后才开始下一组。

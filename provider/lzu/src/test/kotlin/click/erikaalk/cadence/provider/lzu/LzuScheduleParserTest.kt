@@ -189,12 +189,13 @@ class LzuScheduleParserTest {
             "周次：", "周次：null", "上课周次: 待定", "教学周：暂无", "周次：<br>教室：A101",
             "单周：", "双周: 待定", "全周：暂无", "单周：<br>教室：A101", "双周：<br>待定",
             "1-5周<br>单双周：待定", "1-5周<br>单双周：1",
+            "周次：待定（单周）", "教学周：双周（待定）", "上课周次：全周（未定）",
         )
         for (weeks in incomplete) {
             val outcome = LzuScheduleParser.parse(gridHtml.replaceFirst("1-16周", weeks))
             assertTrue(weeks, outcome is LzuScheduleParser.Outcome.NotASchedule && outcome.tableFound)
         }
-        for (weeks in listOf("周次：<br>1-5周<br>单周", "上课周次：<br>1、3、5", "教学周：1-5周(单)")) {
+        for (weeks in listOf("周次：<br>1-5周<br>单周", "上课周次：<br>1、3、5", "教学周：1-5周(单)", "1-5周单周（教室待定）")) {
             val courses = parsed(gridHtml.replaceFirst("1-16周", weeks))
             assertEquals(WeekSet.of(1, 3, 5), courses.single { it.officialName.startsWith("高等数学") }.sessions.single().weeks)
         }
