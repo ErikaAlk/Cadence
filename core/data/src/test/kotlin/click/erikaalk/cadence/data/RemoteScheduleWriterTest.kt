@@ -303,6 +303,18 @@ class RemoteScheduleWriterTest {
     }
 
     @Test
+    fun `旧面板填写的周数不能截短同步刚扩展的学期`() = runTest {
+        val initial = Semester("term", "school", null, "秋季", LocalDate.of(2026, 9, 7), 16, true)
+        repo.setActiveSemester(initial)
+        writer.commitSync(initial.sourceId, remote(monday.copy(weeks = WeekSet.of(19))))
+        assertEquals(false, repo.saveSemester(initial, "更名", initial.firstMonday, 18))
+        val latest = initial.copy(totalWeeks = 19)
+        assertEquals(latest, repo.activeSemester())
+        assertEquals(true, repo.saveSemester(latest, latest.name, latest.firstMonday, 18))
+        assertEquals(18, repo.activeSemester()?.totalWeeks)
+    }
+
+    @Test
     fun `切换学期后旧面板不能覆盖新学期`() = runTest {
         val initial = Semester("term", "school", null, "秋季", LocalDate.of(2026, 9, 7), 16, true)
         repo.setActiveSemester(initial)
