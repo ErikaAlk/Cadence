@@ -530,6 +530,8 @@ object LzuScheduleParser {
                     else PERIOD_RANGE.matches(item.trim().removePrefix("第").trimStart())
                 if (!valid) return listOf(IntRange.EMPTY)
             }
+        } else if ('节' !in t && '第' in t && !PERIOD_RANGE.matches(t.substringAfter('第').trim())) {
+            return listOf(IntRange.EMPTY)
         }
 
         val remainder = PERIOD_RANGE.replace(t, "")
