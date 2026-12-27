@@ -1,14 +1,10 @@
 package click.erikaalk.cadence
 
-import android.Manifest
-import android.content.pm.PackageManager
-import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -31,7 +27,6 @@ import click.erikaalk.cadence.model.AuthState
 import click.erikaalk.cadence.model.ScheduleSource
 import click.erikaalk.cadence.ui.login.LoginActivity
 import click.erikaalk.cadence.ui.settings.CampusCardScreen
-import androidx.core.content.ContextCompat
 import click.erikaalk.cadence.core.designsystem.R as DesignR
 import click.erikaalk.cadence.designsystem.CadenceTheme
 import click.erikaalk.cadence.designsystem.cadenceColors
@@ -69,13 +64,9 @@ internal class NavigationViewModel : ViewModel() {
 /** 主界面使用课表、校园卡和设置三个底栏页面。 */
 class MainActivity : ComponentActivity() {
 
-    private val notificationPermission =
-        registerForActivityResult(ActivityResultContracts.RequestPermission()) { graph.reminders.refreshAccess() }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        if (savedInstanceState == null) requestNotificationPermissionIfNeeded()
         setContent {
             CadenceTheme {
                 CadenceRoot()
@@ -94,12 +85,6 @@ class MainActivity : ComponentActivity() {
         graph.reminders.refreshAccess()
     }
 
-    private fun requestNotificationPermissionIfNeeded() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
-        val granted = ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) ==
-            PackageManager.PERMISSION_GRANTED
-        if (!granted) notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-    }
 }
 
 private enum class Tab(val label: String, val icon: Int, val iconSelected: Int) {

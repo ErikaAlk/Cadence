@@ -21,6 +21,7 @@ enum class OffWeekMode { DIM, HIDE }
 data class CadenceSettings(
     val offWeekMode: OffWeekMode = OffWeekMode.DIM,
     val remindersEnabled: Boolean = true,
+    val notificationPermissionRequested: Boolean = false,
     val liveUpdateEnabled: Boolean = true,
     /** 用闹钟级 API 排提醒。见 ReminderScheduler 里那段注释。 */
     val punctualReminders: Boolean = true,
@@ -97,6 +98,7 @@ class SettingsStore(private val context: Context) {
             offWeekMode = runCatching { OffWeekMode.valueOf(p[KEY_OFF_WEEK] ?: "") }
                 .getOrDefault(OffWeekMode.DIM),
             remindersEnabled = p[KEY_REMINDERS] ?: true,
+            notificationPermissionRequested = p[KEY_NOTIFICATION_REQUESTED] ?: false,
             liveUpdateEnabled = p[KEY_LIVE_UPDATE] ?: true,
             punctualReminders = p[KEY_PUNCTUAL] ?: true,
             confirmedMonday = p[KEY_CONFIRMED_MONDAY],
@@ -125,6 +127,9 @@ class SettingsStore(private val context: Context) {
 
     suspend fun setRemindersEnabled(enabled: Boolean) =
         edit { it[KEY_REMINDERS] = enabled }
+
+    suspend fun markNotificationPermissionRequested() =
+        edit { it[KEY_NOTIFICATION_REQUESTED] = true }
 
     suspend fun setLiveUpdateEnabled(enabled: Boolean) =
         edit { it[KEY_LIVE_UPDATE] = enabled }
@@ -188,6 +193,7 @@ class SettingsStore(private val context: Context) {
     private companion object {
         val KEY_OFF_WEEK = stringPreferencesKey("off_week_mode")
         val KEY_REMINDERS = booleanPreferencesKey("reminders_enabled")
+        val KEY_NOTIFICATION_REQUESTED = booleanPreferencesKey("notification_permission_requested")
         val KEY_LIVE_UPDATE = booleanPreferencesKey("live_update_enabled")
         val KEY_PUNCTUAL = booleanPreferencesKey("punctual_reminders")
         val KEY_SEMESTER_CONFIRMED = booleanPreferencesKey("semester_confirmed")
