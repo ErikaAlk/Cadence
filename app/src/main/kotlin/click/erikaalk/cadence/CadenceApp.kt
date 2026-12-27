@@ -105,10 +105,10 @@ class CadenceGraph(private val app: Application) {
      * 隐藏或恢复一门课。隐藏的课不进小组件和提醒（不变量 6），所以改完要走后处理链（不变量 10）：
      * 恢复之后不重排，这门课接下来的提醒就漏了。
      */
-    fun setCourseHidden(courseId: String, hidden: Boolean) = changeSchedule { repository.setHidden(courseId, hidden) }
+    fun setCourseHidden(courseId: String, hidden: Boolean) = changeCourse { repository.setHidden(courseId, hidden) }
 
     /** 小组件和提醒标题使用课程显示名。 */
-    fun setCourseDisplayName(courseId: String, name: String?) = changeSchedule { repository.setDisplayName(courseId, name) }
+    fun setCourseDisplayName(courseId: String, name: String?) = changeCourse { repository.setDisplayName(courseId, name) }
 
     /** 改本地覆盖（课程详情）。提醒的标题、小组件上都有教室，课表显示的值一变就要走后处理链。 */
     fun setOverride(sessionId: String, edit: (SessionOverride) -> SessionOverride) =
@@ -117,9 +117,11 @@ class CadenceGraph(private val app: Application) {
     fun clearOverride(sessionId: String) = changeSchedule { repository.clearOverride(sessionId) }
 
     /** 覆盖冲突里选“用教务的”：清掉那一项覆盖，课表改按教务的值显示，走后处理链。 */
-    fun useRemoteValue(conflict: OverrideConflict) {
+    fun useRemoteValue(conflict: OverrideConflict) = changeCourse { repository.useRemote(conflict) }
+
+    private fun changeCourse(change: suspend () -> Boolean) {
         scope.launch {
-            if (repository.useRemote(conflict)) postCommit.onScheduleChanged()
+            if (change()) postCommit.onScheduleChanged()
         }
     }
 

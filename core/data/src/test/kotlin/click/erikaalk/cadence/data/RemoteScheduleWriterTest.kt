@@ -1383,6 +1383,26 @@ class RemoteScheduleWriterTest {
     }
 
     @Test
+    fun `重复保存课程个人设置不会更新课程记录`() = runTest {
+        sync(monday)
+        val course = db.courses().getAll().single()
+        withContext(Dispatchers.IO) {
+            db.openHelper.writableDatabase.execSQL(
+                "CREATE TRIGGER reject_unchanged BEFORE UPDATE ON course BEGIN SELECT RAISE(ABORT, '重复保存课程'); END"
+            )
+        }
+        assertEquals(false, repo.setDisplayName(course.id, " "))
+        assertEquals(false, repo.setNote(course.id, ""))
+        assertEquals(false, repo.setColor(course.id, course.colorIndex))
+        assertEquals(false, repo.setHidden(course.id, course.hidden))
+        assertEquals(false, repo.setHidden("missing", true))
+        assertEquals(course, db.courses().byId(course.id))
+        withContext(Dispatchers.IO) { db.openHelper.writableDatabase.execSQL("DROP TRIGGER reject_unchanged") }
+        assertEquals(true, repo.setDisplayName(course.id, "数据结构课"))
+        assertEquals(true, repo.setHidden(course.id, true))
+    }
+
+    @Test
     fun `同时修改课程的不同字段时保留每次修改`() = runTest {
         sync(monday)
         val id = db.courses().getAll().single().id

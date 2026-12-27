@@ -155,9 +155,11 @@ class ScheduleRepository(
         updateCourse(courseId) { it.copy(hidden = hidden) }
 
     private suspend fun updateCourse(courseId: String, transform: (Course) -> Course) = db.withTransaction {
-        val current = db.courses().byId(courseId)?.toModel() ?: return@withTransaction
-        val updated = transform(current).copy(updatedAt = Instant.now())
-        db.courses().update(updated.toEntity())
+        val current = db.courses().byId(courseId)?.toModel() ?: return@withTransaction false
+        val updated = transform(current)
+        if (updated == current) return@withTransaction false
+        db.courses().update(updated.copy(updatedAt = Instant.now()).toEntity())
+        true
     }
 
     // ── 本地覆盖 ────────────────────────────────────────────
