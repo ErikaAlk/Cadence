@@ -283,9 +283,9 @@ class ScheduleRepository(
         id
     }
 
-    /** 当前已经被占用的课程色，用来给新课程避开撞色。 */
-    private suspend fun usedColors(): Set<Int> =
-        db.courses().usedColorIndices().toSet()
+    /** 按界面实际显示的颜色去重，保留旧课表的原始编号。 */
+    internal suspend fun usedColors(): MutableSet<Int> =
+        db.courses().usedColorIndices().mapTo(mutableSetOf()) { it.mod(CoursePalette.SIZE) }
 
     // ── 别的应用加的活动（拾笺的讲座、晚自习） ─────────────────────
 

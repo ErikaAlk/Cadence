@@ -1203,6 +1203,19 @@ class RemoteScheduleWriterTest {
     }
 
     @Test
+    fun `新课避开旧课表实际显示的颜色并保留旧编号`() = runTest {
+        val schedule = remote(monday)
+        val preferred = CoursePalette.indexFor(schedule.courses.single().stableKey("school"))
+        writer.commit(schedule.copy(sourceId = "other"))
+        val old = db.courses().getAll().single()
+        val index = preferred - CoursePalette.SIZE
+        repo.setColor(old.toModel(), index)
+        writer.commit(schedule)
+        assertEquals((preferred + 1) % CoursePalette.SIZE, repo.coursesWithSessions("school").single().course.colorIndex)
+        assertEquals(index, repo.coursesWithSessions("other").single().course.colorIndex)
+    }
+
+    @Test
     fun `批量新增按顺序分配颜色并保留各自上课安排`() = runTest {
         val courses = (1..11).map { index ->
             NormalizedCourse("c$index", "课程$index", listOf(monday.copy(location = "教室$index")))

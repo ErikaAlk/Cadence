@@ -77,7 +77,7 @@ class RemoteScheduleWriter(private val db: CadenceDatabase, private val repo: Sc
         }
 
         if (diff.addedCourses.isNotEmpty()) {
-            val used = db.courses().usedColorIndices().toMutableSet()
+            val used = repo.usedColors()
             val courses = ArrayList<CourseEntity>(diff.addedCourses.size)
             val sessions = mutableListOf<SessionEntity>()
             for (remoteCourse in diff.addedCourses) {
