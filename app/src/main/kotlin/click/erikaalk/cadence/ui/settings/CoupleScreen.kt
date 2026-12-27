@@ -97,7 +97,7 @@ fun CoupleScreen(onBack: () -> Unit) {
         graph.scope.launch(Dispatchers.Main.immediate) {
             val ok = runCatching {
                 app.contentResolver.exportDocument(uri) {
-                    graph.couple.exportForPartner(graph.repository.currentSchedule())
+                    graph.couple.exportForPartner(graph.sync.scheduleForSharing())
                 }
             }.isSuccess
             snackBar.show(if (ok) "已导出，把文件发给 TA 导入" else "导出失败，请稍后重试")
