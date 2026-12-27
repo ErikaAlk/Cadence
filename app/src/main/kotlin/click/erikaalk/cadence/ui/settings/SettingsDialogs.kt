@@ -43,6 +43,7 @@ import click.erikaalk.cadence.designsystem.component.CadenceFooter
 import click.erikaalk.cadence.designsystem.component.CadenceText
 import click.erikaalk.cadence.domain.ActiveSessionResolver
 import click.erikaalk.cadence.domain.TeachingWeeks
+import click.erikaalk.cadence.domain.scheduleDescription
 import click.erikaalk.cadence.graph
 import click.erikaalk.cadence.model.NormalizedSchedule
 import click.erikaalk.cadence.model.Semester
@@ -353,13 +354,7 @@ internal fun describeSchedule(result: ProviderResult<NormalizedSchedule>): Strin
                 schedule.courses.forEach { c ->
                     appendLine(c.officialName)
                     c.sessions.forEach { s ->
-                        appendLine(
-                            "  周" + s.dayOfWeek.value +
-                                " 第" + s.startPeriod + "-" + s.endPeriod + "节" +
-                                " " + s.weeks.format() + "周" +
-                                " " + s.location.orEmpty() +
-                                " " + s.teacher.orEmpty(),
-                        )
+                        appendLine("  " + s.scheduleDescription())
                     }
                 }
                 if (schedule.courses.isEmpty()) {

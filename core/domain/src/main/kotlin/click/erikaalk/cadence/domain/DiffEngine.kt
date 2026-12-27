@@ -13,6 +13,15 @@ data class FieldChange(val field: String, val from: String, val to: String)
 
 private val DAY_NAMES = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
 
+private fun slot(day: DayOfWeek, start: Int, end: Int, weeks: WeekSet): String {
+    val periods = if (start == end) "$start" else "$start-$end"
+    return "${DAY_NAMES[day.value - 1]} 第 $periods 节 · ${WeekSetText.describe(weeks)}"
+}
+
+fun NormalizedSession.scheduleDescription() = listOfNotNull(
+    slot(dayOfWeek, startPeriod, endPeriod, weeks), location, teacher,
+).joinToString(" · ")
+
 data class CourseUpdate(val title: String, val lines: List<String>)
 
 data class SessionChange(
@@ -85,21 +94,14 @@ data class ScheduleDiff(
 
     /** 手动同步按课程列出全部变化。新增或移除整门课程只计一次。 */
     fun updates(): List<CourseUpdate> = buildList {
-        fun slot(day: DayOfWeek, start: Int, end: Int, weeks: WeekSet): String {
-            val periods = if (start == end) "$start" else "$start-$end"
-            return "${DAY_NAMES[day.value - 1]} 第 $periods 节 · ${WeekSetText.describe(weeks)}"
-        }
-        fun NormalizedSession.description() = listOfNotNull(
-            slot(dayOfWeek, startPeriod, endPeriod, weeks), location, teacher,
-        ).joinToString(" · ")
         for (course in addedCourses) {
-            add(CourseUpdate("新增 ${course.officialName}", course.sessions.map { it.description() }))
+            add(CourseUpdate("新增 ${course.officialName}", course.sessions.map { it.scheduleDescription() }))
         }
         for (course in removedCourses) add(CourseUpdate("移除 ${course.shownName}", emptyList()))
         for (course in changedCourses) {
             val lines = buildList {
                 course.nameChange?.let { add("课程名 ${it.from} → ${it.to}") }
-                for (session in course.addedSessions) add("新增 ${session.description()}")
+                for (session in course.addedSessions) add("新增 ${session.scheduleDescription()}")
                 for (session in course.removedSessions) with(session) {
                     add("移除 " + listOfNotNull(slot(dayOfWeek, startPeriod, endPeriod, weeks), location, teacher).joinToString(" · "))
                 }
