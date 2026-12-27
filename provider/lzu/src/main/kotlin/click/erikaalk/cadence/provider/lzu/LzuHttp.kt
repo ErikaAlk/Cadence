@@ -69,8 +69,7 @@ class LzuHttp(client: OkHttpClient = defaultClient()) {
     /** 正文由传输层完整读取，读取中断与连接中断走同一条失败路径。 */
     internal suspend fun readPage(request: Request): ProviderResult<WebResponse> =
         suspendCancellableCoroutine { continuation ->
-            val started = System.nanoTime()
-            val log = ProviderLog.requestLogger(TAG) { TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started) }
+            val log = ProviderLog.timedRequestLogger(TAG)
             val call = endpoint.get(request.url.toString(), request.headers.toMap())
             continuation.invokeOnCancellation { call.cancel() }
             call.enqueue(object : Callback<String> {
@@ -78,8 +77,10 @@ class LzuHttp(client: OkHttpClient = defaultClient()) {
                     response.errorBody()?.close()
                     if (continuation.isActive) {
                         val page = WebResponse(response.raw(), response.body())
-                        val destination = page.redirect?.let { " → " + brief(it) }.orEmpty()
-                        log("GET ${brief(request.url)} → ${response.code()}$destination ·")
+                        if (log != null) {
+                            val destination = page.redirect?.let { " → " + brief(it) }.orEmpty()
+                            log("GET ${brief(request.url)} → ${response.code()}$destination ·")
+                        }
                         continuation.resume(ProviderResult.Success(page))
                     }
                 }
@@ -87,8 +88,7 @@ class LzuHttp(client: OkHttpClient = defaultClient()) {
                 override fun onFailure(call: Call<String>, error: Throwable) {
                     if (!continuation.isActive) return
                     if (error !is IOException) return continuation.resumeWithException(error)
-                    val type = error.javaClass.simpleName
-                    log("读取教务网页 $type")
+                    log?.invoke("读取教务网页 ${error.javaClass.simpleName}")
                     continuation.resume(ProviderResult.Failure(ProviderError.Network(error)))
                 }
             })

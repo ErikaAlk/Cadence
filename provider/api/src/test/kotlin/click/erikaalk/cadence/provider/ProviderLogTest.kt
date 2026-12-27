@@ -13,6 +13,7 @@ import kotlin.test.assertTrue
 
 class ProviderLogTest {
     @Test fun `未开启诊断且没有系统日志出口时跳过请求计时`() {
+        assertEquals(null, ProviderLog.timedRequestLogger("教务"))
         val record = ProviderLog.requestLogger("教务") { error("没有接收方时无需读取计时器") }
         record("读取课表")
     }

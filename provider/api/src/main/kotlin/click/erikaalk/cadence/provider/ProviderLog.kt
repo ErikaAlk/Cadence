@@ -25,6 +25,13 @@ object ProviderLog {
 
     fun w(tag: String, message: String) = write(tag, message, warning = true, active.get())
 
+    /** 正式版未打开诊断时，调用方可以跳过计时和构造请求说明。 */
+    fun timedRequestLogger(tag: String): ((String) -> Unit)? {
+        if (active.get() == null && sink == null) return null
+        val started = System.nanoTime()
+        return requestLogger(tag) { (System.nanoTime() - started) / 1_000_000 }
+    }
+
     /** Retrofit 回调不在请求协程中，发起请求时绑定本次诊断。 */
     fun requestLogger(tag: String, elapsedMillis: (() -> Long)? = null): (String) -> Unit {
         val trace = active.get()

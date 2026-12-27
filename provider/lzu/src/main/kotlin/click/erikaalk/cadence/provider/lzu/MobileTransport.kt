@@ -54,23 +54,21 @@ internal class MobileTransport(client: OkHttpClient, encrypted: Boolean = false)
         }).build().create(Endpoint::class.java)
 
     suspend fun execute(request: Request): ProviderResult<MobileBody> = suspendCancellableCoroutine { continuation ->
-        val started = System.nanoTime()
-        val log = ProviderLog.requestLogger("SchoolRequest") { (System.nanoTime() - started) / 1_000_000 }
-        val stage = when (val operation = request.url.pathSegments.last()) {
+        val log = ProviderLog.timedRequestLogger("SchoolRequest")
+        val stage = if (log == null) null else when (val operation = request.url.pathSegments.last()) {
             "login" -> "学校登录"
             "getXlxx" -> "读取校历"
             "getZdyCourse" -> request.url.queryParameter("zc")?.toIntOrNull()
                 ?.takeIf { it in 1..WeekSet.MAX_WEEK }?.let { "第 $it 周课表" } ?: "读取课表"
             else -> operation
         }
-        fun record(status: String) = log("$stage $status")
         val headers = request.headers.toMap()
         val call = if (request.method == "POST") endpoint.post(request.url.toString(), headers, checkNotNull(request.body))
             else endpoint.get(request.url.toString(), headers)
         continuation.invokeOnCancellation { call.cancel() }
         call.enqueue(object : Callback<MobileBody> {
             override fun onResponse(call: Call<MobileBody>, response: Response<MobileBody>) {
-                record(response.code().toString())
+                log?.invoke("$stage ${response.code()}")
                 val body = response.body()
                 val result = when {
                     response.code() == 401 || response.code() == 403 -> ProviderResult.Failure(ProviderError.AuthExpired)
@@ -88,7 +86,7 @@ internal class MobileTransport(client: OkHttpClient, encrypted: Boolean = false)
                     is java.io.IOException -> ProviderResult.Failure(ProviderError.Network(error))
                     else -> return continuation.resumeWithException(error)
                 }
-                record(error.javaClass.simpleName)
+                log?.invoke("$stage ${error.javaClass.simpleName}")
                 continuation.resume(failure)
             }
         })
