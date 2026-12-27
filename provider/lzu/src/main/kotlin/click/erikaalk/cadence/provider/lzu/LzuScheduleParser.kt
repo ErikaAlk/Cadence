@@ -159,7 +159,7 @@ object LzuScheduleParser {
             }) return sessions
         val groups = sessions.groupBy { Triple(it.dayOfWeek, it.teacher, it.location) }
         val replacements = mutableMapOf<NormalizedSession, List<NormalizedSession>>()
-        for (group in groups.values.flatMap(::continuousBlocks)) {
+        for (group in groups.values.asSequence().flatMap(::continuousBlocks)) {
             val occupied = mutableMapOf<Int, WeekSet>()
             var needsMerge = false
             for (session in group) {
@@ -209,7 +209,7 @@ object LzuScheduleParser {
 
     // 独立时段分别保留原排课，恢复某一段的个人修改时只拆分它所在的连排。
     private fun continuousBlocks(sessions: List<NormalizedSession>): List<List<NormalizedSession>> {
-        if (sessions.size < 2) return emptyList()
+        if (sessions.size < 2 || sessions.all { it.weeks == sessions.first().weeks }) return emptyList()
         val sorted = sessions.sortedBy { it.startPeriod }
         val blocks = mutableListOf<List<NormalizedSession>>()
         var start = 0
@@ -219,12 +219,12 @@ object LzuScheduleParser {
             if (session.startPeriod > endPeriod + 1 ||
                 session.startPeriod == endPeriod + 1 && endPeriod in LzuPeriods.longBreaksAfter
             ) {
-                if (index - start > 1) blocks += sorted.subList(start, index).toList()
+                if (index - start > 1) blocks += sorted.subList(start, index)
                 start = index
             }
             endPeriod = maxOf(endPeriod, session.endPeriod)
         }
-        if (sorted.size - start > 1) blocks += sorted.drop(start)
+        if (sorted.size - start > 1) blocks += sorted.subList(start, sorted.size)
         return blocks
     }
 
