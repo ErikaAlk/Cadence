@@ -87,6 +87,30 @@ class DeviceAcceptanceTest {
     }
 
     @Test
+    fun renewedSchoolSessionIsDurableOnReturn() {
+        val id = UUID.randomUUID().toString()
+        val store = graph.authStore
+        val prefs = context.getSharedPreferences("cadence_auth", Context.MODE_PRIVATE)
+        val file = File(context.applicationInfo.dataDir, "shared_prefs/cadence_auth.xml")
+        val query = XPathFactory.newInstance().newXPath()
+            .compile("string(/map/string[@name='session_$id'])")
+        try {
+            store.saveLogin(id, ProviderSession(mapOf("session" to UUID.randomUUID().toString())), null)
+            repeat(4) {
+                val token = UUID.randomUUID().toString()
+                val session = ProviderSession(mapOf("session" to token))
+                store.save(id, session)
+                val encrypted = file.inputStream().use { query.evaluate(org.xml.sax.InputSource(it)) }
+                assertTrue(encrypted.isNotBlank() && !encrypted.contains(token))
+                assertTrue(encrypted == prefs.getString("session_$id", null))
+                assertTrue(session == store.load(id))
+            }
+        } finally {
+            store.clear(id)
+        }
+    }
+
+    @Test
     fun schoolLogoutIsDurableOnReturn() {
         val id = UUID.randomUUID().toString()
         val store = graph.authStore

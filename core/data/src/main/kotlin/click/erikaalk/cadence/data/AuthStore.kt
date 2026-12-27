@@ -38,7 +38,9 @@ class AuthStore(context: Context) {
     }
 
     fun save(sourceId: String, session: ProviderSession) {
-        prefs.edit().putString(key(sourceId), encryptedSession(session)).apply()
+        check(prefs.edit().putString(key(sourceId), encryptedSession(session)).commit()) {
+            "保存学校登录会话失败"
+        }
     }
 
     private fun encryptedSession(session: ProviderSession): String {
