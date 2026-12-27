@@ -32,9 +32,23 @@ sealed interface SubPage {
 
     /** 一个教务来源的登录与同步。 */
     class Source(val sourceId: String) : SubPage {
+        internal var loginRevision by mutableStateOf(0)
+            private set
         internal var result by mutableStateOf<SyncOutcome?>(null)
         internal var diagnostic by mutableStateOf<Diagnostic?>(null)
             private set
+
+        internal fun loginSucceeded() {
+            loginRevision++
+            result = null
+            dismissDiagnostic()
+        }
+
+        internal suspend fun sync(request: suspend (String) -> SyncOutcome) {
+            val revision = loginRevision
+            val outcome = request(sourceId)
+            if (revision == loginRevision) result = outcome
+        }
 
         internal class Diagnostic(scope: CoroutineScope, read: suspend ((String) -> Unit) -> String) {
             var text by mutableStateOf("正在等待诊断…")

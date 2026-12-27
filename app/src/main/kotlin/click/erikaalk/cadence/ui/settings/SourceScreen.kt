@@ -79,9 +79,8 @@ fun SourceScreen(page: SubPage.Source, onBack: () -> Unit) {
         schedule?.let { s -> OverrideConflicts.pending(s.sessions.filter { it.course.sourceId == sourceId }) }.orEmpty()
     }
 
-    var loginRevision by remember(sourceId) { mutableStateOf(0) }
     val loginLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        if (result.resultCode == Activity.RESULT_OK) loginRevision++
+        if (result.resultCode == Activity.RESULT_OK) page.loginSucceeded()
         snackBar.show(if (result.resultCode == Activity.RESULT_OK) "已登录" else "登录未完成，没有保存会话")
     }
 
@@ -90,7 +89,7 @@ fun SourceScreen(page: SubPage.Source, onBack: () -> Unit) {
     val status = sourceSummary(source)
     val accountLogin by produceState(
         initialValue = graph.registry[source.providerId]?.account != null,
-        source.id, source.authState, loginRevision,
+        source.id, source.authState, page.loginRevision,
     ) {
         val provider = graph.registry[source.providerId]
         value = provider?.account != null && withContext(Dispatchers.IO) {
@@ -117,7 +116,7 @@ fun SourceScreen(page: SubPage.Source, onBack: () -> Unit) {
                     enabled = connected && !syncing,
                     onClick = {
                         graph.scope.launch(Dispatchers.Main.immediate) {
-                            page.result = graph.sync.sync(sourceId)
+                            page.sync(graph.sync::sync)
                         }
                     },
                 )

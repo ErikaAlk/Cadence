@@ -15,10 +15,26 @@ import click.erikaalk.cadence.provider.ProviderResult
 import click.erikaalk.cadence.provider.ProviderError
 import click.erikaalk.cadence.NavigationViewModel
 import click.erikaalk.cadence.ui.SubPage
+import click.erikaalk.cadence.data.SyncOutcome
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 
 class DiagnosticPageTest {
+    @Test fun `重新登录清除已有结果且拒绝迟到的同步结果`() = runBlocking {
+        val page = SubPage.Source("school")
+        page.sync { SyncOutcome.NoChanges }
+        assertEquals(SyncOutcome.NoChanges, page.result)
+        page.loginSucceeded()
+        assertEquals(null, page.result)
+        page.sync {
+            page.loginSucceeded()
+            SyncOutcome.SessionChanged
+        }
+        assertEquals(null, page.result)
+        page.sync { SyncOutcome.NoChanges }
+        assertEquals(SyncOutcome.NoChanges, page.result)
+    }
+
     @Test fun `教务页面重新读取导航状态时保留同一份诊断且关闭时取消任务`() = runBlocking {
         val navigation = NavigationViewModel()
         val source = SubPage.Source("school")
