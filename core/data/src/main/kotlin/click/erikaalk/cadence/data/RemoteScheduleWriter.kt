@@ -64,7 +64,7 @@ class RemoteScheduleWriter(private val db: CadenceDatabase, private val repo: Sc
         val local = repo.coursesWithSessions(remote.sourceId)
         val needsOverrides = remote.courses.isNotEmpty() && local.any { it.sessions.isNotEmpty() } &&
             (remote.courses.any { course -> course.sessions.any { it.hasMergedPeriods } } ||
-                local.any { course -> course.sessions.any { it.weeks != course.sessions.first().weeks } })
+                local.any(DiffEngine::hasSplitWeeks))
         suspend fun sourceOverrides() = db.overrides().bySource(remote.sourceId).associateBy { it.sessionId }
         val edits = if (needsOverrides) sourceOverrides() else null
         val diff = DiffEngine.diff(local, remote, edits?.keys.orEmpty())

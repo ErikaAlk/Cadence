@@ -146,6 +146,18 @@ data class ScheduleDiff(
  */
 object DiffEngine {
 
+    private fun CourseSession.slot() = Triple(dayOfWeek, startPeriod, endPeriod)
+
+    /** 只有同一时段按周拆开的排课，才需要在直接合并前核对个人修改。 */
+    fun hasSplitWeeks(course: CourseWithSessions): Boolean {
+        val sessions = course.sessions
+        if (sessions.size < 2 || sessions.all { it.weeks == sessions.first().weeks }) return false
+        val firstWeeks = mutableMapOf<Triple<DayOfWeek, Int, Int>, WeekSet>()
+        return sessions.any { session ->
+            firstWeeks.getOrPut(session.slot()) { session.weeks } != session.weeks
+        }
+    }
+
     fun diff(
         local: List<CourseWithSessions>,
         remote: NormalizedSchedule,
@@ -267,7 +279,7 @@ object DiffEngine {
         overriddenIds: Set<String>,
     ): NormalizedCourse {
         if (local.sessions.size < 2 || overriddenIds.isEmpty() || local.sessions.none { it.id in overriddenIds }) return this
-        val slots = local.sessions.groupBy { Triple(it.dayOfWeek, it.startPeriod, it.endPeriod) }
+        val slots = local.sessions.groupBy { it.slot() }
         val counts = sessions.groupingBy { Triple(it.dayOfWeek, it.startPeriod, it.endPeriod) }.eachCount()
         return copy(sessions = sessions.flatMap { remote ->
             val slot = Triple(remote.dayOfWeek, remote.startPeriod, remote.endPeriod)

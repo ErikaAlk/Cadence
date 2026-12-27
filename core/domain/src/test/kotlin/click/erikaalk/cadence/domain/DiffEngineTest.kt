@@ -15,6 +15,17 @@ import java.time.DayOfWeek
 
 class DiffEngineTest {
     @Test
+    fun `只有同一天同一节次的不同周段需要核对分周修改`() {
+        val first = localSession("a", "c", weeks = WeekSet.range(1, 4))
+        val later = first.copy(id = "b", weeks = WeekSet.range(5, 8))
+        fun split(other: CourseSession) = DiffEngine.hasSplitWeeks(local("c", "实验", sessions = listOf(first, other)))
+        assertTrue(split(later))
+        assertFalse(split(later.copy(dayOfWeek = first.dayOfWeek.plus(1))))
+        assertFalse(split(later.copy(endPeriod = first.endPeriod + 1)))
+        assertFalse(split(later.copy(weeks = first.weeks)))
+    }
+
+    @Test
     fun `一对多和多对一排课优先保留重合周次最多的首条记录`() {
         val old = listOf(2, 5, 5).mapIndexed { index, end ->
             localSession("s$index", "c", weeks = WeekSet.range(1, end), location = "A$index", remoteId = null)
