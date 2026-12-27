@@ -120,7 +120,7 @@ class LzuMobileTest {
 
     @Test fun `连续节次记录沿用网页合并规则`() {
         val first = Json.parseToJsonElement("""{"kcmc":"通信原理","jsxm":"张冠茂","jc":"10000000000000","skjsl":"秦岭堂B404","skxql":"2","week":"1,2,3"}""").jsonObject
-        val second = Json.parseToJsonElement("""{"kcmc":"通信原理","jsxm":"张冠茂","jc":"01000000000000","skjsl":"秦岭堂B404","skxql":"2","week":"1,2,3"}""").jsonObject
+        val second = Json.parseToJsonElement("""{"kcmc":" 通信原理 ","jsxm":"张冠茂　","jc":"01000000000000","skjsl":" 秦岭堂B404","skxql":"2","week":"1,2,3"}""").jsonObject
         val sessions = assertIs<click.erikaalk.cadence.provider.ProviderResult.Success<click.erikaalk.cadence.model.NormalizedSchedule>>(LzuMobile.normalize(listOf(first, second))).value.courses.single().sessions
         assertEquals(1, sessions.size)
         val session = sessions.single()

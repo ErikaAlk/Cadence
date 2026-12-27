@@ -140,7 +140,8 @@ class LzuMobile : AccountAdapter {
                 val day = row.intOrNull("skxql") ?: return mobileParseFailure("课程星期为空或格式无效")
                 if (day !in 1..7) return mobileParseFailure("课程星期超出支持范围")
                 byName.getOrPut(name) { mutableListOf() } += NormalizedSession(null, DayOfWeek.of(day),
-                    periods.first(), periods.last(), WeekSet.of(weeks), row.nonBlankText("jsxm"), row.nonBlankText("skjsl"))
+                    periods.first(), periods.last(), WeekSet.of(weeks),
+                    row.nonBlankText("jsxm")?.trim(), row.nonBlankText("skjsl")?.trim())
             }
             val courses = byName.map { (name, sessions) -> NormalizedCourse(null, name, LzuScheduleParser.normalizeSessions(sessions)) }
             return ProviderResult.Success(NormalizedSchedule(LzuProvider.PROVIDER_ID, null, courses, LzuPeriods.schedule))
