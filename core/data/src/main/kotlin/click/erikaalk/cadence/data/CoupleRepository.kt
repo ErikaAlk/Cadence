@@ -117,11 +117,13 @@ class CoupleRepository(
         }
 
     /** 只断网盘。TA 的课表留着——课表页上那些块不该因为换个网盘账号就消失。 */
-    suspend fun disconnect() = cacheMutex.withLock {
-        revision++
-        connectionRevision++
-        authStore.clearSecret(SECRET_KEY)
-        settings.clearCouple()
+    suspend fun disconnect() = withContext(Dispatchers.IO + NonCancellable) {
+        cacheMutex.withLock {
+            revision++
+            connectionRevision++
+            authStore.clearSecret(SECRET_KEY)
+            settings.clearCouple()
+        }
     }
 
     /** 解除绑定：把 TA 的课表丢掉，网盘连接不动。 */

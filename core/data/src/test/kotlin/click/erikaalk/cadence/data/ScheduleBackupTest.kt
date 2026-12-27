@@ -478,6 +478,18 @@ class ScheduleBackupTest {
     }
 
     @Test
+    fun `确认断开后离开页面也会清除网盘连接设置`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val settings = SettingsStore(context)
+        val couple = CoupleRepository(context, settings, AuthStore(context))
+        settings.setCoupleAccount("本机验收", 1, "课表")
+        val disconnect = launch(start = CoroutineStart.UNDISPATCHED) { couple.disconnect() }
+        disconnect.cancel()
+        disconnect.join()
+        assertEquals(false, settings.current().couple.connected)
+    }
+
+    @Test
     fun `手动和自动上传依次读取教务课表且排队时断开连接不会继续读取`() = runTest {
         seedLocal()
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()

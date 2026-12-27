@@ -138,7 +138,7 @@ class AuthStore(context: Context) {
     }
 
     fun clearSecret(key: String) {
-        prefs.edit().remove(secretPrefKey(key)).apply()
+        check(prefs.edit().remove(secretPrefKey(key)).commit()) { "清除网盘凭据失败" }
     }
 
     /** 未完成的充值只对本机有效：不进备份，恢复时也保留本机的，免得旧的支付请求被带回来。 */

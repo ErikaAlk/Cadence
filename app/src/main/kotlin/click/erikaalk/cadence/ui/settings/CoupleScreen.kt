@@ -47,6 +47,7 @@ import click.erikaalk.coloroskit.components.CoStepper
 import click.erikaalk.coloroskit.components.CoTrailing
 import click.erikaalk.coloroskit.tokens.CoTokens
 import java.time.Instant
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
@@ -310,7 +311,7 @@ fun CoupleScreen(onBack: () -> Unit) {
             buttons = listOf(
                 CoDialogButton("取消") {},
                 CoDialogButton("断开", CoDialogButtonRole.Danger) {
-                    scope.launch {
+                    scope.launch(start = CoroutineStart.UNDISPATCHED) {
                         graph.couple.disconnect()
                         snackBar.show("已断开坚果云")
                     }
