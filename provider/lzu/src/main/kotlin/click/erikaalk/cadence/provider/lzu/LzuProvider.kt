@@ -203,7 +203,7 @@ class LzuProvider(
                 // 页面源码也会列出这些地址，先排除明确属于其他类型的入口。
                 link.absUrl(attribute).academicRequestUrl()?.let(seen::add)
                 for (key in listOf(attribute, "onclick")) {
-                    for (url in timetableUrlsIn(link.attr(key), doc.baseUri())) url.academicRequestUrl()?.let(seen::add)
+                    for (url in timetableTargets(link.attr(key), doc.baseUri())) url.academicRequestUrl()?.let(seen::add)
                 }
                 continue
             }
@@ -215,7 +215,7 @@ class LzuProvider(
             }
         }
         val found = Followables(
-            timetable = (personal + timetableUrlsIn(page.html, doc.baseUri())).sameSite(seen),
+            timetable = (personal + timetableUrlsIn(doc)).sameSite(seen),
             menu = (currentTerm + menu).sameSite(seen),
             structure = frames.sameSite(seen),
         )
@@ -247,15 +247,30 @@ class LzuProvider(
     }
 }
 
-/**
- * 源码里直接出现的课表地址。「个人课表」那个按钮是 JS 拼地址再打开的，
- * `<a href>` 选不出来，只能从源码里捞。
- */
-internal fun timetableUrlsIn(html: String, baseUrl: String): List<String> {
-    if ("showTimetable.do" !in html) return emptyList()
+/** 只查找页面脚本和链接属性，忽略网页注释及正文中的示例地址。 */
+internal fun timetableUrlsIn(doc: Document): List<String> {
+    val urls = linkedSetOf<String>()
+    for (element in doc.select("script, [href], [src], [^on], [action], [^data-], [value]")) {
+        if (element.normalName() == "script") {
+            urls += timetableTargets(element.data(), doc.baseUri(), unescape = true)
+        }
+        for (attribute in element.attributes()) {
+            val key = attribute.key
+            if (key in TARGET_ATTRIBUTES || key.startsWith("on") || key.startsWith("data-")) {
+                urls += timetableTargets(attribute.value, doc.baseUri())
+            }
+        }
+    }
+    return urls.toList()
+}
+
+private val TARGET_ATTRIBUTES = setOf("href", "src", "action", "value")
+
+private fun timetableTargets(text: String, baseUrl: String, unescape: Boolean = false): List<String> {
+    if ("showTimetable.do" !in text) return emptyList()
     val base = baseUrl.toHttpUrlOrNull() ?: return emptyList()
-    return TIMETABLE_RE.findAll(html)
-        .map { Parser.unescapeEntities(it.groupValues[1], true) }
+    return TIMETABLE_RE.findAll(text)
+        .map { if (unescape) Parser.unescapeEntities(it.groupValues[1], true) else it.groupValues[1] }
         .mapNotNull { base.resolve(it)?.toString() }
         .distinct()
         .toList()

@@ -1,12 +1,38 @@
 package click.erikaalk.cadence.provider.lzu
 
 import click.erikaalk.cadence.provider.ProviderError
+import org.jsoup.Jsoup
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 class TimetableUrlsTest {
+    @Test
+    fun `保留隐藏字段和页面加载脚本中的课表地址`() {
+        val path = LzuEndpoints.TIMETABLE_PATH
+        val html = """<body onload="open('$path?id=1')">
+            <input type="hidden" value="$path?id=2">
+            <button data-target="$path?id=3">个人课表</button></body>"""
+        assertEquals((1..3).map { LzuEndpoints.BASE + path + "?id=$it" }, timetableUrlsIn(Jsoup.parse(html, base)))
+    }
+
+    @Test
+    fun `网页注释和说明中的旧课表地址不能覆盖实际按钮入口`() {
+        val links = LzuProvider().ScheduleLinks()
+        val home = checkNotNull(links.next())
+        val path = LzuEndpoints.TIMETABLE_PATH
+        val html = """
+            <!-- <button onclick="window.open('$path?id=1')">旧入口</button> -->
+            <p>示例地址 "$path?id=2"</p>
+            <button onclick="window.open('$path?id=3&amp;term=2')">个人课表</button>
+        """.trimIndent()
+        links.follow(LzuHttp.Page(home, html), org.jsoup.Jsoup.parse(html, home))
+        assertEquals(LzuEndpoints.BASE + path + "?id=3&term=2", links.next())
+        assertEquals(LzuEndpoints.SCHEDULE_CANDIDATES.single(), links.next())
+        assertEquals(null, links.next())
+    }
+
     @Test
     fun `菜单诊断只统计本页尚未访问的不同地址并优先安排个人课表`() = kotlinx.coroutines.runBlocking {
         val links = LzuProvider().ScheduleLinks()
@@ -106,7 +132,7 @@ class TimetableUrlsTest {
             <input type="button" value="个人课表"
               onclick="window.open('showTimetable.do?id=1056334&yearid=46&termid=2&timetableType=STUDENT&sectionType=BASE')">
         """.trimIndent()
-        val urls = timetableUrlsIn(html, base)
+        val urls = timetableUrlsIn(Jsoup.parse(html, base))
         assertEquals(
             listOf(
                 "https://jwk.lzu.edu.cn/academic/manager/coursearrange/showTimetable.do" +
@@ -119,7 +145,7 @@ class TimetableUrlsTest {
     @Test
     fun `HTML 实体的参数分隔符要还原`() {
         val html = """<a href="showTimetable.do?id=1&amp;yearid=46">课表</a>"""
-        assertTrue(timetableUrlsIn(html, base).single().endsWith("showTimetable.do?id=1&yearid=46"))
+        assertTrue(timetableUrlsIn(Jsoup.parse(html, base)).single().endsWith("showTimetable.do?id=1&yearid=46"))
     }
 
     @Test
@@ -245,7 +271,7 @@ class TimetableUrlsTest {
         for (separator in listOf("&#38;", "&#x26;", "&amp;", "&AMP;")) {
             val html = """<a href="showTimetable.do?id=1${separator}termid=2">课表</a>"""
             assertEquals(listOf(LzuEndpoints.BASE + LzuEndpoints.TIMETABLE_PATH + "?id=1&termid=2"),
-                timetableUrlsIn(html, base).sameSite())
+                timetableUrlsIn(Jsoup.parse(html, base)).sameSite())
         }
     }
 
@@ -253,7 +279,7 @@ class TimetableUrlsTest {
     fun `长脚本后仍可找到相对课表链接`() {
         val script = "x".repeat(32_768)
         val html = """<script>const data="$script";window.open("../showTimetable.do?id=2")</script>"""
-        assertEquals(listOf("https://jwk.lzu.edu.cn/academic/manager/showTimetable.do?id=2"), timetableUrlsIn(html, base))
+        assertEquals(listOf("https://jwk.lzu.edu.cn/academic/manager/showTimetable.do?id=2"), timetableUrlsIn(Jsoup.parse(html, base)))
     }
 
     @Test
@@ -278,6 +304,6 @@ class TimetableUrlsTest {
 
     @Test
     fun `没有课表地址就返回空`() {
-        assertEquals(emptyList(), timetableUrlsIn("<html><body>没有</body></html>", base))
+        assertEquals(emptyList(), timetableUrlsIn(Jsoup.parse("<html><body>没有</body></html>", base)))
     }
 }
