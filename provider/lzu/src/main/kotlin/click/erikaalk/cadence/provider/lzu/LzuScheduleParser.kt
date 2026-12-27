@@ -122,7 +122,7 @@ object LzuScheduleParser {
         if (sessions.size < 2) return sessions
         val slots = mergeSameSlot(sessions)
         if (slots.size == 1) return slots
-        return mergeAcrossWeeks(mergeAdjacent(slots))
+        return mergePeriodsAndWeeks(slots)
     }
 
     private fun mergeAcrossWeeks(sessions: List<NormalizedSession>): List<NormalizedSession> {
@@ -238,16 +238,18 @@ object LzuScheduleParser {
      * 「第1节」「第2节」两条。相邻或重叠且其余字段都一样的合并回一条，
      * 否则课表画成两块、提醒也会响两遍。
      */
-    private fun mergeAdjacent(sessions: List<NormalizedSession>): List<NormalizedSession> {
+    private fun mergePeriodsAndWeeks(sessions: List<NormalizedSession>): List<NormalizedSession> {
         // 周次要参与排序：同一格里单双周两门课时，(3节,第9周) 和 (4节,第9周)
         // 得挨在一起才合得上，否则会剩下四条各一节的碎片。
         val sorted = sessions.sortedWith(
             compareBy<NormalizedSession>({ it.dayOfWeek }, { it.weeks.bits }, { it.teacher }, { it.location }, { it.startPeriod })
                 .thenByDescending { it.endPeriod },
         )
+        // 已按星期排序，每天只有一次课时无需检查连排或跨周重叠。
+        if ((1 until sorted.size).none { sorted[it - 1].dayOfWeek == sorted[it].dayOfWeek }) return sorted
         // 先还原各自的连排时段，重叠时保留这些边界，供同步匹配已有的个人修改。
         val contiguous = mergePeriods(sorted, combineOverlaps = false)
-        return mergePeriods(contiguous, combineOverlaps = true)
+        return mergeAcrossWeeks(mergePeriods(contiguous, combineOverlaps = true))
     }
 
     private fun mergePeriods(sorted: List<NormalizedSession>, combineOverlaps: Boolean): List<NormalizedSession> {
