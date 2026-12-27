@@ -62,7 +62,9 @@ object LzuScheduleParser {
 
         val byName = LinkedHashMap<String, MutableList<NormalizedSession>>()
         for (cell in cells) {
-            val entries = cell.groups.flatMap { lines ->
+            val groups = cell.groups.filterNot { it.all(::isNoise) }
+            if (groups.isEmpty()) return Outcome.NotASchedule("${cell.label()}缺少课程信息", tableFound = true)
+            val entries = groups.flatMap { lines ->
                 val parsed = splitEntries(lines)
                     ?: return Outcome.NotASchedule("${cell.label()}的课程周次无效", tableFound = true)
                 parsed.ifEmpty { return Outcome.NotASchedule("${cell.label()}的课程无法识别", tableFound = true) }
