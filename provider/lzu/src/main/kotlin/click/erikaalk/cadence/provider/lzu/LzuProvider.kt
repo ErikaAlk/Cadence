@@ -299,12 +299,14 @@ class LzuProvider(
     internal object ScheduleLabels {
         private const val OTHER_TYPE = "(?:教师|教室|班级|教学班|行政班)"
         private const val CURRENT_TERM = "(?:本学期|当前学期)"
-        private fun suffix(label: String) = """课(?:程)?表[（(【:：-]?$label[）)】]?$"""
+        private const val TITLE_SEPARATOR = "[|｜:：>›»—-]+"
+        private fun suffix(label: String) = """课(?:程)?表[（(【:：-]?$label[）)】]?(?=$|$TITLE_SEPARATOR)"""
         private val otherSchedule = Regex("""$OTHER_TYPE$CURRENT_TERM?(?:个人)?课(?:程)?表|${suffix(OTHER_TYPE)}""")
         private const val OTHER_YEAR = "(?:[上下]一?个?|历史|以往)学年(?:第?[一二12上下]学期)?"
         private const val OTHER_TERM = "(?:$OTHER_YEAR|[上下]一?个?学期|历年|往年|(?:历史|以往)(?:学期)?|往期)"
         private const val STUDENT = "(?:学生(?:个人)?|个人|我的)"
-        private val otherTerm = Regex("""^(?:查看|查询)?$STUDENT?$OTHER_TERM$STUDENT?课(?:程)?表|${suffix(OTHER_TERM)}""")
+        // 系统名可能置于标题前。保留“2026-2027学年上学期”这类明确学年的学期名称。
+        private val otherTerm = Regex("""(?:^|(?:系统|平台|教务处)$TITLE_SEPARATOR)(?:查看|查询)?$STUDENT?$OTHER_TERM$STUDENT?课(?:程)?表|${suffix(OTHER_TERM)}""")
         private val currentSchedule = Regex("""$CURRENT_TERM$STUDENT?课(?:程)?表(?!格)|${suffix(CURRENT_TERM)}""")
         private val scheduleLabel = Regex("""课(?:程)?表(?!格)""")
 

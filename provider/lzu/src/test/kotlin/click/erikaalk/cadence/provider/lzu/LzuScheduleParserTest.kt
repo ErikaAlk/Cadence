@@ -158,6 +158,7 @@ class LzuScheduleParserTest {
             "行政班课程表", "本学期课表（教学班）", "教学班本学期课表",
             "上个学期个人课表", "学生课表（下一个学期）", "以往学期课表", "往年学生课表",
             "上学年个人课表", "我的课表（下一学年）", "上一学年第二学期学生课表", "以往学年课表",
+            "教务系统 - 上学期个人课表", "综合教务管理平台｜查询历史学生课表", "我的课表（下学期） - 教务系统",
         )) {
             for (html in listOf(
                 personal.replace("学生个人课表", label),
@@ -168,6 +169,7 @@ class LzuScheduleParserTest {
             }
         }
         assertEquals(parsed(gridHtml), parsed(gridHtml.replace("学生个人课表", "2026-2027学年上学期个人课表")))
+        assertEquals(parsed(gridHtml), parsed(gridHtml.replace("学生个人课表", "教务系统 - 2026-2027学年上学期个人课表")))
     }
 
     @Test fun `同页的空白表不能替代标明的个人课表`() {
