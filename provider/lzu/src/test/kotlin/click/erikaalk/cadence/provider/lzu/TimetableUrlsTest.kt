@@ -104,6 +104,22 @@ class TimetableUrlsTest {
     }
 
     @Test
+    fun `大量失效的直达地址仍给本学期页面和个人课表留出请求`() {
+        val links = LzuProvider().ScheduleLinks()
+        val home = checkNotNull(links.next())
+        val path = LzuEndpoints.TIMETABLE_PATH
+        val html = (1..40).joinToString("") { """<a href="$path?id=$it">课表</a>""" }
+        links.follow(LzuHttp.Page(home, html), org.jsoup.Jsoup.parse(html, home))
+        repeat(21) { assertEquals(LzuEndpoints.BASE + path + "?id=" + (it + 1), links.next()) }
+        val term = LzuEndpoints.SCHEDULE_CANDIDATES.single()
+        assertEquals(term, links.next(ProviderError.Server(404)))
+        val current = """<a href="$path?id=40">个人课表</a>"""
+        links.follow(LzuHttp.Page(term, current), org.jsoup.Jsoup.parse(current, term))
+        assertEquals(LzuEndpoints.BASE + path + "?id=40", links.next())
+        assertEquals(null, links.next())
+    }
+
+    @Test
     fun `多层菜单仍为本学期入口留出请求且总页数不超过限制`() {
         val links = LzuProvider().ScheduleLinks()
         val home = checkNotNull(links.next())

@@ -154,10 +154,10 @@ class LzuProvider(
             if (error is ProviderError.AuthExpired || error is ProviderError.Network) return null
             if (error is ProviderError.Server && (error.code == 408 || error.code == 429 || error.code in 502..504)) return null
             while (requested < MAX_PAGES) {
-                // 菜单层级过多时，给本学期入口和它指向的个人课表留出请求次数。
+                // 前面的直达链接或菜单连续失效时，仍给本学期入口及其个人课表留出请求次数。
                 val reserve = MAX_PAGES - requested <= terms.size + 1
-                val url = if (requested == 0) LzuEndpoints.HOME else timetable.removeFirstOrNull()
-                    ?: (if (reserve) terms.removeFirstOrNull() else null)
+                val url = if (requested == 0) LzuEndpoints.HOME else (if (reserve) terms.removeFirstOrNull() else null)
+                    ?: timetable.removeFirstOrNull()
                     ?: menu.removeFirstOrNull()
                     ?: terms.removeFirstOrNull()
                     ?: structure.removeFirstOrNull()
@@ -174,7 +174,9 @@ class LzuProvider(
             // 跳转后的真实页面已经读过，页面中的自身链接无需再次请求。
             page.url.academicRequestUrl()?.let { visited.add(it) }
             val found = followables(page, doc, visited)
-            timetable += found.timetable
+            // 最后一次请求优先留给刚从本学期入口发现的地址。
+            if (requested == MAX_PAGES - 1) timetable.addAll(0, found.timetable)
+            else timetable += found.timetable
             menu += found.menu
             structure += found.structure
         }
