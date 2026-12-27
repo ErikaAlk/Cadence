@@ -126,6 +126,13 @@ class LzuScheduleParserTest {
         val personal = gridHtml.replaceFirst("<table border", "<table id='timetable' border")
         val both = personal.replaceFirst("<body>", "<body>$blank")
         assertEquals(parsed(gridHtml), parsed(both))
+        for (html in listOf(
+            gridHtml.replaceFirst("<body>", "<body>$blank"),
+            gridHtml.replaceFirst("</body>", "$blank</body>"),
+        )) {
+            val ambiguous = LzuScheduleParser.parse(html)
+            assertTrue(ambiguous is LzuScheduleParser.Outcome.NotASchedule && ambiguous.tableFound)
+        }
         val damaged = both.replace("星期三", "未知").replace("星期四", "未知").replace("星期五", "未知")
         val failure = LzuScheduleParser.parse(damaged)
         assertTrue(failure is LzuScheduleParser.Outcome.NotASchedule && failure.tableFound)

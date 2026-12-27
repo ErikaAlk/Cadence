@@ -51,8 +51,14 @@ object LzuScheduleParser {
 
         val personal = doc.select("table#timetable")
         if (personal.size > 1) return Outcome.NotASchedule("页面包含多张个人课表", tableFound = true)
-        val table = personal.singleOrNull() ?: findScheduleTable(doc)
-            ?: return Outcome.NotASchedule("页面里没有找到含星期和节次的课表表格")
+        val table = personal.singleOrNull() ?: run {
+            val candidates = doc.select("table").asSequence()
+                .filter { countDayHeaders(it) >= MIN_DAY_COLUMNS && hasPeriodColumn(it) }
+                .take(2).toList()
+            if (candidates.isEmpty()) return Outcome.NotASchedule("页面里没有找到含星期和节次的课表表格")
+            if (candidates.size > 1) return Outcome.NotASchedule("页面包含多张课表，无法确定个人课表", tableFound = true)
+            candidates.single()
+        }
 
         val headers = headerRowOf(table)?.let(::directCells).orEmpty()
         if (headers.any { it.hasMergedSpan("colspan") || it.hasMergedSpan("rowspan") }) {
@@ -312,13 +318,6 @@ object LzuScheduleParser {
         val confirmed = loginTitle && "密码" !in title && password?.closest("form") != null
         return Outcome.NotASchedule("落到了登录页，会话可能已失效", loginRequired = confirmed)
     }
-
-    private fun findScheduleTable(doc: Document): Element? =
-        doc.select("table")
-            .map { it to countDayHeaders(it) }
-            .filter { it.second >= MIN_DAY_COLUMNS && hasPeriodColumn(it.first) }
-            .maxByOrNull { it.second }
-            ?.first
 
     // 日历也有完整的星期表头。识别出节次列后，才能把空白单元格解释为没有课程。
     private fun hasPeriodColumn(table: Element): Boolean {
