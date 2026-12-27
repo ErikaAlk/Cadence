@@ -10,7 +10,7 @@ import okhttp3.*
 import okio.ByteString.Companion.toByteString
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
-import java.time.ZonedDateTime
+import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.YearMonth
@@ -247,9 +247,14 @@ class LzuCampusCard(private val mobile: LzuMobile) : CampusCardAdapter {
         return (if (path == "hzsunPayByOtherType") paymentTransport else transport).execute(builder.build())
     }
 
-    private fun now() = ZonedDateTime.now(ZoneId.of("Asia/Shanghai")).format(DateTimeFormatter.ofPattern("yyyyMMddHHmmss"))
+    private fun now() = CardTime.request.format(Instant.now())
 
     companion object {
+        private object CardTime {
+            val zone = ZoneId.of("Asia/Shanghai")
+            val request = DateTimeFormatter.ofPattern("yyyyMMddHHmmss", java.util.Locale.ROOT).withZone(zone)
+        }
+
         internal fun parseTicket(root: JsonObject): ProviderResult<String> {
             val status = root.intOrNull("code") ?: return mobileParseFailure("校园卡票据响应缺少状态码")
             if (status != 1) return ProviderResult.Failure(ProviderError.AuthExpired)
@@ -423,7 +428,6 @@ class LzuCampusCard(private val mobile: LzuMobile) : CampusCardAdapter {
         private object TransactionRules {
             val month = Regex("[0-9]{4}(0[1-9]|1[0-2])")
             val time = Regex("([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]")
-            val zone = ZoneId.of("Asia/Shanghai")
             val bath = listOf("浴室", "澡堂", "洗浴", "洗衣")
             val water = listOf("直饮水", "饮用水", "饮水机", "开水房")
             val dining = listOf(
@@ -446,7 +450,7 @@ class LzuCampusCard(private val mobile: LzuMobile) : CampusCardAdapter {
                 return mobileParseFailure("校园卡交易金额超出支持范围")
             val timeText = row.selectFirst("Time")?.text().orEmpty()
             if (!TransactionRules.time.matches(timeText)) return mobileParseFailure("校园卡交易时间无效")
-            val at = month.atDay(day).atTime(LocalTime.parse(timeText)).atZone(TransactionRules.zone).toInstant()
+            val at = month.atDay(day).atTime(LocalTime.parse(timeText)).atZone(CardTime.zone).toInstant()
             val kind = when (row.selectFirst("FeeCategory")?.text()) {
                 null, "" -> return mobileParseFailure("校园卡交易缺少类别")
                 "1" -> "CONSUMPTION"
