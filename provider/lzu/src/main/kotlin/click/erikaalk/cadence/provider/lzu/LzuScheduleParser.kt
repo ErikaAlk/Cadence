@@ -127,28 +127,37 @@ object LzuScheduleParser {
         val replacements = mutableMapOf<NormalizedSession, List<NormalizedSession>>()
         for (group in groups.values.flatMap(::continuousBlocks)) {
             val occupied = mutableMapOf<Int, WeekSet>()
-            val overlaps = group.any { session ->
-                (session.startPeriod..session.endPeriod).any { period ->
+            var overlaps = false
+            for (session in group) {
+                for (period in session.startPeriod..session.endPeriod) {
                     val weeks = occupied[period] ?: WeekSet.EMPTY
+                    if ((weeks intersect session.weeks).isNotEmpty) overlaps = true
                     occupied[period] = weeks + session.weeks
-                    (weeks intersect session.weeks).isNotEmpty
                 }
             }
             if (!overlaps) continue
-            // 只有发生交叠的组需要逐周处理，避免把某周多出的一节扩展到整个学期。
-            val byWeek = sortedMapOf<Int, MutableList<NormalizedSession>>()
-            for (session in group) {
-                for (week in session.weeks.toList()) {
-                    byWeek.getOrPut(week) { mutableListOf() } += session.copy(weeks = WeekSet.of(week))
-                }
-            }
-            val merged = byWeek.values.flatMap { mergePeriods(it, combineOverlaps = true) }
             // 同时段可能已经合并了多个周段，个人修改需要匹配最初的分段。
             val original = group.flatMap { it.beforeWeekMerge.ifEmpty { listOf(it) } }
-            group.forEach { replacements[it] = emptyList() }
-            replacements[group.first()] = mergeSameSlot(merged).map {
-                it.copy(originalPeriods = emptyList(), beforeWeekMerge = original)
+            val merged = mutableListOf<NormalizedSession>()
+            for ((start, weeks) in occupied) {
+                // 前一节没有课的周次从这里开始，逐节分出结束的周次。
+                var ongoing = weeks - (occupied[start - 1] ?: WeekSet.EMPTY)
+                var end = start
+                while (ongoing.isNotEmpty) {
+                    val next = occupied[end + 1] ?: WeekSet.EMPTY
+                    val ending = ongoing - next
+                    if (ending.isNotEmpty) {
+                        merged += group.first().copy(
+                            startPeriod = start, endPeriod = end, weeks = ending,
+                            originalPeriods = emptyList(), beforeWeekMerge = original,
+                        )
+                    }
+                    ongoing = ongoing intersect next
+                    end++
+                }
             }
+            group.forEach { replacements[it] = emptyList() }
+            replacements[group.first()] = merged.sortedWith(compareBy({ it.weeks.firstWeek() }, { it.startPeriod }))
         }
         return if (replacements.isEmpty()) sessions else sessions.flatMap { replacements[it] ?: listOf(it) }
     }

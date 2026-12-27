@@ -303,6 +303,26 @@ class LzuMobileTest {
         }
     }
 
+    @Test fun `学期内多段交叠排课逐周保留每一节且没有重复`() {
+        val ranges = listOf(
+            1..2 to WeekSet.odd(1, 60), 2..4 to WeekSet.range(1, 59),
+            3..5 to WeekSet.even(1, 60), 6..6 to WeekSet.of(1, 3, 60),
+            5..7 to WeekSet.of(2, 5, 6, 10, 21), 7..8 to WeekSet.range(28, 60),
+        )
+        val input = ranges.map { (periods, weeks) ->
+            click.erikaalk.cadence.model.NormalizedSession(
+                null, java.time.DayOfWeek.MONDAY, periods.first, periods.last, weeks, "教师", "A101",
+            )
+        }
+        val sessions = LzuScheduleParser.normalizeSessions(input)
+        for (week in 1..60) {
+            val expected = ranges.filter { week in it.second }.flatMap { it.first }.distinct().sorted()
+            val actual = sessions.filter { week in it.weeks }.sortedBy { it.startPeriod }
+            assertEquals(expected, actual.flatMap { it.startPeriod..it.endPeriod }, "第 $week 周")
+            assertTrue(actual.zipWithNext().all { (a, b) -> a.endPeriod + 1 < b.startPeriod })
+        }
+    }
+
     @Test fun `部分周次重叠的课时只保留一次且区分教室`() {
         fun read(room: String, mask: String) = LzuMobile.SemesterRows().apply {
             val rows = listOf(
