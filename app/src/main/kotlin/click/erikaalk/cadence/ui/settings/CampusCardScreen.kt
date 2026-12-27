@@ -33,6 +33,7 @@ import click.erikaalk.cadence.data.SchoolAccounts.RechargeReview
 import click.erikaalk.cadence.data.RechargeHistory
 import click.erikaalk.cadence.provider.*
 import click.erikaalk.cadence.ui.rememberTimeAgo
+import click.erikaalk.cadence.ui.schoolServiceMessage
 import click.erikaalk.coloroskit.components.*
 import click.erikaalk.coloroskit.tokens.CoTokens
 import com.google.zxing.BarcodeFormat
@@ -460,9 +461,10 @@ private fun PaymentCodeDialog(sourceId: String, onDismiss: () -> Unit) {
 }
 
 private const val QR_PIXELS = 512
-private fun cardError(error: ProviderError): String = when (error) {
+internal fun cardError(error: ProviderError): String = when (error) {
     ProviderError.AuthExpired -> "校园卡认证失败，请重新登录学校账号"
-    is ProviderError.Server -> "学校服务暂不可用（${error.code}）"
+    is ProviderError.Server -> error.schoolServiceMessage()
+    is ProviderError.Network -> if (error.timedOut) "校园卡请求超时，请稍后重试" else "无法连接学校，请检查网络"
     is ProviderError.ParseFailed -> "校园卡响应无法读取，请稍后重试"
-    else -> "校园卡读取失败，请重新获取"
+    is ProviderError.Unknown -> "校园卡读取失败，请重新获取"
 }
