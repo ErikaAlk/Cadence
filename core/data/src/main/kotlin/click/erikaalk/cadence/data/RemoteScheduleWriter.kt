@@ -122,6 +122,8 @@ class RemoteScheduleWriter(private val db: CadenceDatabase, private val repo: Sc
         val children = added.filter(::matches)
         if (children.isEmpty()) return emptyList()
         val parts = (children + retained).sortedBy { it.startPeriod }
+        val ids = parts.mapNotNull { it.sourceSessionId?.takeIf(String::isNotBlank) }.distinct()
+        if (ids.size > 1) return emptyList()
         if (parts.first().startPeriod != old.startPeriod || parts.last().endPeriod != old.endPeriod ||
             parts.zipWithNext().any { (a, b) -> a.endPeriod + 1 != b.startPeriod }
         ) return emptyList()

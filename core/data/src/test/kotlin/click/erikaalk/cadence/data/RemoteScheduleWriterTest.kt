@@ -102,6 +102,34 @@ class RemoteScheduleWriterTest {
     private suspend fun override(id: String) = db.overrides().bySession(id)?.toModel()
 
     @Test
+    fun `同课同教室的新排课有独立编号时不继承原记录的个人教室`() = runTest {
+        val whole = monday.copy(endPeriod = 6)
+        sync(whole)
+        val id = db.sessions().getAll().single().id
+        repo.setOverride(SessionOverride(id, location = "A101"))
+        val incoming = remote(monday, whole.copy(sourceSessionId = "s2", startPeriod = 5))
+        writer.commit(incoming)
+        assertEquals(overriddenAt503(id), override(id))
+        val added = db.sessions().getAll().single { it.sourceSessionId == "s2" }
+        assertNull(override(added.id))
+        assertEquals(SyncOutcome.NoChanges, writer.commit(incoming))
+    }
+
+    @Test
+    fun `同一排课编号拆成连续两段时各段保留个人教室`() = runTest {
+        val whole = monday.copy(endPeriod = 6)
+        sync(whole)
+        val id = db.sessions().getAll().single().id
+        repo.setOverride(SessionOverride(id, location = "A101"))
+        val incoming = remote(monday, whole.copy(startPeriod = 5))
+        writer.commit(incoming)
+        val parts = db.sessions().getAll()
+        assertEquals(2, parts.size)
+        for (part in parts) assertEquals(overriddenAt503(part.id), override(part.id))
+        assertEquals(SyncOutcome.NoChanges, writer.commit(incoming))
+    }
+
+    @Test
     fun `整段排课拆为独立时段时各段保留个人教室教师和星期`() = runTest {
         val whole = monday.copy(sourceSessionId = null, endPeriod = 6)
         sync(whole)
