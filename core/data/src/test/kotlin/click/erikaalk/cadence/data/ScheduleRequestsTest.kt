@@ -1,6 +1,7 @@
 package click.erikaalk.cadence.data
 
 import kotlinx.coroutines.CompletableDeferred
+import click.erikaalk.cadence.provider.ProviderError
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
@@ -11,6 +12,22 @@ import kotlin.test.assertSame
 import kotlin.test.assertEquals
 
 class ScheduleRequestsTest {
+    @Test fun `学校指定的等待时间按账号隔离并在成功后结束`() {
+        val window = ScheduleRetryWindow()
+        val limited = SyncOutcome.Failed(ProviderError.Server(429, scheduleWeek = 4, retryAfterSeconds = 90))
+        window.record("school", 1, limited, 100)
+        assertEquals(true, window.waiting("school", 1, 90_099))
+        assertEquals(false, window.waiting("school", 1, 90_100))
+        assertEquals(false, window.waiting("other", 1, 101))
+        assertEquals(false, window.waiting("school", 2, 101))
+        window.record("school", 1, null, 120)
+        assertEquals(true, window.waiting("school", 1, 121))
+        window.record("school", 1, SyncOutcome.NoChanges, 130)
+        assertEquals(false, window.waiting("school", 1, 131))
+        window.record("school", 1, SyncOutcome.Failed(ProviderError.Server(503)), 140)
+        assertEquals(false, window.waiting("school", 1, 141))
+    }
+
     @Test fun `分享只等待当前账号和当前恢复版本已经发起的同步`() = runTest {
         val requests = ScheduleRequests(this)
         val old = CompletableDeferred<SyncOutcome>()

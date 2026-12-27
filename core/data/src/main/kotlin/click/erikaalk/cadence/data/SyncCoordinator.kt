@@ -59,6 +59,26 @@ sealed interface ScheduleProgress {
     data object Refreshing : ScheduleProgress
 }
 
+internal class ScheduleRetryWindow {
+    private data class Limit(val revision: Long, val until: Long)
+    private val limits = java.util.concurrent.ConcurrentHashMap<String, Limit>()
+
+    fun record(source: String, revision: Long, result: SyncOutcome?, now: Long) {
+        val error = (result as? SyncOutcome.Failed)?.error as? ProviderError.Server
+        val seconds = error?.retryAfterSeconds
+        if (seconds != null && seconds > 0) {
+            limits[source] = Limit(revision, now + seconds * 1_000L)
+        } else if (result is SyncOutcome.Applied || result == SyncOutcome.NoChanges) {
+            limits.remove(source)
+        }
+    }
+
+    fun waiting(source: String, revision: Long, now: Long): Boolean {
+        val limit = limits[source] ?: return false
+        return limit.revision == revision && now < limit.until
+    }
+}
+
 internal class ScheduleRequests(private val scope: CoroutineScope) {
     private data class Key(val source: String, val revision: Long, val restoreRevision: Long)
     private val tasks = mutableMapOf<Key, Deferred<SyncOutcome?>>()
@@ -142,11 +162,19 @@ class SyncCoordinator(
     private val writer = RemoteScheduleWriter(db, repo)
 
     private val requests = ScheduleRequests(scope)
+    private val retryWindow = ScheduleRetryWindow()
     val running = requests.running
 
     private fun request(sourceId: String, revision: Long, restoreRevision: Long, automatic: Boolean) =
         requests.start(sourceId, revision, restoreRevision) {
-            accounts.withSyncLock(sourceId) { syncLocked(sourceId, revision, restoreRevision, automatic) }
+            accounts.withSyncLock(sourceId) {
+                if (automatic && retryWindow.waiting(sourceId, revision, android.os.SystemClock.elapsedRealtime())) {
+                    return@withSyncLock null
+                }
+                syncLocked(sourceId, revision, restoreRevision, automatic).also { result ->
+                    retryWindow.record(sourceId, revision, result, android.os.SystemClock.elapsedRealtime())
+                }
+            }
         }
 
     suspend fun sync(sourceId: String): SyncOutcome {
@@ -171,7 +199,9 @@ class SyncCoordinator(
 
     suspend fun syncOnOpen(source: ScheduleSource, openedAt: Long = repo.restoreRevision): SyncOutcome {
         if (!source.shouldSyncOnOpen()) return SyncOutcome.NoChanges
-        return request(source.id, accounts.revision(source.id), openedAt, automatic = true).await() ?: SyncOutcome.NoChanges
+        val revision = accounts.revision(source.id)
+        if (retryWindow.waiting(source.id, revision, android.os.SystemClock.elapsedRealtime())) return SyncOutcome.NoChanges
+        return request(source.id, revision, openedAt, automatic = true).await() ?: SyncOutcome.NoChanges
     }
 
     private fun ScheduleSource.shouldSyncOnOpen(): Boolean {
