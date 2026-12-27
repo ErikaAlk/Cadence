@@ -263,13 +263,10 @@ object LzuScheduleParser {
      */
     private fun dayOf(text: String): DayOfWeek? {
         val t = text.trim().replace(NBSP, ' ').replace(" ", "")
-        if (t.isEmpty() || t.length > 6) return null
+        if (t.isEmpty() || t.length > 10) return null
         val stripped = t.removePrefix("星期").removePrefix("礼拜").removePrefix("周")
         if (stripped.length == 1) CN_DAYS[stripped]?.let { return it }
-        for ((token, day) in EN_DAYS) {
-            if (t.startsWith(token, ignoreCase = true)) return day
-        }
-        return null
+        return EN_DAYS[t.removeSuffix(".").uppercase(Locale.ROOT)]
     }
 
     // ── 还原网格 ────────────────────────────────────────────
@@ -637,13 +634,13 @@ object LzuScheduleParser {
         "天" to DayOfWeek.SUNDAY,
     )
 
-    private val EN_DAYS = listOf(
-        "Mon" to DayOfWeek.MONDAY,
-        "Tue" to DayOfWeek.TUESDAY,
-        "Wed" to DayOfWeek.WEDNESDAY,
-        "Thu" to DayOfWeek.THURSDAY,
-        "Fri" to DayOfWeek.FRIDAY,
-        "Sat" to DayOfWeek.SATURDAY,
-        "Sun" to DayOfWeek.SUNDAY,
-    )
+    private val EN_DAYS = buildMap {
+        for (day in DayOfWeek.values()) {
+            put(day.name, day)
+            put(day.name.take(3), day)
+        }
+        put("TUES", DayOfWeek.TUESDAY)
+        put("THUR", DayOfWeek.THURSDAY)
+        put("THURS", DayOfWeek.THURSDAY)
+    }
 }

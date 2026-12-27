@@ -93,6 +93,18 @@ class LzuScheduleParserTest {
         assertEquals(parsed(gridHtml), parsed(gridHtml.replaceFirst("<body>", "<body>$calendar")))
     }
 
+    @Test fun `英文星期支持完整名称和缩写并排除相同开头的无关词语`() {
+        val chinese = listOf("星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日")
+        fun headers(names: List<String>) = chinese.zip(names).fold(gridHtml) { html, (day, label) ->
+            html.replace(day, label)
+        }
+        val full = listOf("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+        val short = listOf("MON.", "Tues", "Wed", "Thurs.", "Fri", "Sat", "Sun")
+        assertEquals(parsed(gridHtml), parsed(headers(full)))
+        assertEquals(parsed(gridHtml), parsed(headers(short)))
+        assertTrue(LzuScheduleParser.parse(gridHtml.replace("星期一", "Money")) is LzuScheduleParser.Outcome.NotASchedule)
+    }
+
     @Test fun `同页的空白表不能替代标明的个人课表`() {
         val blank = """<table><tr><th>节次</th><th>周一</th><th>周二</th><th>周三</th><th>周四</th><th>周五</th><th>周六</th><th>周日</th></tr>
             <tr><td>第1节</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr></table>"""
