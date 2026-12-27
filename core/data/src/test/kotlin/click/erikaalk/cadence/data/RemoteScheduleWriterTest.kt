@@ -352,6 +352,29 @@ class RemoteScheduleWriterTest {
     }
 
     @Test
+    fun `退出会取消正在持有账号锁的教务认证`() = runTest {
+        val accounts = SchoolAccounts(ProviderRegistry(emptyList()), AuthStore(ApplicationProvider.getApplicationContext()), repo)
+        val started = CompletableDeferred<Unit>()
+        val pending = CompletableDeferred<Int>()
+        val reading = async {
+            accounts.readSchedule("school", 0) {
+                accounts.withSourceLock("school") {
+                    started.complete(Unit)
+                    pending.await()
+                }
+            }
+        }
+        started.await()
+        val logout = launch(start = CoroutineStart.UNDISPATCHED) { accounts.logout("school") }
+        testScheduler.runCurrent()
+        val cancelledBeforeResponse = reading.isCompleted
+        pending.complete(1)
+        logout.join()
+        assertEquals(true, cancelledBeforeResponse)
+        assertNull(reading.await())
+    }
+
+    @Test
     fun `退出只停止本账号正在执行的教务读取`() = runTest {
         val accounts = SchoolAccounts(ProviderRegistry(emptyList()), AuthStore(ApplicationProvider.getApplicationContext()), repo)
         val started = CompletableDeferred<Unit>()

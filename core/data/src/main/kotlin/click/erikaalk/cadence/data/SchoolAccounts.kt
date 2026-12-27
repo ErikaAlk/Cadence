@@ -42,6 +42,7 @@ class SchoolAccounts(
             if (revision(sourceId) != expected) null
             else accountChanges.computeIfAbsent(sourceId) { CompletableDeferred() }
         } ?: return null
+        if (changed.isCompleted) return null
         return coroutineScope {
             val request = async { read() }
             select {
@@ -53,6 +54,9 @@ class SchoolAccounts(
             }
         }
     }
+
+    internal suspend fun scheduleAccess(sourceId: String, expected: Long): ProviderResult<Access>? =
+        readSchedule(sourceId, expected) { access(sourceId, fresh = true, expectedRevision = expected) }
 
     internal suspend fun access(
         sourceId: String,
@@ -131,11 +135,15 @@ class SchoolAccounts(
         }
     }
 
-    suspend fun logout(sourceId: String) = withContext(NonCancellable + Dispatchers.IO) {
-        withSourceLock(sourceId) {
-            clearCached(sourceId)
-            authStore.clear(sourceId)
-            repository.setAuthState(sourceId, AuthState.NOT_CONNECTED)
+    suspend fun logout(sourceId: String) = withContext(NonCancellable) {
+        // 教务自动认证期间也持有来源锁，先通知它取消，再等待清除本机凭据。
+        accountChanges.computeIfAbsent(sourceId) { CompletableDeferred() }.complete(Unit)
+        withContext(Dispatchers.IO) {
+            withSourceLock(sourceId) {
+                clearCached(sourceId)
+                authStore.clear(sourceId)
+                repository.setAuthState(sourceId, AuthState.NOT_CONNECTED)
+            }
         }
     }
 
@@ -325,7 +333,7 @@ class SchoolAccounts(
         val changed = ProviderResult.Failure(ProviderError.Unknown("登录状态已变更，请重新诊断"))
         if (revision(sourceId) != expected) return changed
         onDiagnosticStart()
-        val authentication = access(sourceId, fresh = true, expectedRevision = expected)
+        val authentication = scheduleAccess(sourceId, expected) ?: return changed
         if (revision(sourceId) != expected) return changed
         if (authentication is ProviderResult.Failure) return authentication
         val access = (authentication as ProviderResult.Success).value

@@ -139,7 +139,7 @@ class SyncCoordinator(
         // 排队期间手动同步可能已经完成，用户也可能关闭了同步或退出账号。
         if (automatic && !source.shouldSyncOnOpen()) return null
         val provider = registry[source.providerId] ?: return SyncOutcome.NotConnected
-        val authentication = accounts.access(sourceId, fresh = true, expectedRevision = revision)
+        val authentication = accounts.scheduleAccess(sourceId, revision) ?: return SyncOutcome.SessionChanged
         if (accounts.revision(sourceId) != revision) return SyncOutcome.SessionChanged
         if (authentication is ProviderResult.Failure) return when (authentication.error) {
             ProviderError.AuthExpired -> SyncOutcome.AuthExpired
