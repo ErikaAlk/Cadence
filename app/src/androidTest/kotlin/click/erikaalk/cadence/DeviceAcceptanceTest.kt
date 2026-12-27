@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Build
 import androidx.room.Room
 import androidx.test.platform.app.InstrumentationRegistry
+import click.erikaalk.cadence.data.AuthStore
 import click.erikaalk.cadence.data.ScheduleBackup
 import click.erikaalk.cadence.data.DIAGNOSTIC_PAGE
 import click.erikaalk.cadence.data.ScheduleRepository
@@ -107,6 +108,41 @@ class DeviceAcceptanceTest {
         } finally {
             prefs.unregisterOnSharedPreferenceChangeListener(listener)
             store.clear(id)
+        }
+    }
+
+    @Test
+    fun queuedRechargeKeepsPendingOrderAtAccountChange() = runBlocking {
+        assumeTrue(!context.filesDir.resolve(DIAGNOSTIC_PAGE).exists())
+        val db = Room.inMemoryDatabaseBuilder(context, CadenceDatabase::class.java).build()
+        val id = UUID.randomUUID().toString()
+        val account = UUID.randomUUID().toString()
+        val store = graph.authStore
+        try {
+            val repo = ScheduleRepository(db, graph.defaultPeriods, emptyMap())
+            val accounts = SchoolAccounts(graph.registry, store, repo)
+            repo.upsertSource(ScheduleSource(id, id, "教务", SourceType.SCHOOL, authState = AuthState.CONNECTED))
+            val pending = AuthStore.RechargeAttempt(100, System.currentTimeMillis(), null)
+            store.saveRechargeAttempt(id, account, pending)
+            suspend fun submit() = accounts.createRecharge(id, account, "wallet", "channel", pending.amountMinor)
+            assertTrue((submit() as ProviderResult.Failure).error is ProviderError.ParseFailed)
+            val (login, request) = accounts.withSourceLock(id) {
+                val login = async(start = CoroutineStart.UNDISPATCHED) {
+                    accounts.loginWithWebSession(id, ProviderSession(mapOf("session" to UUID.randomUUID().toString())))
+                }
+                login to async(start = CoroutineStart.UNDISPATCHED) { submit() }
+            }
+            login.await()
+            assertEquals(ProviderResult.Failure(ProviderError.AuthExpired), request.await())
+            val saved = checkNotNull(store.rechargeAttempt(id, account))
+            assertEquals(pending.amountMinor, saved.amountMinor)
+            assertEquals(pending.createdAt, saved.createdAt)
+            assertEquals(pending.url, saved.url)
+            assertEquals(pending.receipts, saved.receipts)
+        } finally {
+            store.clearRechargeAttempt(id, account)
+            store.clear(id)
+            db.close()
         }
     }
 
