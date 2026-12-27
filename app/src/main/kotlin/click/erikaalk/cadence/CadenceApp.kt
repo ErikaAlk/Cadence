@@ -139,16 +139,16 @@ class CadenceGraph(private val app: Application) {
         }
     }
 
+    private val sourceInitialization by lazy { scope.async { initializeSources() } }
     private val initialization by lazy { scope.async { initializeSchedule() } }
+
+    /** 前台和跨应用查询只等待来源就绪，无需等待活动合并和情侣课表读取。 */
+    internal suspend fun awaitSources() = sourceInitialization.await()
 
     /** 系统广播与 Application 共用初始化，返回是否合并了旧活动。 */
     suspend fun bootstrap() = initialization.await()
 
-    /**
-     * 首次启动：建好来源，并给一个默认学期，让用户打开就能看到课表。
-     * 开学日期默认取本周一——不对的话在设置里改，页头的日期范围一眼能看出来。
-     */
-    private suspend fun initializeSchedule(): Boolean {
+    private suspend fun initializeSources() {
         // 已有来源的登录状态由数据库维护，只有首次创建时才需要读取本机会话。
         val existing = repository.sourceIds()
         val missing = mutableListOf<ScheduleSource>()
@@ -167,6 +167,10 @@ class CadenceGraph(private val app: Application) {
         val manual = ScheduleRepository.manualSource()
         if (manual.id !in existing) missing += manual
         repository.ensureSources(missing)
+    }
+
+    private suspend fun initializeSchedule(): Boolean {
+        awaitSources()
 
         // v0.2.3 之前别的应用加的活动一次一门课，并成一门（同一个应用、同一个名字）
         val merged = repository.mergeExternalEvents()

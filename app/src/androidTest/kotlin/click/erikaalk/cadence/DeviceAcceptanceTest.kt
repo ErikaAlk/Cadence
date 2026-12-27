@@ -49,6 +49,18 @@ class DeviceAcceptanceTest {
     private val graph get() = context.graph
 
     @Test
+    fun schoolSourcesAreReadyForConcurrentReaders() = runBlocking {
+        val expected = graph.registry.all.map { it.metadata.providerId } + ScheduleRepository.manualSource().id
+        val readers = List(3) {
+            async {
+                graph.awaitSources()
+                graph.repository.sourceIds()
+            }
+        }
+        for (reader in readers) assertTrue(reader.await().containsAll(expected))
+    }
+
+    @Test
     fun schoolLogoutIsDurableOnReturn() {
         val id = UUID.randomUUID().toString()
         val store = graph.authStore

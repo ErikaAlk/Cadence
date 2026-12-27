@@ -19,6 +19,7 @@ class CampusTransactionsProvider : ContentProvider() {
         require(callingPackage == "click.erikaalk.minto") { "校园卡交易仅向 Minto 提供" }
         val graph = requireNotNull(context).graph
         return runBlocking {
+            graph.awaitSources()
             when (uri.pathSegments.singleOrNull()) {
                 "sources" -> MatrixCursor(arrayOf("source_id", "name")).apply {
                     graph.repository.currentSources().forEach { source ->

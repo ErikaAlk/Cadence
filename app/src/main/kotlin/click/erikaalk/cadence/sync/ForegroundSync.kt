@@ -76,6 +76,7 @@ object ForegroundSync {
     private suspend fun registerSessions(app: Context) {
         val graph = app.graph
         if (!graph.settings.current().keepAliveEnabled) return
+        graph.awaitSources()
         for (source in graph.repository.currentSources()) {
             if (source.sourceType != SourceType.SCHOOL || source.authState != AuthState.CONNECTED) continue
             KeepAlive.register(graph.accounts, graph.settings, source.id)
@@ -96,6 +97,7 @@ object ForegroundSync {
         val partner = graph.couple.partnerRevision
         tasks.submit(graph.scope, openedAt, register = { registerSessions(app) },
             couple = { syncCouple(app, openedAt, connection, partner) }) {
+            graph.awaitSources()
             for (source in graph.repository.currentSources()) {
                 when (val outcome = read(source)) {
                     is SyncOutcome.Applied -> ProviderLog.d(
