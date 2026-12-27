@@ -242,6 +242,13 @@ class LzuScheduleParserTest {
         }
     }
 
+    @Test fun `网页课程名为空或只有占位文字时保留原课表`() {
+        for (title in listOf("null", " NULL ", "《null》；2", "《 》；2", "；3")) {
+            val result = LzuScheduleParser.parse(gridHtml.replace("工程制图", title))
+            assertTrue(title, result is LzuScheduleParser.Outcome.NotASchedule && result.tableFound)
+        }
+    }
+
     @Test fun `网页节次须在作息范围内且跨行完整`() {
         for (html in listOf(
             gridHtml.replace("第3-4节", "第13节"),

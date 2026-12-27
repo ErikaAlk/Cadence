@@ -72,6 +72,9 @@ object LzuScheduleParser {
             val entries = groups.flatMap { lines ->
                 val parsed = splitEntries(lines)
                     ?: return Outcome.NotASchedule("${cell.label()}的课程周次无效", tableFound = true)
+                if (parsed.any { it.name.isBlank() || it.name.equals("null", ignoreCase = true) }) {
+                    return Outcome.NotASchedule("${cell.label()}缺少课程名称", tableFound = true)
+                }
                 parsed.ifEmpty { return Outcome.NotASchedule("${cell.label()}的课程无法识别", tableFound = true) }
             }
             for (entry in entries) for (range in cell.periods) {
@@ -470,7 +473,7 @@ object LzuScheduleParser {
         var weeks: WeekSet? = null
 
         fun flush() {
-            val n = name?.let { cleanName(it) }?.takeIf { it.isNotBlank() }
+            val n = name?.let { cleanName(it) }
             if (n != null) {
                 entries += Entry(n, teacher, location, weeks ?: WeekSet.range(1, DEFAULT_TOTAL_WEEKS))
             }
@@ -559,11 +562,10 @@ object LzuScheduleParser {
     private fun cleanName(raw: String): String {
         val trimmed = raw.trim()
         val withoutCredit = trimmed.substringBefore(';').substringBefore('；').trim()
-        val unwrapped = withoutCredit
+        return withoutCredit
             .trimStart('<', '《', '〈')
             .trimEnd('>', '》', '〉')
             .trim()
-        return unwrapped.ifBlank { trimmed }
     }
 
     /**
