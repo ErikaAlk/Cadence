@@ -664,6 +664,29 @@ class RemoteScheduleWriterTest {
     }
 
     @Test
+    fun `备份恢复和退出账号分别终止等待中的同步且保留自动跳过结果`() = runTest {
+        val accounts = SchoolAccounts(ProviderRegistry(emptyList()), AuthStore(ApplicationProvider.getApplicationContext()), repo)
+        accounts.withSyncLock("school") {
+            val before = repo.restoreRevision
+            val restoring = async { accounts.syncWhileCurrent("school", 0, before) { error("不应读取旧学期") } }
+            testScheduler.runCurrent()
+            assertEquals(false, restoring.isCompleted)
+            repo.markRestored()
+            testScheduler.runCurrent()
+            assertEquals(true, restoring.isCompleted)
+            assertEquals(SyncOutcome.ScheduleRestored, restoring.await())
+            val leaving = async { accounts.syncWhileCurrent("school", 0, repo.restoreRevision) { error("不应读取旧账号") } }
+            testScheduler.runCurrent()
+            assertEquals(false, leaving.isCompleted)
+            accounts.logout("school")
+            testScheduler.runCurrent()
+            assertEquals(true, leaving.isCompleted)
+            assertEquals(SyncOutcome.SessionChanged, leaving.await())
+        }
+        assertNull(accounts.syncWhileCurrent("school", accounts.revision("school"), repo.restoreRevision) { null })
+    }
+
+    @Test
     fun `退出会取消正在持有账号锁的教务认证`() = runTest {
         val accounts = SchoolAccounts(ProviderRegistry(emptyList()), AuthStore(ApplicationProvider.getApplicationContext()), repo)
         val started = CompletableDeferred<Unit>()

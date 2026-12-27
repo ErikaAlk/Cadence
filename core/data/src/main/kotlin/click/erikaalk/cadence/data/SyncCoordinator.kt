@@ -178,9 +178,9 @@ class SyncCoordinator(
 
     private fun request(sourceId: String, revision: Long, restoreRevision: Long, automatic: Boolean) =
         requests.start(sourceId, revision, restoreRevision) {
-            accounts.withSyncLock(sourceId) {
+            accounts.syncWhileCurrent(sourceId, revision, restoreRevision) {
                 if (automatic && retryWindow.waiting(sourceId, revision, android.os.SystemClock.elapsedRealtime())) {
-                    return@withSyncLock null
+                    return@syncWhileCurrent null
                 }
                 syncLocked(sourceId, revision, restoreRevision, automatic).also { result ->
                     retryWindow.record(sourceId, revision, result, android.os.SystemClock.elapsedRealtime())
@@ -232,8 +232,8 @@ class SyncCoordinator(
         fun report(stage: ScheduleProgress) = requests.progress(sourceId, revision, restoreRevision, stage)
         report(ScheduleProgress.Authenticating)
         fun interrupted() = if (repo.restoreRevision != restoreRevision) SyncOutcome.ScheduleRestored else SyncOutcome.SessionChanged
-        val authentication = accounts.scheduleAccess(sourceId, revision, restoreRevision) ?: return interrupted()
-        if (accounts.revision(sourceId) != revision) return SyncOutcome.SessionChanged
+        val authentication = accounts.access(sourceId, fresh = true, expectedRevision = revision)
+        if (accounts.revision(sourceId) != revision || repo.restoreRevision != restoreRevision) return interrupted()
         if (authentication is ProviderResult.Failure) return when (authentication.error) {
             ProviderError.AuthExpired -> SyncOutcome.AuthExpired
             else -> SyncOutcome.Failed(authentication.error)
@@ -242,12 +242,11 @@ class SyncCoordinator(
 
         // 服务端中途换会话时把新的存回去，否则下次同步还拿着作废的那个
         var refreshed: click.erikaalk.cadence.provider.ProviderSession? = null
-        val fetched = accounts.readSchedule(sourceId, revision, restoreRevision) {
-            report(ScheduleProgress.Reading)
-            provider.fetchSchedule(access.session, onWeekProgress = { completed, total ->
-                report(ScheduleProgress.Weeks(completed, total))
-            }) { refreshed = it }
-        } ?: return interrupted()
+        report(ScheduleProgress.Reading)
+        val fetched = provider.fetchSchedule(access.session, onWeekProgress = { completed, total ->
+            report(ScheduleProgress.Weeks(completed, total))
+        }) { refreshed = it }
+        if (accounts.revision(sourceId) != revision || repo.restoreRevision != restoreRevision) return interrupted()
         if (fetched is ProviderResult.Success) report(ScheduleProgress.Updating)
         // 写库与刷新不可被页面关闭打断。课表提交后即可释放账号锁，供退出和校园卡查询使用。
         return withContext(NonCancellable) {

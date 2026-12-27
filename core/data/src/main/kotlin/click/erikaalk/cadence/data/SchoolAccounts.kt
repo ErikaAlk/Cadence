@@ -53,6 +53,24 @@ class SchoolAccounts(
     internal suspend fun <T> withSyncLock(sourceId: String, block: suspend () -> T): T =
         syncLocks.computeIfAbsent(sourceId) { Mutex() }.withLock { block() }
 
+    internal suspend fun syncWhileCurrent(
+        sourceId: String,
+        expected: Long,
+        restoreRevision: Long,
+        block: suspend () -> SyncOutcome?,
+    ): SyncOutcome? {
+        // 自动同步正常跳过时也返回 null，单独记录是否完成，避免手动同步反复重试。
+        var outcome: SyncOutcome? = null
+        val completed = readSchedule(sourceId, expected, restoreRevision) {
+            withSyncLock(sourceId) { outcome = block() }
+        }
+        return when {
+            completed != null -> outcome
+            repository.restoreRevision != restoreRevision -> SyncOutcome.ScheduleRestored
+            else -> SyncOutcome.SessionChanged
+        }
+    }
+
     internal class Access(val session: ProviderSession, val revision: Long)
 
     internal fun revision(sourceId: String): Long = revisions[sourceId] ?: 0
@@ -85,9 +103,6 @@ class SchoolAccounts(
             }
         }
     }
-
-    internal suspend fun scheduleAccess(sourceId: String, expected: Long, restoreRevision: Long? = null): ProviderResult<Access>? =
-        readSchedule(sourceId, expected, restoreRevision) { access(sourceId, fresh = true, expectedRevision = expected) }
 
     internal suspend fun access(
         sourceId: String,
