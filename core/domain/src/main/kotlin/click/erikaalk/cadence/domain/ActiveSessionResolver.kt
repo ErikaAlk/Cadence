@@ -266,8 +266,9 @@ class ActiveSessionResolver(val schedule: Schedule) {
         val adjustment = adjustments[date]
         if (adjustment != null && !isWithinSemester(date)) return emptyList()
         val source = if (adjustment == null) date else adjustment.classesOf ?: return emptyList()
+        val sessions = byDay[source.dayOfWeek] ?: return emptyList()
         val week = teachingWeekOf(source) ?: return emptyList()
-        return byDay[source.dayOfWeek].orEmpty()
+        return sessions
             .asSequence()
             .filter { week in it.weeks }
             .mapNotNull { toScheduledClass(it, date, week) }
@@ -356,7 +357,9 @@ class ActiveSessionResolver(val schedule: Schedule) {
         if (first > end || (horizonDays != null && horizonDays < 0)) return emptySequence()
         val last = horizonDays?.let { minOf(end, today.plusDays(it.toLong())) } ?: end
         if (first > last) return emptySequence()
+        // 调休日可能借用其他星期的课，交给 classesOn 按校历处理。
         return generateSequence(first) { if (it < last) it.plusDays(1) else null }
+            .filter { it.dayOfWeek in byDay || it in adjustments }
     }
 
     /** [from] 之后的所有课，按时间排序。 */
