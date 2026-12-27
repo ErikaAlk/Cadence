@@ -101,11 +101,17 @@ class SchoolAccounts(
 
     /** 调用方持有来源锁。课表同步主动更新认证，校园卡复用现有会话。 */
     internal suspend fun session(sourceId: String, fresh: Boolean = true): ProviderResult<ProviderSession> {
+        if (repository.source(sourceId)?.authState != AuthState.CONNECTED) {
+            return ProviderResult.Failure(ProviderError.AuthExpired)
+        }
         val saved = authStore.load(sourceId)
         if (!fresh && saved != null) return ProviderResult.Success(saved)
         val credentials = authStore.credentials(sourceId)
-        if (credentials == null) return saved?.let { ProviderResult.Success(it) }
-            ?: ProviderResult.Failure(ProviderError.AuthExpired)
+        if (credentials == null) {
+            if (saved != null) return ProviderResult.Success(saved)
+            repository.setAuthState(sourceId, AuthState.AUTH_EXPIRED)
+            return ProviderResult.Failure(ProviderError.AuthExpired)
+        }
         val result = checkNotNull(registry[sourceId]?.account).login(credentials.first, credentials.second)
         if (result is ProviderResult.Success) authStore.save(sourceId, result.value)
         else if (result is ProviderResult.Failure && result.error == ProviderError.AuthExpired)

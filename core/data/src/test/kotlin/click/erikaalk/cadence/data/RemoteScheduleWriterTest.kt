@@ -355,6 +355,19 @@ class RemoteScheduleWriterTest {
     }
 
     @Test
+    fun `缺失凭据和会话时标记登录失效且保留主动退出状态`() = runTest {
+        val accounts = SchoolAccounts(ProviderRegistry(emptyList()), AuthStore(ApplicationProvider.getApplicationContext()), repo)
+        val source = ScheduleSource("school", "school", "教务", SourceType.SCHOOL, authState = AuthState.CONNECTED)
+        repo.upsertSource(source)
+        val expired = ProviderResult.Failure(ProviderError.AuthExpired)
+        assertEquals(expired, accounts.access(source.id, fresh = true))
+        assertEquals(AuthState.AUTH_EXPIRED, repo.source(source.id)?.authState)
+        accounts.logout(source.id)
+        assertEquals(expired, accounts.access(source.id))
+        assertEquals(AuthState.NOT_CONNECTED, repo.source(source.id)?.authState)
+    }
+
+    @Test
     fun `登录代次未变但会话已清除时拒绝旧教务响应`() = runTest {
         val accounts = SchoolAccounts(ProviderRegistry(emptyList()), AuthStore(ApplicationProvider.getApplicationContext()), repo)
         val access = SchoolAccounts.Access(ProviderSession(mapOf("session" to "previous")), accounts.revision("school"))
