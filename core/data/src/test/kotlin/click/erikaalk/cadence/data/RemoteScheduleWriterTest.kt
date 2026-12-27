@@ -31,6 +31,11 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import click.erikaalk.cadence.provider.ProviderRegistry
+import click.erikaalk.cadence.provider.ProviderResult
+import click.erikaalk.cadence.provider.ProviderError
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
@@ -277,6 +282,19 @@ class RemoteScheduleWriterTest {
             repo.addManualCourse("实验", sessions = listOf(draft.copy(weeks = WeekSet.EMPTY)))
         }
         assertEquals(1, repo.coursesWithSessions().size)
+    }
+
+    @Test
+    fun `诊断只等待同一来源的课表同步结束后才读取认证`() = runTest {
+        val accounts = SchoolAccounts(ProviderRegistry(emptyList()), AuthStore(ApplicationProvider.getApplicationContext()), repo)
+        val expired = ProviderResult.Failure(ProviderError.AuthExpired)
+        val pending = accounts.withSyncLock("school") {
+            val request = async(start = CoroutineStart.UNDISPATCHED) { accounts.fetchSchedule("school") }
+            assertEquals(false, request.isCompleted)
+            assertEquals(expired, accounts.fetchSchedule("other"))
+            request
+        }
+        assertEquals(expired, pending.await())
     }
 
     @Test

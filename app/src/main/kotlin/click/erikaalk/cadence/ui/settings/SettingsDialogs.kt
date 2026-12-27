@@ -244,12 +244,12 @@ fun DiagnosticsDialog(sourceId: String, onDismiss: () -> Unit) {
 private val REPORT_MAX_HEIGHT = 360.dp
 
 private suspend fun buildReport(graph: CadenceGraph, filesDir: File, sourceId: String): String {
-    if (BuildConfig.DEBUG) dumpPage(filesDir)
-    if (!graph.authStore.hasSession(sourceId)) return "未登录"
-
-    ProviderLog.clearRecent()
     var pageInfo = ""
     val report = describe(graph.accounts.fetchSchedule(sourceId,
+        onDiagnosticStart = {
+            if (BuildConfig.DEBUG) dumpPage(filesDir)
+            ProviderLog.clearRecent()
+        },
         onDiagnosticPage = if (BuildConfig.DEBUG) { html -> pageInfo = dumpPage(filesDir, html) } else null,
     ))
     return report + trace() + pageInfo
