@@ -63,7 +63,7 @@ private val DAY_NAMES = listOf("周一", "周二", "周三", "周四", "周五",
 fun CourseDetailSheet(
     session: EffectiveSession,
     schedule: Schedule,
-    adjustment: DayAdjustment?,
+    adjustments: List<DayAdjustment>,
     onDismiss: () -> Unit,
 ) {
     val graph = LocalContext.current.graph
@@ -99,14 +99,17 @@ fun CourseDetailSheet(
                 fun value(title: String, text: String) = row { p ->
                     CoListItem(title, p, trailing = CoTrailing.Status(text, arrow = false))
                 }
-                adjustment?.classesOf?.let { original ->
-                    value("本次上课", Format.date(adjustment.date) + " " + DAY_NAMES[adjustment.date.dayOfWeek.value - 1])
-                    value("原定日期", Format.date(original) + " " + DAY_NAMES[original.dayOfWeek.value - 1])
+                val original = adjustments.firstOrNull()?.classesOf
+                for (adjustment in adjustments) {
+                    val date = adjustment.date
+                    value(if (original == null) "当天停课" else "本次上课", Format.date(date) + " " + DAY_NAMES[date.dayOfWeek.value - 1])
                 }
-                val day = DAY_NAMES[(adjustment?.date?.dayOfWeek ?: session.dayOfWeek).value - 1]
-                value("时间", if (start != null && end != null) "$day ${start.format(TIME)}-${end.format(TIME)}" else day)
+                if (original != null) value("原定日期", Format.date(original) + " " + DAY_NAMES[original.dayOfWeek.value - 1])
+                val regular = adjustments.isNotEmpty() && (original == null || adjustments.size > 1)
+                val day = DAY_NAMES[(adjustments.singleOrNull()?.date?.dayOfWeek ?: session.dayOfWeek).value - 1]
+                value(if (regular) "常规时间" else "时间", if (start != null && end != null) "$day ${start.format(TIME)}-${end.format(TIME)}" else day)
                 value("节次", "第 ${session.startPeriod}-${session.endPeriod} 节")
-                value(if (adjustment == null) "周次" else "常规周次", WeekSetText.describe(session.weeks))
+                value(if (adjustments.isEmpty()) "周次" else "常规周次", WeekSetText.describe(session.weeks))
                 value("教室", session.location.orEmpty().ifBlank { "未填" })
                 value("教师", session.teacher.orEmpty().ifBlank { "未填" })
             }

@@ -228,6 +228,16 @@ class ActiveSessionResolver(val schedule: Schedule) {
     /** 校历对这天的改动（放假或调休）；平常日子是 null。 */
     fun adjustmentOn(date: LocalDate): DayAdjustment? = adjustments[date]
 
+    /** 从原定日期查看时，只列出校历中这门课实际安排的补课。 */
+    fun sessionAdjustments(date: LocalDate, sessionId: String): List<DayAdjustment> {
+        val change = adjustmentOn(date) ?: return emptyList()
+        fun heldOn(day: LocalDate) = classesOn(day).any { it.session.id == sessionId }
+        if (change.classesOf != null) return if (heldOn(date)) listOf(change) else emptyList()
+        return adjustments.values.filter { it.classesOf == date && heldOn(it.date) }
+            .sortedBy { it.date }
+            .ifEmpty { listOf(change) }
+    }
+
     /** 一次性活动只能写入恰好在指定日期出现一次的教学日。 */
     internal fun uniqueTeachingDate(date: LocalDate): LocalDate? {
         if (!isWithinSemester(date)) return null

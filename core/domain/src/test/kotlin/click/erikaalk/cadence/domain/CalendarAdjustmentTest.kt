@@ -32,6 +32,17 @@ class CalendarAdjustmentTest {
     )
 
     @Test
+    fun `从放假日或补课日都可查到实际补课安排`() {
+        val odd = TestSchedule.session("s1", math, TUESDAY, 1, 2, WeekSet.odd(1, 16))
+        val even = TestSchedule.session("s2", physics, TUESDAY, 3, 4, WeekSet.even(1, 16))
+        val r = TestSchedule.resolver(odd, even, adjustments = nationalDay)
+        assertEquals(listOf(nationalDay.first()), r.sessionAdjustments(holidayTuesday, odd.id))
+        assertEquals(listOf(nationalDay.first()), r.sessionAdjustments(makeUpSunday, odd.id))
+        assertEquals(listOf(nationalDay.last()), r.sessionAdjustments(holidayTuesday, even.id))
+        assertTrue(r.sessionAdjustments(TestSchedule.dateOf(4, TUESDAY), even.id).isEmpty())
+    }
+
+    @Test
     fun `放假那天原来的课不上`() {
         val s = TestSchedule.session("s1", math, TUESDAY, 1, 2)
         val r = TestSchedule.resolver(s, adjustments = nationalDay)

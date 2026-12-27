@@ -388,17 +388,13 @@ private fun TimetableContent(
     }
 
     detailSession?.let { session ->
-        val adjustment = remember(resolver, detailDate, session.id) {
-            detailDate?.let { date ->
-                resolver.adjustmentOn(date)?.takeIf { change ->
-                    change.classesOf != null && resolver.classesOn(date).any { it.session.id == session.id }
-                }
-            }
+        val adjustments = remember(resolver, detailDate, session.id) {
+            detailDate?.let { resolver.sessionAdjustments(it, session.id) }.orEmpty()
         }
         CourseDetailSheet(
             session = session,
             schedule = schedule,
-            adjustment = adjustment,
+            adjustments = adjustments,
             onDismiss = { detailSessionId = null },
         )
     }
