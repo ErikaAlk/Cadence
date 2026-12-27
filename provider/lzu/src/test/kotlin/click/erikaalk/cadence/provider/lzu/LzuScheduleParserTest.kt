@@ -122,7 +122,10 @@ class LzuScheduleParserTest {
 
     @Test fun `标题明确属于其他课表时继续查找个人课表`() {
         val personal = gridHtml.replaceFirst("<table border", "<table id='timetable' border")
-        for (label in listOf("教 师 课 表", "教室课程表", "课表（班级）", "上学期个人课表", "学生历史课表")) {
+        for (label in listOf(
+            "教 师 课 表", "教室课程表", "课表（班级）", "上学期个人课表", "学生历史课表",
+            "上个学期个人课表", "学生课表（下一个学期）", "以往学期课表", "往年学生课表",
+        )) {
             for (html in listOf(
                 personal.replace("学生个人课表", label),
                 gridHtml.replaceFirst("<tr>", "<caption>$label</caption><tr>"),

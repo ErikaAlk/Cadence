@@ -332,6 +332,9 @@ class TimetableUrlsTest {
             <a href="$path?id=1">上学期学生课表</a>
             <a href="$path?id=2">我的上学期课表</a>
             <a href="$path?id=3">学生课表（历史学期）</a>
+            <a href="$path?id=6">查看上个学期学生课表</a>
+            <a href="$path?id=7">学生课表（下一个学期）</a>
+            <a href="$path?id=8">以往学期课表</a>
             <a href="$path?id=4">学生课表</a>
             <a href="$path?id=5">本学期学生个人课程表</a>
         """.trimIndent()
