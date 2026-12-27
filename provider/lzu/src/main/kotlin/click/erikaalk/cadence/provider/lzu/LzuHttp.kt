@@ -102,7 +102,7 @@ class LzuHttp(client: OkHttpClient = defaultClient()) {
      */
     suspend fun get(url: String, jar: SessionJar): ProviderResult<Page> {
         var current = url.toHttpUrlOrNull()
-            ?: return ProviderResult.Failure(ProviderError.Unknown("URL 不合法"))
+            ?: return ProviderResult.Failure(ProviderError.ParseFailed("教务页面地址无效"))
         var hops = 0
         val visits = RedirectVisits()
         while (hops <= MAX_REDIRECTS) {
@@ -115,7 +115,7 @@ class LzuHttp(client: OkHttpClient = defaultClient()) {
             }
             val cookies = jar.header()
             if (!visits.enter(current, cookies)) {
-                return ProviderResult.Failure(ProviderError.Unknown("教务页面循环跳转"))
+                return ProviderResult.Failure(ProviderError.ParseFailed("教务页面循环跳转"))
             }
             val request = Request.Builder()
                 .url(current)
@@ -130,9 +130,11 @@ class LzuHttp(client: OkHttpClient = defaultClient()) {
             page.raw.let { r ->
                 jar.absorb(r.headers("Set-Cookie"), current)
                 if (r.isRedirect) {
-                    if (r.header("Location") == null) return ProviderResult.Failure(ProviderError.Server(r.code))
+                    if (r.header("Location").isNullOrBlank()) {
+                        return ProviderResult.Failure(ProviderError.ParseFailed("教务页面缺少跳转地址"))
+                    }
                     val next = page.redirect
-                        ?: return ProviderResult.Failure(ProviderError.Unknown("跳转地址不合法"))
+                        ?: return ProviderResult.Failure(ProviderError.ParseFailed("教务页面跳转地址无效"))
                     if (isAuthRedirect(next)) {
                         return ProviderResult.Failure(ProviderError.AuthExpired)
                     }
@@ -147,7 +149,7 @@ class LzuHttp(client: OkHttpClient = defaultClient()) {
                 return ProviderResult.Success(Page(current.toString(), String(bytes, charset)))
             }
         }
-        return ProviderResult.Failure(ProviderError.Unknown("跳转次数过多"))
+        return ProviderResult.Failure(ProviderError.ParseFailed("教务页面跳转超过 $MAX_REDIRECTS 次"))
     }
 
     private fun brief(url: HttpUrl): String = url.host + url.diagnosticPath()

@@ -1,12 +1,21 @@
 package click.erikaalk.cadence.provider.lzu
 
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import click.erikaalk.cadence.provider.ProviderError
+import click.erikaalk.cadence.provider.ProviderResult
+import click.erikaalk.cadence.provider.ProviderSession
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class AuthRedirectTest {
+    @Test
+    fun `无效的课表入口会给手动同步提供具体原因`() = kotlinx.coroutines.runBlocking {
+        val failure = LzuHttp().get("课表入口", SessionJar(ProviderSession(emptyMap())))
+        assertEquals(ProviderResult.Failure(ProviderError.ParseFailed("教务页面地址无效")), failure)
+    }
+
     @Test
     fun `网页保活只接受有效的网页会话并排除带移动凭据的记录`() {
         val auth = LzuAuthAdapter()
