@@ -28,6 +28,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import click.erikaalk.cadence.model.AuthState
+import click.erikaalk.cadence.model.ScheduleSource
 import click.erikaalk.cadence.ui.login.LoginActivity
 import click.erikaalk.cadence.ui.settings.CampusCardScreen
 import androidx.core.content.ContextCompat
@@ -57,6 +58,9 @@ import click.erikaalk.coloroskit.components.CoNavItem
 import click.erikaalk.coloroskit.components.CoSnackBarHost
 import click.erikaalk.coloroskit.components.CoSnackBarState
 import click.erikaalk.coloroskit.tokens.CoTokens
+
+internal fun connectedCardSourceId(source: ScheduleSource?) =
+    source?.takeIf { it.authState == AuthState.CONNECTED }?.id
 
 internal class NavigationViewModel : ViewModel() {
     val page = mutableStateOf<SubPage?>(null)
@@ -150,7 +154,8 @@ private fun CadenceRoot() {
                         onOpenSemester = { rootDialog = RootDialog.Semester },
                     )
                     Tab.CampusCard -> CampusCardScreen(
-                        sourceId = cardSource?.takeIf { it.authState != AuthState.NOT_CONNECTED }?.id,
+                        sourceId = connectedCardSourceId(cardSource),
+                        loginExpired = cardSource?.authState == AuthState.AUTH_EXPIRED,
                         bottomExtra = barRoom,
                         onTransactions = { sourceId -> page = SubPage.CardTransactions(sourceId) },
                         onLogin = {

@@ -47,7 +47,13 @@ internal fun shouldOpenPaymentCode(sourceId: String?, enabled: Boolean, started:
     sourceId != null && enabled && started && !handled
 
 @Composable
-fun CampusCardScreen(sourceId: String?, bottomExtra: Dp, onLogin: () -> Unit, onTransactions: (String) -> Unit) {
+fun CampusCardScreen(
+    sourceId: String?,
+    loginExpired: Boolean,
+    bottomExtra: Dp,
+    onLogin: () -> Unit,
+    onTransactions: (String) -> Unit,
+) {
     val graph = LocalContext.current.graph
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val scroll = rememberScrollState()
@@ -64,7 +70,8 @@ fun CampusCardScreen(sourceId: String?, bottomExtra: Dp, onLogin: () -> Unit, on
         autoCodeHandled = true
         showCode = false
     }
-    LaunchedEffect(sourceId) {
+    LaunchedEffect(sourceId, loginExpired) {
+        if (loginExpired) rechargeSourceId = null
         val enabled = graph.settings.current().campusCardAutoCode
         autoCode = enabled
         if (shouldOpenPaymentCode(sourceId, enabled, lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED), autoCodeHandled)) {
@@ -88,7 +95,14 @@ fun CampusCardScreen(sourceId: String?, bottomExtra: Dp, onLogin: () -> Unit, on
         Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(padding)) {
             if (sourceId == null) {
                 CardGroup {
-                    row { p -> CoListItem("登录学校账号", p, trailing = CoTrailing.Arrow, onClick = onLogin) }
+                    row { p ->
+                        CoListItem(
+                            if (loginExpired) "重新登录学校账号" else "登录学校账号",
+                            p,
+                            trailing = CoTrailing.Arrow,
+                            onClick = onLogin,
+                        )
+                    }
                 }
             } else {
                 CardGroup(footer = checkNotNull(graph.registry[sourceId]?.campusCard).transportNotice) {
