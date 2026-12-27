@@ -220,7 +220,7 @@ class LzuProvider(
                 link.getElementsByTag("img").asSequence().map { it.attr("alt") }
             val names = labels.filter { it.isNotBlank() }.map { it.filterNot(Char::isWhitespace) }.toList()
             val attribute = if (frame) "src" else "href"
-            if (names.any { otherSchedule.containsMatchIn(it) || otherTerm.containsMatchIn(it) }) {
+            if (names.any(::isOtherSchedule)) {
                 // 页面源码也会列出这些地址，先排除明确属于其他类型的入口。
                 link.absUrl(attribute).academicRequestUrl()?.let(seen::add)
                 for (url in targets) url.academicRequestUrl()?.let(seen::add)
@@ -271,6 +271,9 @@ class LzuProvider(
         private val otherTerm = Regex("""^(?:查看|查询)?$STUDENT?$OTHER_TERM$STUDENT?课(?:程)?表|${suffix(OTHER_TERM)}""")
         private val currentSchedule = Regex("""$CURRENT_TERM$STUDENT?课(?:程)?表(?!格)|${suffix(CURRENT_TERM)}""")
         private val scheduleLabel = Regex("""课(?:程)?表(?!格)""")
+
+        internal fun isOtherSchedule(compactLabel: String): Boolean =
+            otherSchedule.containsMatchIn(compactLabel) || otherTerm.containsMatchIn(compactLabel)
 
     }
 }

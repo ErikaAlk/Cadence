@@ -47,7 +47,11 @@ object LzuScheduleParser {
     fun parse(html: String): Outcome = parse(Jsoup.parse(html))
 
     internal fun parse(doc: Document): Outcome {
-        loginPage(doc)?.let { return it }
+        val title = doc.title()
+        loginPage(doc, title)?.let { return it }
+        if (LzuProvider.isOtherSchedule(title.filterNot(Char::isWhitespace))) {
+            return Outcome.NotASchedule("网页标题指向其他课表")
+        }
 
         val personal = doc.select("table#timetable")
         if (personal.size > 1) return Outcome.NotASchedule("页面包含多张个人课表", tableFound = true)
@@ -59,6 +63,12 @@ object LzuScheduleParser {
             if (candidates.isEmpty()) return Outcome.NotASchedule("页面里没有找到含星期和节次的课表表格")
             if (candidates.size > 1) return Outcome.NotASchedule("页面包含多张课表，无法确定个人课表", tableFound = true)
             candidates.single()
+        }
+
+        for (child in table.element.children()) {
+            if (child.normalName() == "caption" && LzuProvider.isOtherSchedule(child.text().filterNot(Char::isWhitespace))) {
+                return Outcome.NotASchedule("表格标题指向其他课表")
+            }
         }
 
         val headers = table.headers
@@ -314,8 +324,7 @@ object LzuScheduleParser {
 
     // ── 找表 ────────────────────────────────────────────────
 
-    private fun loginPage(doc: Document): Outcome.NotASchedule? {
-        val title = doc.title()
+    private fun loginPage(doc: Document, title: String): Outcome.NotASchedule? {
         val loginTitle = "统一身份认证" in title || "登录" in title
         val password = doc.selectFirst("input[type=password]")
         if (!loginTitle && password == null) return null
@@ -323,12 +332,12 @@ object LzuScheduleParser {
         return Outcome.NotASchedule("落到了登录页，会话可能已失效", loginRequired = confirmed)
     }
 
-    private class ScheduleTable(table: Element) {
-        private val allRows = directRows(table)
+    private class ScheduleTable(val element: Element) {
+        private val allRows = directRows(element)
         val headers = allRows.firstOrNull()?.let(::directCells).orEmpty()
         val dayColumns = readDayColumns(headers)
         val rows = if (allRows.isEmpty()) emptyList() else allRows.subList(1, allRows.size)
-        val personal = table.id() == "timetable"
+        val personal = element.id() == "timetable"
     }
 
     // 日历也有完整的星期表头。识别出节次列后，才能把空白单元格解释为没有课程。

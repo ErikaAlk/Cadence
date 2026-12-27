@@ -120,6 +120,20 @@ class LzuScheduleParserTest {
         assertTrue(LzuScheduleParser.parse(gridHtml.replace("星期一", "Money")) is LzuScheduleParser.Outcome.NotASchedule)
     }
 
+    @Test fun `标题明确属于其他课表时继续查找个人课表`() {
+        val personal = gridHtml.replaceFirst("<table border", "<table id='timetable' border")
+        for (label in listOf("教 师 课 表", "教室课程表", "课表（班级）", "上学期个人课表", "学生历史课表")) {
+            for (html in listOf(
+                personal.replace("学生个人课表", label),
+                gridHtml.replaceFirst("<tr>", "<caption>$label</caption><tr>"),
+            )) {
+                val result = LzuScheduleParser.parse(html)
+                assertTrue(result is LzuScheduleParser.Outcome.NotASchedule && !result.tableFound)
+            }
+        }
+        assertEquals(parsed(gridHtml), parsed(gridHtml.replace("学生个人课表", "2026-2027学年上学期个人课表")))
+    }
+
     @Test fun `同页的空白表不能替代标明的个人课表`() {
         val blank = """<table><tr><th>节次</th><th>周一</th><th>周二</th><th>周三</th><th>周四</th><th>周五</th><th>周六</th><th>周日</th></tr>
             <tr><td>第1节</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr></table>"""
