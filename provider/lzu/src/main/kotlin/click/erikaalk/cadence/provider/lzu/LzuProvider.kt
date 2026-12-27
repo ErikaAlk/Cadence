@@ -7,7 +7,6 @@ import click.erikaalk.cadence.model.RemoteSemester
 import click.erikaalk.cadence.provider.AuthAdapter
 import click.erikaalk.cadence.provider.AccountAdapter
 import click.erikaalk.cadence.provider.CampusCardAdapter
-import click.erikaalk.cadence.provider.ProviderDebug
 import click.erikaalk.cadence.provider.ProviderError
 import click.erikaalk.cadence.provider.ProviderLog
 import click.erikaalk.cadence.provider.ProviderMetadata
@@ -59,6 +58,7 @@ class LzuProvider(
     override suspend fun fetchSchedule(
         session: ProviderSession,
         remoteTermId: String?,
+        onDiagnosticPage: ((String) -> Unit)?,
         onSessionRefreshed: (ProviderSession) -> Unit,
     ): ProviderResult<NormalizedSchedule> = withContext(Dispatchers.IO) {
         if (LzuMobile.hasSession(session)) return@withContext mobile.schedule(session)
@@ -69,7 +69,7 @@ class LzuProvider(
         when (page) {
             is ProviderResult.Failure -> page
             is ProviderResult.Success -> {
-                ProviderDebug.record(page.value.page.url, page.value.page.html)
+                onDiagnosticPage?.invoke(page.value.page.html)
                 when (val outcome = page.value.outcome) {
                     is LzuScheduleParser.Outcome.Parsed -> {
                         ProviderLog.d(TAG, "解析到 " + outcome.courses.size + " 门课")

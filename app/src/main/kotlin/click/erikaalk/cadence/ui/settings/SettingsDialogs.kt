@@ -39,7 +39,7 @@ import click.erikaalk.cadence.domain.TeachingWeeks
 import click.erikaalk.cadence.graph
 import click.erikaalk.cadence.model.NormalizedSchedule
 import click.erikaalk.cadence.model.Semester
-import click.erikaalk.cadence.provider.ProviderDebug
+import click.erikaalk.cadence.BuildConfig
 import click.erikaalk.cadence.provider.ProviderError
 import click.erikaalk.cadence.provider.ProviderLog
 import click.erikaalk.cadence.provider.ProviderResult
@@ -212,9 +212,7 @@ private val WEEK_PICKER_WIDTH = 120.dp
 /**
  * 解析诊断（设计需求 §42）。
  *
- * 只显示**结构信息**——找到几张表、认出几个星期列、解析出几门课、
- * 每门课的星期节次。**不显示 cookie，也不保存整页 HTML。**
- * 学校页面改版之后，这里是第一现场。
+ * 展示课程和请求轨迹。调试包仅在本次诊断收到网页时保存私有副本。
  */
 @Composable
 fun DiagnosticsDialog(sourceId: String, onDismiss: () -> Unit) {
@@ -246,24 +244,25 @@ fun DiagnosticsDialog(sourceId: String, onDismiss: () -> Unit) {
 private val REPORT_MAX_HEIGHT = 360.dp
 
 private suspend fun buildReport(graph: CadenceGraph, filesDir: File, sourceId: String): String {
+    if (BuildConfig.DEBUG) dumpPage(filesDir)
     if (!graph.authStore.hasSession(sourceId)) return "未登录"
 
     ProviderLog.clearRecent()
-    val report = describe(graph.accounts.fetchSchedule(sourceId))
-    return report + trace() + dumpPage(filesDir)
+    var pageInfo = ""
+    val report = describe(graph.accounts.fetchSchedule(sourceId,
+        onDiagnosticPage = if (BuildConfig.DEBUG) { html -> pageInfo = dumpPage(filesDir, html) } else null,
+    ))
+    return report + trace() + pageInfo
 }
 
-/**
- * debug 构建里把抓到的课表页存一份到 App 私有目录，方便对着真实 HTML 改解析器。
- * 页面上有学号姓名，所以只落私有目录，也只有 debug 构建会记（见 [ProviderDebug]）。
- */
-private fun dumpPage(filesDir: File): String {
-    val html = ProviderDebug.lastPageHtml ?: return ""
-    return runCatching {
-        val file = File(filesDir, "last-schedule.html")
-        file.writeText(html)
-        "\n\n页面副本：" + file.name + "（" + html.length + " 字符）"
-    }.getOrElse { "" }
+internal fun dumpPage(filesDir: File, html: String? = null): String {
+    val file = File(filesDir, "last-schedule.html")
+    if (html == null) {
+        java.nio.file.Files.deleteIfExists(file.toPath())
+        return ""
+    }
+    file.writeText(html)
+    return "\n\n页面副本：" + file.name + "（" + html.length + " 字符）"
 }
 
 /** 请求实际走到哪一步。只有 host + path，没有 query、没有 cookie。 */

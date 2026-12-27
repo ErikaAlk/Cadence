@@ -247,16 +247,24 @@ class SchoolAccounts(
         }
     }
 
-    suspend fun fetchSchedule(sourceId: String): ProviderResult<click.erikaalk.cadence.model.NormalizedSchedule> {
+    suspend fun fetchSchedule(
+        sourceId: String,
+        onDiagnosticPage: ((String) -> Unit)? = null,
+    ): ProviderResult<click.erikaalk.cadence.model.NormalizedSchedule> {
         val authentication = access(sourceId, fresh = true)
         if (authentication is ProviderResult.Failure) return authentication
         val access = (authentication as ProviderResult.Success).value
         var refreshed: ProviderSession? = null
-        val result = checkNotNull(registry[sourceId]).fetchSchedule(access.session) { refreshed = it }
+        var page: String? = null
+        val result = checkNotNull(registry[sourceId]).fetchSchedule(
+            access.session,
+            onDiagnosticPage = if (onDiagnosticPage == null) null else { html -> page = html },
+        ) { refreshed = it }
         return withSourceLock(sourceId) {
             if (!isCurrent(sourceId, access)) ProviderResult.Failure(ProviderError.AuthExpired)
             else {
                 refreshed?.let { authStore.save(sourceId, it) }
+                page?.let { onDiagnosticPage?.invoke(it) }
                 result
             }
         }

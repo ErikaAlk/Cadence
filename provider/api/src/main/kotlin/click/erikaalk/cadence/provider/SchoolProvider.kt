@@ -43,6 +43,7 @@ interface SchoolProvider {
     suspend fun fetchSchedule(
         session: ProviderSession,
         remoteTermId: String? = null,
+        onDiagnosticPage: ((String) -> Unit)? = null,
         onSessionRefreshed: (ProviderSession) -> Unit = {},
     ): ProviderResult<NormalizedSchedule>
 }
