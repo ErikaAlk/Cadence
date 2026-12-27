@@ -9,7 +9,9 @@ import android.os.Build
 import androidx.room.Room
 import androidx.test.platform.app.InstrumentationRegistry
 import click.erikaalk.cadence.data.ScheduleBackup
+import click.erikaalk.cadence.data.DIAGNOSTIC_PAGE
 import click.erikaalk.cadence.data.ScheduleRepository
+import click.erikaalk.cadence.data.SchoolAccounts
 import click.erikaalk.cadence.data.SyncCoordinator
 import click.erikaalk.cadence.data.SyncOutcome
 import click.erikaalk.cadence.data.db.CadenceDatabase
@@ -18,6 +20,8 @@ import click.erikaalk.cadence.model.AuthState
 import click.erikaalk.cadence.model.ScheduleSource
 import click.erikaalk.cadence.model.SourceType
 import click.erikaalk.cadence.provider.ProviderSession
+import click.erikaalk.cadence.provider.ProviderError
+import click.erikaalk.cadence.provider.ProviderResult
 import click.erikaalk.cadence.reminder.LiveUpdatePresenter
 import click.erikaalk.cadence.reminder.REMINDER_NOTIFICATION_ID
 import click.erikaalk.cadence.ui.settings.exportBackup
@@ -28,6 +32,8 @@ import java.time.ZonedDateTime
 import java.util.UUID
 import javax.xml.xpath.XPathFactory
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
@@ -84,6 +90,30 @@ class DeviceAcceptanceTest {
         } finally {
             prefs.unregisterOnSharedPreferenceChangeListener(listener)
             store.clear(id)
+        }
+    }
+
+    @Test
+    fun queuedWalletRequestStopsAtAccountChange() = runBlocking {
+        assumeTrue(!context.filesDir.resolve(DIAGNOSTIC_PAGE).exists())
+        val db = Room.inMemoryDatabaseBuilder(context, CadenceDatabase::class.java).build()
+        val id = UUID.randomUUID().toString()
+        try {
+            val repo = ScheduleRepository(db, graph.defaultPeriods, emptyMap())
+            val accounts = SchoolAccounts(graph.registry, graph.authStore, repo)
+            repo.upsertSource(ScheduleSource(id, id, "教务", SourceType.SCHOOL, authState = AuthState.CONNECTED))
+            val session = ProviderSession(mapOf("session" to UUID.randomUUID().toString()))
+            val (login, request) = accounts.withSourceLock(id) {
+                val login = async(start = CoroutineStart.UNDISPATCHED) { accounts.loginWithWebSession(id, session) }
+                val request = async(start = CoroutineStart.UNDISPATCHED) { accounts.wallets(id) }
+                login to request
+            }
+            login.await()
+            assertEquals(ProviderResult.Failure(ProviderError.AuthExpired), request.await())
+            assertEquals(AuthState.CONNECTED, repo.source(id)?.authState)
+        } finally {
+            graph.authStore.clear(id)
+            db.close()
         }
     }
 

@@ -81,9 +81,9 @@ class SchoolAccounts(
     internal suspend fun access(
         sourceId: String,
         fresh: Boolean = false,
-        expectedRevision: Long? = null,
+        expectedRevision: Long = revision(sourceId),
     ): ProviderResult<Access> = withSourceLock(sourceId) {
-        if (expectedRevision != null && revision(sourceId) != expectedRevision) {
+        if (revision(sourceId) != expectedRevision) {
             return@withSourceLock ProviderResult.Failure(ProviderError.AuthExpired)
         }
         val refresh = fresh && !recentLogins.consume(sourceId, SystemClock.elapsedRealtime())
