@@ -170,8 +170,7 @@ class ScheduleRepository(
     // 课表显示的值变了，调用方要走后处理链（不变量 10）：提醒标题、小组件上都有教室。见 CadenceGraph。
 
     /**
-     * 存用户改过的覆盖。改了的那几项顺手记下教务现在的值（[OverrideConflicts.stamp]），
-     * 之后教务再改那一项才算冲突。这节课已经被同步删掉了就什么都不做。
+     * 保存覆盖时记录用户看到的教务值。排队期间的教务变更仍需确认。
      */
     internal suspend fun setOverride(override: SessionOverride) = setOverride(override.sessionId, null) { override }
 
@@ -188,7 +187,7 @@ class ScheduleRepository(
         val previous = db.overrides().bySession(sessionId)?.toModel()
         val override = edit(previous ?: SessionOverride(sessionId))
         require(override.sessionId == sessionId)
-        val stamped = OverrideConflicts.stamp(previous, override, remote)
+        val stamped = OverrideConflicts.stamp(previous, override, shown?.session ?: remote)
         if (stamped == previous || previous == null && stamped.isEmpty) return@withTransaction false
         val periods = stamped.resolvePeriods(remote)
         require((periods.startPeriod ?: remote.startPeriod) in 1..(periods.endPeriod ?: remote.endPeriod)) {

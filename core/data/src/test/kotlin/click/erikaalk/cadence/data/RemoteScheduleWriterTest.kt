@@ -1833,6 +1833,17 @@ class RemoteScheduleWriterTest {
     }
 
     @Test
+    fun `点击保存后教务先完成调课仍提示确认教室`() = runTest {
+        val id = importWithOverride()
+        val shown = repo.currentSchedule().sessions.single()
+        sync(monday.copy(location = "B202"))
+        assertEquals(true, repo.setOverride(shown) { it.copy(location = "D404") })
+        assertEquals("D404", shownLocation())
+        assertEquals("天山堂A503", override(id)?.seen?.location)
+        assertEquals(1, pending().size)
+    }
+
+    @Test
     fun `详情先后保存教室和教师保留两项修改`() = runTest {
         val id = importWithOverride()
         val shown = repo.currentSchedule().sessions.single()

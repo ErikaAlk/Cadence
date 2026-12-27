@@ -53,7 +53,7 @@ object OverrideConflicts {
             .flatMap { s -> OverrideField.entries.mapNotNull { conflict(s, it) } }
 
     /**
-     * 用户改了覆盖（详情面板、导入的文件）之后要存的样子：覆盖值变了的项记下教务现在的值，
+     * 保存覆盖时，覆盖值变了的项记下用户看到的教务值，
      * 没变的项留着原来记下的（那一项要是有冲突，用户还没拿主意），不覆盖的项清空。
      */
     fun stamp(previous: SessionOverride?, next: SessionOverride, remote: CourseSession): SessionOverride =
