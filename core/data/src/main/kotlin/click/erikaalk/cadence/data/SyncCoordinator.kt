@@ -14,6 +14,7 @@ import click.erikaalk.cadence.provider.ProviderLog
 import click.erikaalk.cadence.provider.ProviderRegistry
 import click.erikaalk.cadence.provider.ProviderResult
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
@@ -123,6 +124,13 @@ internal class ScheduleRequests(private val scope: CoroutineScope) {
     fun start(source: String, revision: Long, restoreRevision: Long, read: suspend () -> SyncOutcome?): Deferred<SyncOutcome?> {
         val key = Key(source, revision, restoreRevision)
         val task = synchronized(tasks) {
+            val current = visible[source]
+            if (current != null) {
+                if (restoreRevision < current.restoreRevision) return CompletableDeferred(SyncOutcome.ScheduleRestored)
+                if (restoreRevision == current.restoreRevision && revision < current.revision) {
+                    return CompletableDeferred(SyncOutcome.SessionChanged)
+                }
+            }
             tasks[key]?.takeUnless { it.isCompleted }?.let { return it }
             val next = scope.async(start = CoroutineStart.LAZY) { read() }
             tasks[key] = next

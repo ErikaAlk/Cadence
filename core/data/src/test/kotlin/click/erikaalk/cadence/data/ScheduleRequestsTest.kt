@@ -42,7 +42,7 @@ class ScheduleRequestsTest {
         val old = CompletableDeferred<SyncOutcome>()
         val current = CompletableDeferred<SyncOutcome>()
         requests.start("school", 1, 2, old::await)
-        requests.start("school", 2, 1, old::await)
+        requests.start("beforeRestore", 2, 1, old::await)
         requests.awaitCurrent(2) { 2 }
         requests.start("school", 2, 2, current::await)
         val sharing = async(start = CoroutineStart.UNDISPATCHED) { requests.awaitCurrent(2) { 2 } }
@@ -51,7 +51,7 @@ class ScheduleRequestsTest {
         current.complete(SyncOutcome.NoChanges)
         sharing.await()
         requests.progress("school", 1, 2, ScheduleProgress.Refreshing)
-        assertEquals(setOf("later"), requests.running.value.keys)
+        assertEquals(setOf("beforeRestore", "later"), requests.running.value.keys)
         old.complete(SyncOutcome.SessionChanged)
     }
 
@@ -66,6 +66,24 @@ class ScheduleRequestsTest {
         assertEquals(false, logins.consume("school", 501))
         logins.record("school", 1_000)
         assertEquals(false, logins.consume("school", 31_000))
+    }
+
+    @Test fun `迟到的旧账号和恢复前请求不能抢占或清除当前进度`() = runTest {
+        val requests = ScheduleRequests(this)
+        val current = CompletableDeferred<SyncOutcome>()
+        val active = requests.start("school", 2, 2, current::await)
+        val progress = ScheduleProgress.Weeks(7, 16)
+        requests.progress("school", 2, 2, progress)
+        for ((account, restore) in listOf(1L to 2L, 2L to 1L)) {
+            val previous = requests.start("school", account, restore) { error("过期请求不能再次读取课表") }
+            requests.progress("school", account, restore, ScheduleProgress.Authenticating)
+            assertEquals(progress, requests.running.value["school"])
+            assertSame(if (restore < 2) SyncOutcome.ScheduleRestored else SyncOutcome.SessionChanged, previous.await())
+            assertEquals(progress, requests.running.value["school"])
+        }
+        current.complete(SyncOutcome.NoChanges)
+        active.await()
+        assertEquals(emptyMap(), requests.running.value)
     }
 
     @Test fun `同账号共享正在执行的任务且离开页面不取消读取`() = runTest {
