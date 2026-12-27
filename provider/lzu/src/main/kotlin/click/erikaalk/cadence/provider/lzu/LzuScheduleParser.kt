@@ -864,10 +864,11 @@ object LzuScheduleParser {
         val spaced = text.weekSpacing()
         var invalidList = false
         val normalized = spaced.replace(PAREN_GROUP) { match ->
-            val content = match.value.drop(1).dropLast(1)
+            val content = match.value.drop(1).dropLast(1).trim()
             if (WEEK_EXPRESSION.matches(content) || CANCELLATION.containsMatchIn(content)) match.value else {
                 // “单周（1、待定、5）”里的列表是排课范围，不能当作备注删去。
-                if (WEEK_LIST_ITEM.containsMatchIn(content) &&
+                val labeledWeek = content.startsWith('第') && content.endsWith('周')
+                if ((labeledWeek || WEEK_LIST_ITEM.containsMatchIn(content)) &&
                     WEEK_LIST_LABEL.containsMatchIn(spaced.take(match.range.first))
                 ) invalidList = true
                 " "
