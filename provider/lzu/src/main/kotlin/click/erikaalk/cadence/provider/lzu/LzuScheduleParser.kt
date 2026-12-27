@@ -691,7 +691,7 @@ object LzuScheduleParser {
         if (t.isEmpty()) return false
         if (NUMBER.containsMatchIn(t)) return false
         if (LOCATION_KEYWORD.containsMatchIn(t)) return false
-        val names = t.split(',', '，', '、', '/', ' ').filter { it.isNotBlank() }
+        val names = t.split(',', '，', '、', '/', '／', ';', '；', ' ', '　', '\t').filter { it.isNotBlank() }
         if (names.isEmpty() || names.size > MAX_TEACHERS) return false
         return names.all { it.length <= MAX_NAME_LENGTH }
     }

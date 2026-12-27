@@ -456,6 +456,17 @@ class LzuScheduleParserTest {
     }
 
     @Test
+    fun `同格多位教师使用全角间隔时不拆出额外课程`() {
+        for (separator in listOf("　", "；", ";", "／")) {
+            val teachers = listOf("王晓明", "赵小芳", "刘鹏").joinToString(separator)
+            val html = gridHtml.replace("王五<br>1-16周(单)<br>天山堂A110", "1-16周(单)<br>天山堂A110<br>$teachers")
+            val courses = parsed(html)
+            assertEquals(teachers, courses.single { it.officialName == "大学物理" }.sessions.single().teacher)
+            assertTrue(courses.none { it.officialName == teachers })
+        }
+    }
+
+    @Test
     fun `单周标记生效`() {
         val physics = parsed(gridHtml).single { it.officialName == "大学物理" }.sessions.single()
         assertEquals(WeekSet.odd(1, 16), physics.weeks)
