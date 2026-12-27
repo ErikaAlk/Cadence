@@ -76,12 +76,16 @@ class ScheduleRepository(
     fun observeResolver(): Flow<ActiveSessionResolver> = resolvers
 
     suspend fun currentSchedule(): Schedule = db.withTransaction {
-        buildSchedule(
-            db.courses().getAll().map { it.toModel() },
-            db.sessions().getAll().map { it.toModel() },
-            db.overrides().getAll().map { it.toModel() },
-            db.semesters().activeNow()?.toModel(),
-        )
+        val semester = db.semesters().activeNow()?.toModel()
+        val rows = db.sessions().getAll()
+        if (rows.isEmpty()) return@withTransaction Schedule(semester, emptyList(), defaultPeriods, periodsBySource, adjustments)
+        val courses = db.courses().getAll().associateBy({ it.id }, { it.toModel() })
+        val overrides = db.overrides().getAll().associateBy({ it.sessionId }, { it.toModel() })
+        val effective = rows.mapNotNull { row ->
+            val course = courses[row.courseId] ?: return@mapNotNull null
+            EffectiveSession(row.toModel(), course, overrides[row.id])
+        }
+        Schedule(semester, effective, defaultPeriods, periodsBySource, adjustments)
     }
 
     suspend fun currentResolver(): ActiveSessionResolver = ActiveSessionResolver(currentSchedule())
@@ -89,21 +93,6 @@ class ScheduleRepository(
     /** 计划和校历只用学期、作息与调休，无需读取课程和个人覆盖。 */
     fun calendarResolver(semester: Semester?) =
         ActiveSessionResolver(Schedule(semester, emptyList(), defaultPeriods, periodsBySource, adjustments))
-
-    private fun buildSchedule(
-        courses: List<Course>,
-        sessions: List<CourseSession>,
-        overrides: List<SessionOverride>,
-        semester: Semester?,
-    ): Schedule {
-        val courseById = courses.associateBy { it.id }
-        val overrideById = overrides.associateBy { it.sessionId }
-        val effective = sessions.mapNotNull { s ->
-            val course = courseById[s.courseId] ?: return@mapNotNull null
-            EffectiveSession(s, course, overrideById[s.id])
-        }
-        return Schedule(semester, effective, defaultPeriods, periodsBySource, adjustments)
-    }
 
     // ── 课程与排课 ──────────────────────────────────────────
 
