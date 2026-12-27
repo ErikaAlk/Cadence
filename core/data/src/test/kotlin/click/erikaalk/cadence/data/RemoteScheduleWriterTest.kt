@@ -387,6 +387,26 @@ class RemoteScheduleWriterTest {
     }
 
     @Test
+    fun `全学期改成统一连排后原先整段上课的周次不继承分段教室`() = runTest {
+        val first = monday.copy(sourceSessionId = null, startPeriod = 1, endPeriod = 2, weeks = WeekSet.of(1))
+        val combined = first.copy(endPeriod = 4, weeks = WeekSet.range(2, 16))
+        sync(first, combined)
+        val id = db.sessions().getAll().single { it.endPeriod == 2 }.id
+        repo.setOverride(SessionOverride(id, location = "A101"))
+        val incoming = remote(combined.copy(weeks = WeekSet.range(1, 16), originalPeriods = listOf(1..2, 3..4)))
+        writer.commit(incoming)
+        assertEquals(first.weeks, db.sessions().byId(id)!!.toModel().weeks)
+        assertEquals(overriddenAt503(id), override(id))
+        val other = db.sessions().getAll().filter { it.id != id }.map { it.toModel() }
+        assertEquals(combined.weeks, other.single { it.startPeriod == 1 }.weeks)
+        assertEquals(first.weeks, other.single { it.startPeriod == 3 }.weeks)
+        assertEquals(SyncOutcome.NoChanges, writer.commit(incoming))
+        repo.clearOverride(id)
+        writer.commit(incoming)
+        assertEquals(WeekSet.range(1, 16), db.sessions().getAll().single().toModel().weeks)
+    }
+
+    @Test
     fun `新增连排覆盖原单周时个人教室不扩展到其他周次`() = runTest {
         val first = monday.copy(sourceSessionId = null, startPeriod = 1, endPeriod = 2, weeks = WeekSet.of(1))
         val middle = first.copy(endPeriod = 4, weeks = WeekSet.of(2, 3))

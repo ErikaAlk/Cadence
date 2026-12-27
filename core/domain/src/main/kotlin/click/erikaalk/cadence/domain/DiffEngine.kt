@@ -339,19 +339,27 @@ object DiffEngine {
         val splitParts = edited.mapNotNull { old ->
             candidate(old, expanded)?.takeIf { remote ->
                 old.startPeriod != remote.startPeriod || old.endPeriod != remote.endPeriod
-            }?.let { it to (old.startPeriod..old.endPeriod) }
+            }?.let { it to old }
         }.groupBy({ it.first }, { it.second })
         if (splitParts.isEmpty()) return copy(sessions = expanded)
         val existing = local.sessions.mapTo(hashSetOf()) { it.key() }
         return copy(sessions = expanded.flatMap { remote ->
-            val required = splitParts[remote] ?: return@flatMap listOf(remote)
-            val periods = remote.originalPeriods.distinct()
-            val segments = periods.map { range ->
-                remote.copy(startPeriod = range.first, endPeriod = range.last, originalPeriods = emptyList())
+            val modified = splitParts[remote] ?: return@flatMap listOf(remote)
+            val required = modified.groupBy { it.startPeriod..it.endPeriod }
+            val key = remote.key()
+            val alreadyCombined = existing.any {
+                it.copy(weeks = key.weeks) == key && (it.weeks intersect key.weeks).isNotEmpty
             }
-            // 已经独立存在的整段和单节继续分别匹配，新增的交叠部分只保留一次。
-            val retained = segments.filter { segment ->
-                (segment.startPeriod..segment.endPeriod) in required || segment.key() in existing
+            val periods = remote.originalPeriods.distinct()
+            val retained = periods.flatMap { range ->
+                val segment = remote.copy(startPeriod = range.first, endPeriod = range.last, originalPeriods = emptyList())
+                val edits = required[range]
+                when {
+                    edits == null -> listOfNotNull(segment.takeIf { it.key() in existing })
+                    // 已有整段排课的周次继续使用整段，分段修改只保留在原来的周次。
+                    alreadyCombined -> edits.map { segment.copy(weeks = it.weeks intersect remote.weeks) }.distinct()
+                    else -> listOf(segment)
+                }
             }
             retainSegments(listOf(remote.copy(originalPeriods = emptyList())), retained)
         })
