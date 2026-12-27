@@ -209,6 +209,24 @@ class TimetableUrlsTest {
     }
 
     @Test
+    fun `链接和内嵌页面的未填参数不占用教务请求次数`() {
+        val links = LzuProvider().ScheduleLinks()
+        val home = checkNotNull(links.next())
+        val path = LzuEndpoints.TIMETABLE_PATH
+        val html = """
+            <a href="$path?id=${'$'}{id}">本学期课表</a>
+            <a href="/academic/${'$'}{menu}">个人课表</a>
+            <iframe src="/academic/frame?term=${'$'}{term}"></iframe>
+            <a href="$path?id=2">个人课表</a>
+        """
+        links.follow(LzuHttp.Page(home, html), Jsoup.parse(html, home))
+        assertEquals(LzuEndpoints.BASE + path + "?id=2", links.next())
+        val empty = LzuProvider().ScheduleLinks()
+        assertEquals(home, empty.next())
+        assertEquals(generateSequence { empty.next() }.toList(), generateSequence { links.next() }.toList())
+    }
+
+    @Test
     fun `HTML 实体的参数分隔符要还原`() {
         val html = """<a href="showTimetable.do?id=1&amp;yearid=46">课表</a>"""
         assertTrue(timetableUrlsIn(Jsoup.parse(html, base)).single().endsWith("showTimetable.do?id=1&yearid=46"))

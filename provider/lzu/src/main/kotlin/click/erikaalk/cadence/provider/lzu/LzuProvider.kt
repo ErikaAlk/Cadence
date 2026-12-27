@@ -241,6 +241,7 @@ class LzuProvider(
             }
             val current = names.any(ScheduleLabels::isCurrentSchedule)
             if (current) currentTargets += targets else embedded += targets
+            if ("\${" in link.attr(attribute)) continue
             if (frame) {
                 if (current) currentTerm += link.absUrl("src") else frames += link.absUrl("src")
             } else if (anchor && link.hasAttr("href")) {
