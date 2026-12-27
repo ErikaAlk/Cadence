@@ -13,6 +13,12 @@ import click.erikaalk.cadence.provider.ProviderLog
 import click.erikaalk.cadence.provider.ProviderRegistry
 import click.erikaalk.cadence.provider.ProviderResult
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.async
 import kotlinx.coroutines.withContext
 import java.time.Duration
 import java.time.Instant
@@ -40,6 +46,31 @@ sealed interface SyncOutcome {
     data class Failed(val error: ProviderError) : SyncOutcome
 }
 
+internal class ScheduleRequests(private val scope: CoroutineScope) {
+    private val tasks = mutableMapOf<Pair<String, Long>, Deferred<SyncOutcome?>>()
+    private val sources = MutableStateFlow<Set<String>>(emptySet())
+    val running = sources.asStateFlow()
+
+    fun start(source: String, revision: Long, read: suspend () -> SyncOutcome?): Deferred<SyncOutcome?> {
+        val key = source to revision
+        val task = synchronized(tasks) {
+            tasks[key]?.takeUnless { it.isCompleted }?.let { return it }
+            val next = scope.async(start = CoroutineStart.LAZY) { read() }
+            tasks[key] = next
+            sources.value = sources.value + source
+            next.invokeOnCompletion {
+                synchronized(tasks) {
+                    if (tasks[key] === next) tasks.remove(key)
+                    if (tasks.keys.none { it.first == source }) sources.value = sources.value - source
+                }
+            }
+            next
+        }
+        task.start()
+        return task
+    }
+}
+
 /**
  * 教务同步。三条铁律：
  * 1. 绝不 delete all + insert all，走 [DiffEngine]。
@@ -52,18 +83,31 @@ class SyncCoordinator(
     private val registry: ProviderRegistry,
     private val authStore: AuthStore,
     private val postCommit: SchedulePostCommit,
+    scope: CoroutineScope,
     private val accounts: SchoolAccounts = SchoolAccounts(registry, authStore, repo),
 ) {
 
     private val writer = RemoteScheduleWriter(db, repo)
 
-    suspend fun sync(sourceId: String): SyncOutcome = accounts.withSyncLock(sourceId) {
-        syncLocked(sourceId, automatic = false)
+    private val requests = ScheduleRequests(scope)
+    val running = requests.running
+
+    private fun request(sourceId: String, revision: Long, automatic: Boolean) =
+        requests.start(sourceId, revision) {
+            accounts.withSyncLock(sourceId) { syncLocked(sourceId, revision, automatic) }
+        }
+
+    suspend fun sync(sourceId: String): SyncOutcome {
+        val revision = accounts.revision(sourceId)
+        // 共享的自动请求可能在排队后发现未到同步时间，手动操作仍应执行。
+        while (true) {
+            request(sourceId, revision, automatic = false).await()?.let { return it }
+        }
     }
 
     suspend fun syncOnOpen(source: ScheduleSource): SyncOutcome {
         if (!source.shouldSyncOnOpen()) return SyncOutcome.NoChanges
-        return accounts.withSyncLock(source.id) { syncLocked(source.id, automatic = true) }
+        return request(source.id, accounts.revision(source.id), automatic = true).await() ?: SyncOutcome.NoChanges
     }
 
     private fun ScheduleSource.shouldSyncOnOpen(): Boolean {
@@ -72,12 +116,13 @@ class SyncCoordinator(
         return Duration.between(last, Instant.now()) >= MIN_INTERVAL
     }
 
-    private suspend fun syncLocked(sourceId: String, automatic: Boolean): SyncOutcome {
+    private suspend fun syncLocked(sourceId: String, revision: Long, automatic: Boolean): SyncOutcome? {
         val source = repo.source(sourceId) ?: return SyncOutcome.NotConnected
         // 排队期间手动同步可能已经完成，用户也可能关闭了同步或退出账号。
-        if (automatic && !source.shouldSyncOnOpen()) return SyncOutcome.NoChanges
+        if (automatic && !source.shouldSyncOnOpen()) return null
         val provider = registry[source.providerId] ?: return SyncOutcome.NotConnected
-        val authentication = accounts.access(sourceId, fresh = true)
+        val authentication = accounts.access(sourceId, fresh = true, expectedRevision = revision)
+        if (accounts.revision(sourceId) != revision) return SyncOutcome.NotConnected
         if (authentication is ProviderResult.Failure) return when (authentication.error) {
             ProviderError.AuthExpired -> SyncOutcome.AuthExpired
             else -> SyncOutcome.Failed(authentication.error)

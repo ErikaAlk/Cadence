@@ -39,7 +39,7 @@ class DeviceAcceptanceTest {
         val db = Room.inMemoryDatabaseBuilder(context, CadenceDatabase::class.java).build()
         try {
             val repo = ScheduleRepository(db, graph.defaultPeriods, emptyMap())
-            val sync = SyncCoordinator(db, repo, graph.registry, graph.authStore, graph.postCommit)
+            val sync = SyncCoordinator(db, repo, graph.registry, graph.authStore, graph.postCommit, this)
             // 未安装适配器的来源会返回 NotConnected，借此区分是否已经进入同步流程。
             val school = ScheduleSource("archived", "archived", "旧学校", SourceType.SCHOOL, authState = AuthState.CONNECTED)
             repo.upsertSource(school)

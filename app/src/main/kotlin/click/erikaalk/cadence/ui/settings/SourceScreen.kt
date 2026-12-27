@@ -61,7 +61,8 @@ fun SourceScreen(sourceId: String, onBack: () -> Unit) {
     val sources by graph.uiSources.collectAsStateWithLifecycle()
     val settings by graph.settings.settings.collectAsStateWithLifecycle(initialValue = CadenceSettings())
     val schedule by graph.uiSchedule.collectAsStateWithLifecycle()
-    var syncing by remember { mutableStateOf(false) }
+    val running by graph.sync.running.collectAsStateWithLifecycle()
+    val syncing = sourceId in running
     var confirmLogout by remember { mutableStateOf(false) }
     var showDiagnostics by remember { mutableStateOf(false) }
     var showConflicts by remember { mutableStateOf(false) }
@@ -109,10 +110,8 @@ fun SourceScreen(sourceId: String, onBack: () -> Unit) {
                     trailing = if (syncing) CoTrailing.Status("正在同步…", arrow = false) else CoTrailing.None,
                     enabled = connected && !syncing,
                     onClick = {
-                        syncing = true
                         scope.launch {
                             val outcome = graph.sync.sync(source.id)
-                            syncing = false
                             snackBar.show(describe(outcome))
                         }
                     },
@@ -162,7 +161,7 @@ fun SourceScreen(sourceId: String, onBack: () -> Unit) {
                     })
                 }
                 row { p ->
-                    CoListItem("解析诊断", p, trailing = CoTrailing.Arrow, enabled = connected, onClick = { showDiagnostics = true })
+                    CoListItem("解析诊断", p, trailing = CoTrailing.Arrow, enabled = connected && !syncing, onClick = { showDiagnostics = true })
                 }
             }
 

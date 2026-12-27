@@ -28,7 +28,16 @@ class SchoolAccounts(
 
     internal class Access(val session: ProviderSession, val revision: Long)
 
-    internal suspend fun access(sourceId: String, fresh: Boolean = false): ProviderResult<Access> = withSourceLock(sourceId) {
+    internal fun revision(sourceId: String): Long = revisions[sourceId] ?: 0
+
+    internal suspend fun access(
+        sourceId: String,
+        fresh: Boolean = false,
+        expectedRevision: Long? = null,
+    ): ProviderResult<Access> = withSourceLock(sourceId) {
+        if (expectedRevision != null && revision(sourceId) != expectedRevision) {
+            return@withSourceLock ProviderResult.Failure(ProviderError.AuthExpired)
+        }
         when (val result = session(sourceId, fresh)) {
             is ProviderResult.Failure -> result
             is ProviderResult.Success -> ProviderResult.Success(Access(result.value, revisions[sourceId] ?: 0))

@@ -72,7 +72,7 @@ class CadenceGraph(private val app: Application) {
     val postCommit: AppPostCommit by lazy { AppPostCommit(app, this) }
 
     val sync: SyncCoordinator by lazy {
-        SyncCoordinator(database, repository, registry, authStore, postCommit, accounts)
+        SyncCoordinator(database, repository, registry, authStore, postCommit, scope, accounts)
     }
 
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
