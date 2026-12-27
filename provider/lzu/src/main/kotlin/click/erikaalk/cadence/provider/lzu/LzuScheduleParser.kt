@@ -10,6 +10,8 @@ import org.jsoup.nodes.Node
 import org.jsoup.nodes.TextNode
 import org.jsoup.select.NodeVisitor
 import java.time.DayOfWeek
+import java.time.format.TextStyle
+import java.util.Locale
 
 /**
  * 兰大课表页面解析。
@@ -34,8 +36,8 @@ object LzuScheduleParser {
         /** 页面确实是课表，但这个学期没有课——正常情况，不是失败。 */
         data object NoCourses : Outcome
 
-        /** 页面根本不像课表：多半被跳到登录页，或者学校改版了。 */
-        data class NotASchedule(val reason: String) : Outcome
+        /** 已找到课表时，保留该页供诊断，停止继续寻找入口。 */
+        data class NotASchedule(val reason: String, val tableFound: Boolean = false) : Outcome
     }
 
     fun parse(html: String): Outcome = parse(Jsoup.parse(html))
@@ -51,17 +53,19 @@ object LzuScheduleParser {
         if (dayColumns.size < MIN_DAY_COLUMNS || dayColumns.values.toSet().size != dayColumns.size ||
             dayColumns.keys.first() > 1 || dayColumns.keys.first() + dayColumns.size != width
         ) {
-            return Outcome.NotASchedule("课表星期列缺失或重复")
+            return Outcome.NotASchedule("课表星期列缺失或重复", tableFound = true)
         }
 
         val cells = readGrid(table, dayColumns)
-            ?: return Outcome.NotASchedule("课表缺少有效节次行或星期列不完整")
+            ?: return Outcome.NotASchedule("课表缺少有效节次行或星期列不完整", tableFound = true)
         if (cells.isEmpty()) return Outcome.NoCourses
 
         val byName = LinkedHashMap<String, MutableList<NormalizedSession>>()
         for (cell in cells) {
             val entries = cell.groups.flatMap { lines ->
-                splitEntries(lines).ifEmpty { return Outcome.NotASchedule("课表中有无法识别的课程") }
+                val parsed = splitEntries(lines)
+                    ?: return Outcome.NotASchedule("${cell.label()}的课程周次无效", tableFound = true)
+                parsed.ifEmpty { return Outcome.NotASchedule("${cell.label()}的课程无法识别", tableFound = true) }
             }
             for (entry in entries) for (range in cell.periods) {
                 byName.getOrPut(entry.name) { mutableListOf() } += NormalizedSession(
@@ -226,7 +230,13 @@ object LzuScheduleParser {
         val day: DayOfWeek,
         val periods: List<IntRange>,
         val groups: List<List<String>>,
-    )
+    ) {
+        fun label(): String {
+            val dayName = day.getDisplayName(TextStyle.FULL, Locale.SIMPLIFIED_CHINESE)
+            val numbers = periods.joinToString("、") { if (it.first == it.last) "${it.first}" else "${it.first}至${it.last}" }
+            return "${dayName}第${numbers}节"
+        }
+    }
 
     /**
      * 按 rowspan 还原成虚拟网格。occupied[列] = 还要被上面那个格子占几行，
@@ -361,7 +371,7 @@ object LzuScheduleParser {
      * 单双周共用一格时，一个格子里会有两门课。
      * 判据：已经收到过周次之后，又冒出一行不像教师/教室/周次的文本，那就是下一门课的课名。
      */
-    private fun splitEntries(lines: List<String>): List<Entry> {
+    private fun splitEntries(lines: List<String>): List<Entry>? {
         val entries = mutableListOf<Entry>()
         var name: String? = null
         var teacher: String? = null
@@ -400,7 +410,7 @@ object LzuScheduleParser {
             when {
                 isWeeks(line) -> {
                     val parsed = parseWeeks(line)
-                    if (parsed.isEmpty) return emptyList()
+                    if (parsed.isEmpty) return null
                     weeks = (weeks ?: WeekSet.EMPTY) + parsed
                 }
                 name == null -> name = line

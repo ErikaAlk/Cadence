@@ -64,6 +64,16 @@ class LzuScheduleParserTest {
         assertEquals(parsed(gridHtml), parsed(gridHtml.replaceFirst("<body>", "<body>$calendar")))
     }
 
+    @Test fun `课表内的周次错误保留具体星期和节次`() {
+        val result = LzuScheduleParser.parse(gridHtml.replaceFirst("1-16周", "第61周"))
+        assertTrue(result is LzuScheduleParser.Outcome.NotASchedule)
+        val failure = result as LzuScheduleParser.Outcome.NotASchedule
+        assertTrue(failure.tableFound)
+        assertEquals("星期一第1至2节的课程周次无效", failure.reason)
+        val menu = LzuScheduleParser.parse(page("<a>课表</a>")) as LzuScheduleParser.Outcome.NotASchedule
+        assertTrue(!menu.tableFound)
+    }
+
     @Test fun `显式周次超界时拒绝整份课表`() {
         for (weeks in listOf("第0周", "第61周", "1,61周", "1-61周", "第9周<br>第61周")) {
             assertTrue(weeks, LzuScheduleParser.parse(gridHtml.replaceFirst("1-16周", weeks)) is LzuScheduleParser.Outcome.NotASchedule)

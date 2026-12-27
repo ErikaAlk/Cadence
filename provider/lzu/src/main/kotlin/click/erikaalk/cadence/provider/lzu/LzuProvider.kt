@@ -136,7 +136,7 @@ class LzuProvider(
                 is ProviderResult.Success -> {
                     val doc = Jsoup.parse(page.value.html, page.value.url)
                     val outcome = LzuScheduleParser.parse(doc)
-                    if (outcome !is LzuScheduleParser.Outcome.NotASchedule) {
+                    if (outcome !is LzuScheduleParser.Outcome.NotASchedule || outcome.tableFound) {
                         return ProviderResult.Success(SchedulePage(page.value, outcome))
                     }
                     val found = followables(page.value, doc)
@@ -152,7 +152,7 @@ class LzuProvider(
             when (val page = http.get(url, jar)) {
                 is ProviderResult.Success -> {
                     val outcome = LzuScheduleParser.parse(page.value.html)
-                    if (outcome !is LzuScheduleParser.Outcome.NotASchedule) {
+                    if (outcome !is LzuScheduleParser.Outcome.NotASchedule || outcome.tableFound) {
                         return ProviderResult.Success(SchedulePage(page.value, outcome))
                     }
                 }
