@@ -193,6 +193,8 @@ class LzuScheduleParserTest {
         assertEquals(4, lab.endPeriod)
         val shortLastRow = parsed(html.replace("第3-4节", "第3节"))
         assertEquals(3, shortLastRow.single { it.officialName == "实验课" }.sessions.single().endPeriod)
+        val missing = html.replace("第3-4节", "第5-6节")
+        assertTrue(LzuScheduleParser.parse(missing) is LzuScheduleParser.Outcome.NotASchedule)
         // 被 rowspan 顶掉一格之后，第二行的课仍然要落在星期二
         val drawing = courses.single { it.officialName == "制图" }.sessions.single()
         assertEquals(DayOfWeek.TUESDAY, drawing.dayOfWeek)
@@ -247,6 +249,8 @@ class LzuScheduleParserTest {
             """.trimIndent(),
         )
         assertEquals(LzuScheduleParser.Outcome.NoCourses, LzuScheduleParser.parse(html))
+        val invalid = html.replace("第1-2节", "第13节")
+        assertTrue(LzuScheduleParser.parse(invalid) is LzuScheduleParser.Outcome.NotASchedule)
     }
 
     @Test

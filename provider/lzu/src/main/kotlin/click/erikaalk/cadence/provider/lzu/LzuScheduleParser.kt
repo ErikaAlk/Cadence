@@ -233,10 +233,12 @@ object LzuScheduleParser {
             var column = 0
             var periodsHere: IntRange? = null
             var noon = false
+            var continued = false
 
             fun skipOccupied() {
                 while ((occupied[column] ?: 0) > 0) {
                     spanning[column]?.let { index ->
+                        continued = true
                         val end = periodsHere?.last ?: (rowPeriod + 1)
                         out[index] = out[index].copy(endPeriod = end)
                     }
@@ -271,15 +273,19 @@ object LzuScheduleParser {
                 column++
                 skipOccupied()
             }
-            if (noon) continue
+            if (noon) {
+                if (continued) return null
+                continue
+            }
             if (column != lastDayColumn + 1) return null
-            rowPeriod = periodsHere?.last ?: (rowPeriod + 1)
+            // 空行同样决定整张表是否可信，跨行排课也不能补出页面缺失的节次。
+            val start = periodsHere?.first ?: (rowPeriod + 1)
+            val end = periodsHere?.last ?: start
+            if (LzuPeriods.schedule[start] == null || LzuPeriods.schedule[end] == null) return null
+            if (continued && start != rowPeriod + 1) return null
+            rowPeriod = end
         }
-        if (rowPeriod == 0 || occupied.values.any { it > 0 }) return null
-        return out.takeIf { cells ->
-            cells.all { it.startPeriod <= it.endPeriod &&
-                LzuPeriods.schedule[it.startPeriod] != null && LzuPeriods.schedule[it.endPeriod] != null }
-        }
+        return out.takeIf { rowPeriod > 0 && occupied.values.none { it > 0 } }
     }
 
     /**
