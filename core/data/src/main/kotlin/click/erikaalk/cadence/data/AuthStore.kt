@@ -27,14 +27,15 @@ const val DIAGNOSTIC_PAGE = "last-schedule.html"
  * 设备密钥保存在 Keystore；云端备份在本机解密凭据后整体加密，恢复时使用新的设备密钥重新加密。
  */
 class AuthStore(context: Context) {
-    private val diagnosticPage = context.filesDir.resolve(DIAGNOSTIC_PAGE)
+    private val diagnosticPage by lazy { context.filesDir.resolve(DIAGNOSTIC_PAGE) }
 
     internal fun clearDiagnosticPage() {
         java.nio.file.Files.deleteIfExists(diagnosticPage.toPath())
     }
 
-    private val prefs: SharedPreferences =
+    private val prefs: SharedPreferences by lazy {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    }
 
     fun save(sourceId: String, session: ProviderSession) {
         prefs.edit().putString(key(sourceId), encryptedSession(session)).apply()
