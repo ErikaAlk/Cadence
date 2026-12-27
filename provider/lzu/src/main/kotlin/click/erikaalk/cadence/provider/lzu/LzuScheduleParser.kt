@@ -502,9 +502,14 @@ object LzuScheduleParser {
         if (t.contains("中午")) return null
 
         if (DECIMAL_NUMBER.containsMatchIn(t)) return listOf(IntRange.EMPTY)
-        if ('节' !in t && LIST_SIGN_REGEX.containsMatchIn(t) &&
-            t.split(LIST_SIGN_REGEX).any { !PERIOD_RANGE.matches(it.trim().removePrefix("第").trimStart()) }
-        ) return listOf(IntRange.EMPTY)
+        if (LIST_SIGN_REGEX.containsMatchIn(t)) {
+            val labeled = '节' in t
+            for (item in t.split(LIST_SIGN_REGEX)) {
+                val valid = if (labeled) PERIOD_NUMBER.containsMatchIn(item)
+                    else PERIOD_RANGE.matches(item.trim().removePrefix("第").trimStart())
+                if (!valid) return listOf(IntRange.EMPTY)
+            }
+        }
 
         val remainder = PERIOD_RANGE.replace(t, "")
         if (RANGE_SIGN.containsMatchIn(remainder) || ('节' in t && !PERIOD_NUMBER.containsMatchIn(t))) {
@@ -871,7 +876,7 @@ object LzuScheduleParser {
     private val PERIOD_TOKEN = Regex("""第?\s*(?:$PERIOD_NUMBER)(?:\s*节?\s*[-–—－~～至、,，]\s*第?\s*(?:$PERIOD_NUMBER))*\s*节""")
     private val PERIOD_RANGE = Regex("""($PERIOD_NUMBER)(?:\s*节?\s*[-–—－~～至]\s*第?\s*($PERIOD_NUMBER))?""")
     private const val RANGE_SIGN_PATTERN = "[-–—－~～至]"
-    private val CLOCK_SPAN = Regex("""$CLOCK(?:\s*(?:[-–—－]{2}|$RANGE_SIGN_PATTERN)\s*$CLOCK)?""")
+    private val CLOCK_SPAN = Regex("""(?:[,，;；]\s*)?$CLOCK(?:\s*(?:[-–—－]{2}|$RANGE_SIGN_PATTERN)\s*$CLOCK)?""")
     private val RANGE_SIGN = Regex(RANGE_SIGN_PATTERN)
     private val WEEK_RANGE_SEPARATOR = Regex("""(?<=$DIGIT)\s*周?\s*$RANGE_SIGN_PATTERN\s*第?\s*(?=$DIGIT)""")
     private const val LIST_SIGN = "[,，、;；]"
