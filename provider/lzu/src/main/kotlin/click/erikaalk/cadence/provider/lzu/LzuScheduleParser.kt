@@ -627,7 +627,7 @@ object LzuScheduleParser {
                     continue
                 }
             }
-            val paired = isWeekPair(line, next)
+            val paired = isWeekPair(line, next, explicit = weekField != null)
             val weekLine = weekField != null || paired || isWeeks(line) || CANCELLATION.containsMatchIn(line)
             // 前一门缺少教师时，短课名也像人名。后一组同时给出周次和教室才划分新课。
             if (!weekLine && name != null && weeks != null && location != null && teacher == null &&
@@ -689,17 +689,17 @@ object LzuScheduleParser {
     private fun isWeekModifier(line: String) =
         line in WEEK_MODIFIERS || SEPARATE_MODIFIER.matches(line.weekSpacing())
 
-    private fun isWeekPair(line: String, next: String?): Boolean =
+    private fun isWeekPair(line: String, next: String?, explicit: Boolean = false): Boolean =
         next != null && ((isWeekModifier(line) && isWeekRange(next)) ||
-            (isWeekModifier(next) && isWeekRange(line)))
+            (isWeekModifier(next) && isWeekRange(line, explicit)))
 
     private fun String.weekSpacing(): String = replace('\u3000', ' ')
     private val WEEK_FIELD = Regex("""^(?:(?:上课|教学)周次?|周次)\s*[:：]\s*""")
 
-    private fun isWeekRange(raw: String): Boolean {
+    private fun isWeekRange(raw: String, explicit: Boolean = false): Boolean {
         val text = raw.weekSpacing()
         val line = text.replaceFirst(WEEK_FIELD, "")
-        return (line != text || '周' in line || WEEK_RANGE_SEPARATOR.containsMatchIn(line)) &&
+        return (explicit || line != text || '周' in line || WEEK_RANGE_SEPARATOR.containsMatchIn(line)) &&
             WEEK_EXPRESSION.matches(line) && NUMBER.containsMatchIn(line) &&
             '单' !in line && '双' !in line && '全' !in line
     }
