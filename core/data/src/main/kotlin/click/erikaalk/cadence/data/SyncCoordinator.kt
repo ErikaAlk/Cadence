@@ -6,6 +6,7 @@ import click.erikaalk.cadence.domain.OverrideConflict
 import click.erikaalk.cadence.domain.OverrideConflicts
 import click.erikaalk.cadence.domain.ScheduleDiff
 import click.erikaalk.cadence.model.AuthState
+import click.erikaalk.cadence.model.Schedule
 import click.erikaalk.cadence.model.ScheduleSource
 import click.erikaalk.cadence.model.SourceType
 import click.erikaalk.cadence.provider.ProviderError
@@ -62,6 +63,13 @@ internal class ScheduleRequests(private val scope: CoroutineScope) {
     private val tasks = mutableMapOf<Key, Deferred<SyncOutcome?>>()
     private val sources = MutableStateFlow<Map<String, ScheduleProgress>>(emptyMap())
     val running = sources.asStateFlow()
+
+    suspend fun awaitCurrent(restoreRevision: Long, revision: (String) -> Long) {
+        val active = synchronized(tasks) {
+            tasks.filterKeys { it.restoreRevision == restoreRevision && it.revision == revision(it.source) }.values
+        }
+        active.forEach { it.await() }
+    }
 
     fun progress(source: String, revision: Long, restoreRevision: Long, value: ScheduleProgress) {
         synchronized(tasks) {
@@ -128,6 +136,12 @@ class SyncCoordinator(
     }
 
     val restoreRevision get() = repo.restoreRevision
+
+    /** 分享前等当前账号已发起的同步完成，关闭自动同步时也能等到手动更新。 */
+    suspend fun scheduleForSharing(): Schedule {
+        requests.awaitCurrent(repo.restoreRevision, accounts::revision)
+        return repo.currentSchedule()
+    }
 
     suspend fun syncOnOpen(source: ScheduleSource, openedAt: Long = repo.restoreRevision): SyncOutcome {
         if (!source.shouldSyncOnOpen()) return SyncOutcome.NoChanges

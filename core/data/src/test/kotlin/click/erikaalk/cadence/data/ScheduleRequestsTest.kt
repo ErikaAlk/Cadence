@@ -11,6 +11,23 @@ import kotlin.test.assertSame
 import kotlin.test.assertEquals
 
 class ScheduleRequestsTest {
+    @Test fun `分享只等待当前账号和当前恢复版本已经发起的同步`() = runTest {
+        val requests = ScheduleRequests(this)
+        val old = CompletableDeferred<SyncOutcome>()
+        val current = CompletableDeferred<SyncOutcome>()
+        requests.start("school", 1, 2, old::await)
+        requests.start("school", 2, 1, old::await)
+        requests.awaitCurrent(2) { 2 }
+        requests.start("school", 2, 2, current::await)
+        val sharing = async(start = CoroutineStart.UNDISPATCHED) { requests.awaitCurrent(2) { 2 } }
+        assertEquals(false, sharing.isCompleted)
+        requests.start("later", 2, 2, old::await)
+        current.complete(SyncOutcome.NoChanges)
+        sharing.await()
+        assertEquals(setOf("school", "later"), requests.running.value.keys)
+        old.complete(SyncOutcome.SessionChanged)
+    }
+
     @Test fun `刚完成的学校登录只供同来源首次读取使用且退出后失效`() {
         val logins = RecentSchoolLogins()
         logins.record("school", 100)

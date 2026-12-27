@@ -183,7 +183,7 @@ fun CoupleScreen(onBack: () -> Unit) {
                         run({ graph.couple.pull() }, "已拉取 TA 的课表")
                     }
                     actionItem("上传我的课表", enabled = !busy) {
-                        run({ graph.couple.push(graph.repository.currentSchedule()) }, "已上传")
+                        run({ graph.couple.push(graph.sync.scheduleForSharing()) }, "已上传")
                     }
                 }
             }
@@ -256,7 +256,7 @@ fun CoupleScreen(onBack: () -> Unit) {
             // 连上先跑一次，不然要等到下次打开 App 才有 TA 的课表
             onConnected = {
                 run({
-                    val upload = graph.couple.push(graph.repository.currentSchedule())
+                    val upload = graph.couple.push(graph.sync.scheduleForSharing())
                     val download = graph.couple.pull()
                     when {
                         upload != null && download != null -> "已连接，上传和拉取均失败，请分别重试"
