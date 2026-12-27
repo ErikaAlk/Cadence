@@ -204,16 +204,21 @@ class LzuMobile : AccountAdapter {
                 val ranges = periodRanges.getOrPut(mask) {
                     if (mask.length != 14 || mask.any { it != '0' && it != '1' }) return invalid("课程节次格式无效")
                     if (mask[4] != '0' || mask[5] != '0') return invalid("中午课程尚未配置作息")
-                    val periods = mask.indices.filter { mask[it] == '1' }.map { if (it < 4) it + 1 else it - 1 }
-                    if (periods.isEmpty()) return invalid("课程没有上课节次")
                     buildList {
-                        var start = periods.first()
-                        for ((i, period) in periods.withIndex()) {
-                            val next = periods.getOrNull(i + 1)
-                            if (next == period + 1) continue
-                            add(start..period)
-                            if (next != null) start = next
+                        var start = 0
+                        var end = 0
+                        for (index in mask.indices) {
+                            if (mask[index] == '0') continue
+                            // 第 5、6 位是中午时段，下午的编号从第 5 节继续。
+                            val period = if (index < 4) index + 1 else index - 1
+                            if (start == 0 || period > end + 1) {
+                                if (start != 0) add(start..end)
+                                start = period
+                            }
+                            end = period
                         }
+                        if (start == 0) return invalid("课程没有上课节次")
+                        add(start..end)
                     }
                 }
                 val weekText = row.nonBlankText("week") ?: return invalid("课程周次为空")
