@@ -32,6 +32,20 @@ class CalendarAdjustmentTest {
     )
 
     @Test
+    fun `两天互换课程时从原定日期也能找到调出的课程`() {
+        val tuesday = TestSchedule.session("s1", math, TUESDAY, 1, 2, WeekSet.of(5))
+        val sunday = TestSchedule.session("s2", physics, SUNDAY, 3, 4, WeekSet.of(2))
+        val movedToSunday = DayAdjustment(makeUpSunday, holidayTuesday, "互换")
+        val movedToTuesday = DayAdjustment(holidayTuesday, makeUpSunday, "互换")
+        val resolver = TestSchedule.resolver(tuesday, sunday, adjustments = listOf(movedToSunday, movedToTuesday))
+        for (date in listOf(holidayTuesday, makeUpSunday)) {
+            assertEquals(listOf(movedToSunday), resolver.sessionAdjustments(date, tuesday.id))
+            assertEquals(listOf(movedToTuesday), resolver.sessionAdjustments(date, sunday.id))
+        }
+        assertTrue(resolver.sessionAdjustments(holidayTuesday, "other").isEmpty())
+    }
+
+    @Test
     fun `从放假日或补课日都可查到实际补课安排`() {
         val odd = TestSchedule.session("s1", math, TUESDAY, 1, 2, WeekSet.odd(1, 16))
         val even = TestSchedule.session("s2", physics, TUESDAY, 3, 4, WeekSet.even(1, 16))

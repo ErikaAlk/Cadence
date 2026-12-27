@@ -230,11 +230,11 @@ class ActiveSessionResolver(val schedule: Schedule) {
     /** 从原定日期查看时，只列出校历中这门课实际安排的补课。 */
     fun sessionAdjustments(date: LocalDate, sessionId: String): List<DayAdjustment> {
         val change = adjustmentOn(date) ?: return emptyList()
-        fun heldOn(day: LocalDate) = classesOn(day).any { it.session.id == sessionId }
-        if (change.classesOf != null) return if (heldOn(date)) listOf(change) else emptyList()
+        fun heldOn(day: LocalDate) = lessonsOn(day).any { it.session.id == sessionId }
+        if (change.classesOf != null && heldOn(date)) return listOf(change)
         return adjustments.values.filter { it.classesOf == date && heldOn(it.date) }
             .sortedBy { it.date }
-            .ifEmpty { listOf(change) }
+            .ifEmpty { if (change.classesOf == null) listOf(change) else emptyList() }
     }
 
     /** 一次性活动只能写入恰好在指定日期出现一次的教学日。 */
