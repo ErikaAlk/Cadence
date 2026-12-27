@@ -63,6 +63,9 @@ interface CourseDao {
     @Update
     suspend fun update(course: CourseEntity)
 
+    @Update
+    suspend fun updateAll(courses: List<CourseEntity>)
+
     @Query("DELETE FROM course WHERE id IN (:ids)")
     suspend fun deleteByIds(ids: List<String>)
 }
@@ -97,6 +100,9 @@ interface SessionDao {
     /** 原地修改，保留本地覆盖。 */
     @Update
     suspend fun update(session: SessionEntity)
+
+    @Update
+    suspend fun updateAll(sessions: List<SessionEntity>)
 
     @Query("UPDATE session SET courseId = :target WHERE courseId IN (:courseIds)")
     suspend fun moveLegacyEvents(courseIds: List<String>, target: String)

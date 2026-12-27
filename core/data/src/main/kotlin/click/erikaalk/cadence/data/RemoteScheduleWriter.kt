@@ -2,7 +2,9 @@ package click.erikaalk.cadence.data
 
 import androidx.room.withTransaction
 import click.erikaalk.cadence.data.db.CadenceDatabase
+import click.erikaalk.cadence.data.db.CourseEntity
 import click.erikaalk.cadence.data.db.OverrideEntity
+import click.erikaalk.cadence.data.db.SessionEntity
 import click.erikaalk.cadence.data.db.toEntity
 import click.erikaalk.cadence.data.db.toModel
 import click.erikaalk.cadence.domain.CourseDiff
@@ -64,7 +66,7 @@ class RemoteScheduleWriter(private val db: CadenceDatabase, private val repo: Sc
         suspend fun sourceOverrides() = db.overrides().bySource(remote.sourceId).associateBy { it.sessionId }
         val edits = if (hasOverlaps) sourceOverrides() else null
         val diff = DiffEngine.diff(local, remote, edits?.keys.orEmpty())
-        diff.identityUpdates.forEach { applyCourseChange(it, emptyMap()) }
+        if (diff.identityUpdates.isNotEmpty()) applyCourseChanges(diff.identityUpdates, emptyMap())
         if (!diff.hasChanges) return@withTransaction SyncOutcome.NoChanges
 
         if (diff.addedCourses.isNotEmpty()) {
@@ -85,7 +87,7 @@ class RemoteScheduleWriter(private val db: CadenceDatabase, private val repo: Sc
         val overrides = edits ?: if (diff.changedCourses.any { it.changedSessions.isNotEmpty() }) {
             sourceOverrides()
         } else emptyMap()
-        SyncOutcome.Applied(diff, diff.changedCourses.flatMap { applyCourseChange(it, overrides) })
+        SyncOutcome.Applied(diff, applyCourseChanges(diff.changedCourses, overrides))
     }
 
     private fun newCourse(sourceId: String, remote: NormalizedCourse, used: Set<Int>): Course {
@@ -102,36 +104,37 @@ class RemoteScheduleWriter(private val db: CadenceDatabase, private val repo: Sc
         )
     }
 
-    /** 返回这门课改到的上课安排上待用户拿主意的覆盖冲突，给同步结果报数用。 */
-    private suspend fun applyCourseChange(
-        change: CourseDiff,
+    /** 按表批量原地更新，保留个人修改，冲突按课表页的顺序展示。 */
+    private suspend fun applyCourseChanges(
+        changes: List<CourseDiff>,
         overrides: Map<String, OverrideEntity>,
     ): List<OverrideConflict> {
-        // 合并只走 RemoteMerge —— user-owned 字段的保护只有那一处实现，也只有那一处测试。
-        val course = if (change.nameChange != null || change.courseIdChanged) {
-            RemoteMerge.mergeCourse(change.local, change.remote, Instant.now()).also { db.courses().update(it.toEntity()) }
-        } else {
-            change.local
+        if (changes.isEmpty()) return emptyList()
+        val courses = mutableListOf<CourseEntity>()
+        val added = mutableListOf<SessionEntity>()
+        val updated = mutableListOf<SessionEntity>()
+        val edited = mutableListOf<EffectiveSession>()
+        val now = Instant.now()
+        for (change in changes) {
+            val course = if (change.nameChange != null || change.courseIdChanged) {
+                RemoteMerge.mergeCourse(change.local, change.remote, now).also { courses += it.toEntity() }
+            } else change.local
+            if (change.removedSessions.isNotEmpty()) {
+                db.sessions().deleteByIds(change.removedSessions.map { it.id })
+            }
+            change.addedSessions.mapTo(added) { newSession(course.id, it).toEntity() }
+            change.sessionIdsChanged.mapTo(updated) { (local, remote) -> RemoteMerge.mergeSession(local, remote).toEntity() }
+            for (sc in change.changedSessions) {
+                val merged = RemoteMerge.mergeSession(sc.local, sc.remote)
+                updated += merged.toEntity()
+                val override = overrides[merged.id]?.toModel() ?: continue
+                edited += EffectiveSession(merged, course, override)
+            }
         }
-
-        if (change.removedSessions.isNotEmpty()) {
-            db.sessions().deleteByIds(change.removedSessions.map { it.id })
-        }
-        if (change.addedSessions.isNotEmpty()) {
-            db.sessions().insert(change.addedSessions.map { newSession(change.local.id, it).toEntity() })
-        }
-
-        for ((local, remote) in change.sessionIdsChanged) {
-            db.sessions().update(RemoteMerge.mergeSession(local, remote).toEntity())
-        }
-        return change.changedSessions.flatMap { sc ->
-            // 远端原始值原地改，override 叠在它上面，两者互不吞噬。
-            val merged = RemoteMerge.mergeSession(sc.local, sc.remote)
-            db.sessions().update(merged.toEntity())
-            // 教务改了用户覆盖过的同一项：覆盖不动，冲突从覆盖里记下的教务值推出来（不另存），等用户自己定
-            val override = overrides[merged.id]?.toModel() ?: return@flatMap emptyList()
-            OverrideConflicts.pending(listOf(EffectiveSession(merged, course, override)))
-        }
+        if (courses.isNotEmpty()) db.courses().updateAll(courses)
+        if (added.isNotEmpty()) db.sessions().insert(added)
+        if (updated.isNotEmpty()) db.sessions().updateAll(updated)
+        return OverrideConflicts.pending(edited)
     }
 
     private fun newSession(courseId: String, remote: NormalizedSession) = CourseSession(

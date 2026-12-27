@@ -148,7 +148,7 @@ class RemoteScheduleWriterTest {
         val result = writer.commit(schedule.copy(courses = changed)) as SyncOutcome.Applied
         assertEquals(12, result.conflicts.size)
         assertEquals(edits.map { it.sessionId }.toSet(), result.conflicts.map { it.sessionId }.toSet())
-        assertEquals(pending().toSet(), result.conflicts.toSet())
+        assertEquals(pending(), result.conflicts)
     }
 
     @Test
