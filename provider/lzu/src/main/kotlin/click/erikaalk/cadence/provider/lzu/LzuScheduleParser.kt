@@ -6,6 +6,9 @@ import click.erikaalk.cadence.model.WeekSet
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
+import org.jsoup.nodes.Node
+import org.jsoup.nodes.TextNode
+import org.jsoup.select.NodeVisitor
 import java.time.DayOfWeek
 
 /**
@@ -57,8 +60,9 @@ object LzuScheduleParser {
 
         val byName = LinkedHashMap<String, MutableList<NormalizedSession>>()
         for (cell in cells) {
-            val entries = splitEntries(cell.lines)
-            if (entries.isEmpty()) return Outcome.NotASchedule("课表中有无法识别的课程")
+            val entries = cell.groups.flatMap { lines ->
+                splitEntries(lines).ifEmpty { return Outcome.NotASchedule("课表中有无法识别的课程") }
+            }
             for (entry in entries) {
                 byName.getOrPut(entry.name) { mutableListOf() } += NormalizedSession(
                     sourceSessionId = null,
@@ -222,7 +226,7 @@ object LzuScheduleParser {
         val day: DayOfWeek,
         val startPeriod: Int,
         val endPeriod: Int,
-        val lines: List<String>,
+        val groups: List<List<String>>,
     )
 
     /**
@@ -274,13 +278,13 @@ object LzuScheduleParser {
                     val span = if (cell.hasAttr("rowspan")) {
                         cell.attr("rowspan").trim().toIntOrNull()?.takeIf { it in 1..rows.size } ?: return null
                     } else 1
-                    val lines = if (noon || !cell.hasText()) emptyList() else cellLines(cell)
-                    if (lines.isNotEmpty()) {
+                    val groups = if (noon || !cell.hasText()) emptyList() else cellGroups(cell)
+                    if (groups.isNotEmpty()) {
                         val start = periodsHere?.first ?: (rowPeriod + 1)
                         val rowLast = periodsHere?.last ?: start
                         // 跨行课程的结束节次由最后一行决定，每行的小节数可能不同。
                         if (span > 1) spanning[column] = out.size
-                        out += GridCell(day, start, rowLast, lines)
+                        out += GridCell(day, start, rowLast, groups)
                     }
                     if (span > 1) occupied[column] = span - 1
                 }
@@ -328,19 +332,28 @@ object LzuScheduleParser {
         return all.min()..all.max()
     }
 
-    /**
-     * 一个格子里的若干行。先把 br / hr / 段落收尾换成真换行再取文本——
-     * Jsoup 的 text() 会把换行压成空格，那样课名和教师就粘一起了。
-     */
-    private fun cellLines(cell: Element): List<String> {
-        val withBreaks = cell.html()
-            .replace(BR, LINE_BREAK)
-            .replace(HR, LINE_BREAK)
-            .replace(BLOCK_END, LINE_BREAK)
-        return Jsoup.parse(withBreaks).wholeText()
-            .split('\n')
-            .map { it.replace(NBSP, ' ').trim() }
-            .filter { it.isNotEmpty() }
+    /** 在原有 DOM 上读取文本。换行分隔字段，水平线分隔课程。 */
+    private fun cellGroups(cell: Element): List<List<String>> = buildList {
+        val text = StringBuilder()
+        fun finishGroup() {
+            val lines = text.lines().map { it.replace(NBSP, ' ').trim() }.filter { it.isNotEmpty() }
+            if (lines.isNotEmpty()) add(lines)
+            text.clear()
+        }
+        cell.traverse(object : NodeVisitor {
+            override fun head(node: Node, depth: Int) {
+                when {
+                    node is TextNode -> text.append(node.wholeText)
+                    node.normalName() == "hr" -> finishGroup()
+                    node.normalName() == "br" || node is Element && node.isBlock -> text.append('\n')
+                }
+            }
+
+            override fun tail(node: Node, depth: Int) {
+                if (node is Element && node.isBlock) text.append('\n')
+            }
+        })
+        finishGroup()
     }
 
     // ── 一格里可能有好几门课 ────────────────────────────────
@@ -481,11 +494,6 @@ object LzuScheduleParser {
     private const val MAX_NAME_LENGTH = 6
     private const val DEFAULT_TOTAL_WEEKS = 16
     private const val NBSP = ' '
-    private const val LINE_BREAK = "\n"
-
-    private val BR = Regex("(?i)<br\\s*/?>")
-    private val HR = Regex("(?i)<hr\\s*/?>")
-    private val BLOCK_END = Regex("(?i)</(p|div|li)>")
     private val NUMBER = Regex("\\d+")
     private val COURSE_TITLE = Regex("""(?:<<.+>>|《.+》|〈.+〉)\s*(?:[;；].*)?""")
     // 「1,3,5周」共用一个标记，只有完整周次之后才开始下一组。

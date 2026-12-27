@@ -225,6 +225,17 @@ class LzuScheduleParserTest {
         assertEquals(DayOfWeek.TUESDAY, drawing.dayOfWeek)
     }
 
+    @Test fun `分隔线后的短课名不被当作上一门课的教师`() {
+        val html = gridHtml.replace(
+            "高等数学（同济版）A（2）<br>李四<br>1-16周<br>天山堂C102",
+            "<div>高数<br>1-16周(单)</div><hr class='divider'><p>线代<br>1-16周(双)</p>",
+        )
+        val courses = parsed(html)
+        assertEquals(WeekSet.odd(1, 16), courses.single { it.officialName == "高数" }.sessions.single().weeks)
+        assertEquals(WeekSet.even(1, 16), courses.single { it.officialName == "线代" }.sessions.single().weeks)
+        assertTrue(LzuScheduleParser.parse(html.replace("1-16周(双)", "第61周")) is LzuScheduleParser.Outcome.NotASchedule)
+    }
+
     @Test
     fun `一格里的单双周两门课要拆开`() {
         val html = page(
