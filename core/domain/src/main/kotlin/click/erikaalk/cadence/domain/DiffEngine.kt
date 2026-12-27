@@ -698,10 +698,24 @@ object DiffEngine {
             }
             return
         }
+        // 候选全部同分时每行只保留一个值，整批更换教室时无需构造完整矩阵。
         val weights = Array(rows.size) { i ->
-            LongArray(columns.size) { j ->
-                if (transpose) weight(columns[j], rows[i]) else weight(rows[i], columns[j])
+            val first = if (transpose) weight(columns[0], rows[i]) else weight(rows[i], columns[0])
+            var scores: LongArray? = null
+            for (j in 1 until columns.size) {
+                val value = if (transpose) weight(columns[j], rows[i]) else weight(rows[i], columns[j])
+                if (value == first) continue
+                if (scores == null) scores = LongArray(columns.size) { first }
+                scores[j] = value
             }
+            scores ?: longArrayOf(first)
+        }
+        if (weights.all { it.size == 1 }) {
+            for (i in rows.indices) if (weights[i][0] != 0L) take(left[i], right[i])
+            return
+        }
+        for (i in weights.indices) {
+            if (weights[i].size == 1) weights[i] = LongArray(columns.size) { weights[i][0] }
         }
         for ((j, i) in maximumWeightAssignment(weights).withIndex()) {
             if (i < 0 || weights[i][j] == 0L) continue
@@ -715,10 +729,6 @@ object DiffEngine {
     private fun maximumWeightAssignment(weights: Array<LongArray>): IntArray {
         if (weights.isEmpty()) return IntArray(0)
         val width = weights.first().size
-        // 每行对所有候选的分数都相同时，任意一一配对的总分相等，沿用原始顺序。
-        if (weights.all { row -> row.all { it == row[0] } }) {
-            return IntArray(width) { if (it < weights.size) it else -1 }
-        }
         val rowPotential = LongArray(weights.size + 1)
         val colPotential = LongArray(width + 1)
         val owner = IntArray(width + 1)
