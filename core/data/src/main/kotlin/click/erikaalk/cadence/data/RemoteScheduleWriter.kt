@@ -78,13 +78,16 @@ class RemoteScheduleWriter(private val db: CadenceDatabase, private val repo: Sc
 
         if (diff.addedCourses.isNotEmpty()) {
             val used = db.courses().usedColorIndices().toMutableSet()
-            val courses = diff.addedCourses.map { remoteCourse ->
-                newCourse(diff.sourceId, remoteCourse, used).also { used += it.colorIndex }
+            val courses = ArrayList<CourseEntity>(diff.addedCourses.size)
+            val sessions = mutableListOf<SessionEntity>()
+            for (remoteCourse in diff.addedCourses) {
+                val course = newCourse(diff.sourceId, remoteCourse, used)
+                used += course.colorIndex
+                courses += course.toEntity()
+                remoteCourse.sessions.mapTo(sessions) { newSession(course.id, it).toEntity() }
             }
-            db.courses().insert(courses.map { it.toEntity() })
-            db.sessions().insert(courses.flatMapIndexed { index, course ->
-                diff.addedCourses[index].sessions.map { newSession(course.id, it).toEntity() }
-            })
+            db.courses().insert(courses)
+            if (sessions.isNotEmpty()) db.sessions().insert(sessions)
         }
 
         // 只删这个来源的课；手动课程 sourceId 不同，天然不会被 diff 带上
