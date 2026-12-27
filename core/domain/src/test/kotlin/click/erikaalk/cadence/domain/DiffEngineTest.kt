@@ -119,6 +119,21 @@ class DiffEngineTest {
     }
 
     @Test
+    fun `同名同时间课程同时换老师时保留教室对应的班级`() {
+        val originals = listOf("A", "B").map { room ->
+            local(room, "实验", remoteId = null, sessions = listOf(
+                localSession(room, room, location = room, teacher = "原教师", remoteId = null),
+            ))
+        }
+        val incoming = listOf("B", "A").map { room ->
+            NormalizedCourse(null, "实验", listOf(remoteSession(location = room, teacher = "新教师", remoteId = null)))
+        }
+        val diff = DiffEngine.diff(originals, remote(*incoming.toTypedArray()))
+        assertEquals(2, diff.changedCourses.size)
+        for (change in diff.changedCourses) assertEquals(change.local.id, change.remote.sessions.single().location)
+    }
+
+    @Test
     fun `同名同时间课程仍按各自的排课编号匹配`() {
         val originals = listOf("a", "b").map { id ->
             local(id, "实验", remoteId = null, sessions = listOf(localSession(id, id)))

@@ -207,11 +207,21 @@ object DiffEngine {
                 unique = true,
             )
             // 先比较完整排课，再处理仅调换教师或教室的班次。计数保留重复排课且不依赖返回顺序。
-            fun layout(key: (SessionKey) -> SessionKey) = reserve(
-                { item -> item.course.officialName.trim() to item.sessions.groupingBy { key(it.key()) }.eachCount() },
-                { item -> item.officialName.trim() to item.sessions.groupingBy { key(it.key()) }.eachCount() },
-            )
+            fun layout(uniqueDetail: Boolean = false, key: (SessionKey) -> SessionKey) {
+                fun <T> signature(name: String, sessions: List<T>, slot: (T) -> SessionKey): Pair<String, Map<SessionKey, Int>>? {
+                    val counts = sessions.groupingBy { key(slot(it)) }.eachCount()
+                    if (uniqueDetail && counts.keys.none { it.teacher.isNotEmpty() || it.location.isNotEmpty() }) return null
+                    return name.trim() to counts
+                }
+                reserve(
+                    { item -> signature(item.course.officialName, item.sessions) { it.key() } },
+                    { item -> signature(item.officialName, item.sessions) { it.key() } },
+                    unique = uniqueDetail,
+                )
+            }
             layout { it }
+            layout(uniqueDetail = true) { it.copy(location = "") }
+            layout(uniqueDetail = true) { it.copy(teacher = "") }
             layout { it.copy(teacher = "", location = "") }
             val remaining = left.asSequence().filterNot { used[it] }.iterator()
             for (ri in right) {

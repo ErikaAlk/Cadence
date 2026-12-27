@@ -201,6 +201,25 @@ class RemoteScheduleWriterTest {
     }
 
     @Test
+    fun `同名同节次的班级换教室并倒序返回时保留对应教师的个人修改`() = runTest {
+        val first = monday.copy(sourceSessionId = null, teacher = "甲老师", location = "A")
+        val second = first.copy(teacher = "乙老师", location = "B")
+        fun schedule(vararg sessions: NormalizedSession) =
+            NormalizedSchedule("school", null, sessions.map { NormalizedCourse(null, "实验", listOf(it)) })
+        writer.commit(schedule(first, second))
+        for (entry in repo.currentSchedule().sessions) {
+            repo.setNote(entry.course.id, "备注 ${entry.teacher}")
+            repo.setOverride(SessionOverride(entry.id, location = "自选 ${entry.teacher}"))
+        }
+        val result = writer.commit(schedule(second.copy(location = "C"), first.copy(location = "D"))) as SyncOutcome.Applied
+        assertEquals(2, result.conflicts.size)
+        for (entry in repo.currentSchedule().sessions) {
+            assertEquals("备注 ${entry.teacher}", entry.course.note)
+            assertEquals("自选 ${entry.teacher}", entry.location)
+        }
+    }
+
+    @Test
     fun `无编号同名课程换序后仍保留两门课的备注和覆盖`() = runTest {
         val first = monday.copy(sourceSessionId = null)
         val second = first.copy(dayOfWeek = DayOfWeek.FRIDAY, startPeriod = 7, endPeriod = 8, location = "B", teacher = "李老师")
