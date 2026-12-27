@@ -17,6 +17,15 @@ import java.nio.file.Path
 import kotlin.test.*
 
 class LzuMobileTest {
+    @Test fun `课程名称无效时拒绝整批课表`() {
+        val valid = Json.parseToJsonElement("""{"kcmc":"通信原理","jc":"11000000000000","skxql":"2","week":"1"}""").jsonObject
+        for (name in listOf("false", "123", "\" null \"", "null", "\"  \"")) {
+            val invalid = kotlinx.serialization.json.JsonObject(valid + ("kcmc" to Json.parseToJsonElement(name)))
+            val result = assertIs<ProviderResult.Failure>(LzuMobile.normalize(listOf(valid, invalid)), name)
+            assertIs<ProviderError.ParseFailed>(result.error)
+        }
+    }
+
     @Test fun `传输层拒绝截断和空白响应并读取完整文档`() = runBlocking {
         val input = Files.createTempFile(Files.createDirectories(Path.of("build", "transport-input")), "body", ".txt")
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)

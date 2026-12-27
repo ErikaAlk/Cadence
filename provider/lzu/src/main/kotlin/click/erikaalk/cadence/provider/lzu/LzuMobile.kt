@@ -122,7 +122,8 @@ class LzuMobile : AccountAdapter {
         internal fun normalize(rows: List<JsonObject>): ProviderResult<NormalizedSchedule> {
             val byName = linkedMapOf<String, MutableList<NormalizedSession>>()
             for (row in rows) {
-                val name = row.nonBlankText("kcmc") ?: return mobileParseFailure("课程名称为空")
+                val name = row.requiredText("kcmc")?.trim()?.takeUnless { it.equals("null", ignoreCase = true) }
+                    ?: return mobileParseFailure("课程名称为空或格式无效")
                 val mask = row.nonBlankText("jc") ?: return mobileParseFailure("课程节次为空")
                 if (mask.length != 14 || mask.any { it != '0' && it != '1' }) return mobileParseFailure("课程节次格式无效")
                 if (mask[4] != '0' || mask[5] != '0') return mobileParseFailure("课表包含尚未配置作息的中午课程")
