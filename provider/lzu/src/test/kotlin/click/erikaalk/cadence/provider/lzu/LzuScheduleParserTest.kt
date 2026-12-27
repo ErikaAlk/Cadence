@@ -53,6 +53,17 @@ class LzuScheduleParserTest {
         }
     }
 
+    @Test fun `学校课表节次列标题留空时可识别纯编号且不误认日历`() {
+        val numbered = gridHtml.replace("<th>节次</th>", "<th></th>")
+            .replace("第1-2节", "1-2").replace("第3-4节", "3-4")
+        assertEquals(parsed(gridHtml), parsed(numbered.replace("<table border", "<table id='timetable' border")))
+        val calendar = page("""
+            <table><tr><th></th><th>周一</th><th>周二</th><th>周三</th><th>周四</th><th>周五</th></tr>
+            <tr><td>1</td><td>7</td><td>8</td><td>9</td><td>10</td><td>11</td></tr></table>
+        """)
+        assertTrue(LzuScheduleParser.parse(calendar) is LzuScheduleParser.Outcome.NotASchedule)
+    }
+
     @Test fun `星期日历不能清空课表或挡住后面的课程表`() {
         val calendar = """
             <table>

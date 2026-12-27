@@ -165,7 +165,8 @@ object LzuScheduleParser {
         val rows = directRows(table)
         val header = directCells(rows.first()).first().text()
         if (dayOf(header) != null) return false
-        val labeled = header.contains("节次") || header.contains("课节")
+        val labeled = header.contains("节次") || header.contains("课节") ||
+            (header.isBlank() && table.id() == "timetable")
         return rows.drop(1).any { row ->
             if (row.parent()?.normalName() == "tfoot") return@any false
             val label = directCells(row).firstOrNull()?.text()?.trim() ?: return@any false
