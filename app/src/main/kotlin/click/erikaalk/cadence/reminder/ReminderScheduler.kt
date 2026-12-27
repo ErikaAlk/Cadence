@@ -107,8 +107,8 @@ class ReminderScheduler(
             channel.clear()
         }
 
-        // 通知关闭时只需在上课时刷新小组件，查到学期末才能跨过长假。
-        val nextStart = if (!allowed) resolver.nextClass(now, horizonDays = null)?.start?.atZone(now.zone) else null
+        // 连排课可能没有第二次提醒，小组件仍要在下一节开始时结束倒计时。
+        val nextStart = resolver.nextClass(now, horizonDays = null)?.start?.atZone(now.zone)
         val wake = nextWake(
             now,
             activeHideAt = active?.hideAt,
@@ -119,7 +119,7 @@ class ReminderScheduler(
             access = permission,
         )
         if (wake != null) {
-            scheduleAlarm(wake.at, punctual = wake.punctual, exact = exact, classStarts = wake.at == (nextStart ?: active?.hideAt))
+            scheduleAlarm(wake.at, punctual = wake.punctual, exact = exact, classStarts = wake.at == nextStart)
         } else {
             cancelAlarm()
         }
@@ -223,8 +223,8 @@ internal fun nextWake(
     access: ReminderAccess = ReminderAccess.ALLOWED,
     upcomingStartAt: ZonedDateTime? = null,
 ): Wake? {
-    val at = when {
-        access != ReminderAccess.ALLOWED -> activeHideAt ?: upcomingStartAt
+    val notificationAt = when {
+        access != ReminderAccess.ALLOWED -> activeHideAt
         activeHideAt != null && !liveUpdate -> activeHideAt
         activeHideAt != null -> {
             val refreshAt = if (punctual) {
@@ -235,7 +235,8 @@ internal fun nextWake(
             minOf(refreshAt, activeHideAt)
         }
         else -> upcomingShowAt
-    } ?: return null
+    }
+    val at = listOfNotNull(notificationAt, upcomingStartAt).minOrNull() ?: return null
     return Wake(at, punctual)
 }
 
