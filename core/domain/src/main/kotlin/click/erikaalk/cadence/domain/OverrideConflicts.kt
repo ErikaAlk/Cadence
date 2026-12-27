@@ -102,6 +102,11 @@ object OverrideConflicts {
         }
     }
 
+    /** 确认时只核对选中的一项，与列表使用相同的隐藏规则和展示内容。 */
+    fun isPending(session: EffectiveSession, expected: OverrideConflict): Boolean =
+        !session.course.hidden && session.id == expected.sessionId && session.course.sourceId == expected.sourceId &&
+            conflict(session, expected.field) == expected
+
     private fun conflict(s: EffectiveSession, field: OverrideField): OverrideConflict? {
         val sides = sides(s, field) ?: return null
         if (!sides.conflicting) return null

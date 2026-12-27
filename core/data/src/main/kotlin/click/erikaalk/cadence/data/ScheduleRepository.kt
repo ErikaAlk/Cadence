@@ -210,7 +210,7 @@ class ScheduleRepository(
         val current = db.overrides().bySession(remote.id)?.toModel() ?: return@withTransaction false
         val course = db.courses().byId(remote.courseId)?.toModel() ?: return@withTransaction false
         val session = EffectiveSession(remote, course, current)
-        if (conflict !in OverrideConflicts.pending(listOf(session))) return@withTransaction false
+        if (!OverrideConflicts.isPending(session, conflict)) return@withTransaction false
         writeOverride(decide(current, remote))
         true
     }
