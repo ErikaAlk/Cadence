@@ -16,8 +16,8 @@ object WeekSetText {
         return when {
             isContinuous && list.size == 1 -> "第 $first 周"
             isContinuous -> "$first-$last 周"
-            weeks.isOddOnly() -> "$first-$last 周 单周"
-            weeks.isEvenOnly() -> "$first-$last 周 双周"
+            weeks == WeekSet.odd(first, last) -> "$first-$last 周 单周"
+            weeks == WeekSet.even(first, last) -> "$first-$last 周 双周"
             else -> weeks.format() + " 周"
         }
     }

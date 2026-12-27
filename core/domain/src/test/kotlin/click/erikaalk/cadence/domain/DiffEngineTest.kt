@@ -289,6 +289,20 @@ class DiffEngineTest {
     }
 
     @Test
+    fun `隔周排课有缺口时显示实际周次并区分变更前后`() {
+        for (first in listOf(1, 2)) {
+            val last = first + 4
+            val sparse = WeekSet.of(first, last)
+            val full = sparse.withWeek(first + 2, true)
+            val before = listOf(local("c1", "高等数学", sessions = listOf(localSession("s1", "c1", weeks = sparse))))
+            val after = remote(NormalizedCourse("c1", "高等数学", listOf(remoteSession(remoteId = "s1", weeks = full))))
+            val change = DiffEngine.diff(before, after).changedCourses.single().changedSessions.single().changes.single()
+            assertEquals("$first,$last 周", change.from)
+            assertEquals(if (first == 1) "1-5 周 单周" else "2-6 周 双周", change.to)
+        }
+    }
+
+    @Test
     fun `周次变化会被记录`() {
         val l = listOf(
             local("c1", "高等数学", sessions = listOf(localSession("s1", "c1", weeks = WeekSet.range(1, 16)))),
