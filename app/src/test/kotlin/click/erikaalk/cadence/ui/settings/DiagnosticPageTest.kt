@@ -63,6 +63,15 @@ class DiagnosticPageTest {
         }
     }
 
+    @Test fun `区分学校响应超时和限制访问频率并保留状态码`() {
+        for ((code, reason) in listOf(408 to "超时", 504 to "超时", 429 to "请求过于频繁", 503 to "暂时不可用")) {
+            val message = describeSchedule(ProviderResult.Failure(ProviderError.Server(code, scheduleWeek = 12)))
+            assertTrue(message.contains("第 12 周"))
+            assertTrue(message.contains(code.toString()))
+            assertTrue(message.contains(reason))
+        }
+    }
+
     @Test fun `诊断区分学校请求超时与普通断网`() {
         for (error in listOf(java.net.SocketTimeoutException(), java.io.InterruptedIOException("timeout"))) {
             val timeout = ProviderResult.Failure(ProviderError.Network(error))

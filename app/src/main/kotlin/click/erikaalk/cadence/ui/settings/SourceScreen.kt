@@ -229,7 +229,17 @@ internal fun showKeepAlive(accountLogin: Boolean, enabled: Boolean) = enabled ||
 internal fun ProviderError.Network.scheduleMessage(): String =
     scheduleWeekPrefix(scheduleWeek) + if (timedOut) "教务请求超时，请稍后重试" else "无法连接学校，请检查网络"
 
-internal fun scheduleWeekPrefix(week: Int?) = week?.let { "读取第 $it 周时，" }.orEmpty()
+private fun scheduleWeekPrefix(week: Int?) = week?.let { "读取第 $it 周时，" }.orEmpty()
+
+internal fun ProviderError.Server.scheduleMessage(): String {
+    val reason = when (code) {
+        408, 504 -> "学校服务响应超时"
+        429 -> "请求过于频繁"
+        502, 503 -> "学校服务暂时不可用"
+        else -> "学校服务异常"
+    }
+    return scheduleWeekPrefix(scheduleWeek) + "$reason（$code），请稍后重试"
+}
 
 private fun describe(outcome: SyncOutcome): String = when (outcome) {
     SyncOutcome.NoChanges -> "课表没有变化"
@@ -241,7 +251,7 @@ private fun describe(outcome: SyncOutcome): String = when (outcome) {
     is SyncOutcome.Failed -> when (val error = outcome.error) {
         is ProviderError.ParseFailed -> "${error.detail}。本地课表没有改动"
         is ProviderError.Network -> error.scheduleMessage() + "。本地课表没有改动"
-        is ProviderError.Server -> scheduleWeekPrefix(error.scheduleWeek) + "学校服务异常（${error.code}），请稍后重试。本地课表没有改动"
+        is ProviderError.Server -> error.scheduleMessage() + "。本地课表没有改动"
         ProviderError.AuthExpired -> "登录已失效，请重新登录"
         is ProviderError.Unknown -> "同步失败，本地课表没有改动"
     }

@@ -385,7 +385,7 @@ internal fun describeSchedule(result: ProviderResult<NormalizedSchedule>, timing
 
             ProviderError.AuthExpired -> "登录已失效，请重新登录。"
             is ProviderError.Network -> e.scheduleMessage() + "。"
-            is ProviderError.Server -> scheduleWeekPrefix(e.scheduleWeek) + "学校服务器返回 " + e.code
+            is ProviderError.Server -> e.scheduleMessage() + "。"
             is ProviderError.Unknown -> e.detail
         } + timing?.let { "\n$it" }.orEmpty()
     }
