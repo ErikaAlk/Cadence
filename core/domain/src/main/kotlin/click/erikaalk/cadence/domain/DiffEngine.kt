@@ -273,18 +273,21 @@ object DiffEngine {
         return matches
     }
 
+    private fun CourseSession.hasPersonalChanges(overriddenIds: Set<String>) =
+        !note.isNullOrBlank() || id in overriddenIds
+
     /** 学校直接给出整段周次时，只在原有排课恰好覆盖新记录且没有平行班次时拆回原周段。 */
     private fun NormalizedCourse.preserveLocalWeeks(
         local: CourseWithSessions,
         overriddenIds: Set<String>,
     ): NormalizedCourse {
-        if (local.sessions.size < 2 || overriddenIds.isEmpty() || local.sessions.none { it.id in overriddenIds }) return this
+        if (local.sessions.size < 2 || local.sessions.none { it.hasPersonalChanges(overriddenIds) }) return this
         val slots = local.sessions.groupBy { it.slot() }
         val counts = sessions.groupingBy { Triple(it.dayOfWeek, it.startPeriod, it.endPeriod) }.eachCount()
         return copy(sessions = sessions.flatMap { remote ->
             val slot = Triple(remote.dayOfWeek, remote.startPeriod, remote.endPeriod)
             val parts = slots[slot].orEmpty()
-            if (remote.hasMergedPeriods || counts[slot] != 1 || parts.size < 2 || parts.none { it.id in overriddenIds } ||
+            if (remote.hasMergedPeriods || counts[slot] != 1 || parts.size < 2 || parts.none { it.hasPersonalChanges(overriddenIds) } ||
                 parts.any { !it.sourceSessionId.isNullOrBlank() && it.sourceSessionId != remote.sourceSessionId } ||
                 parts.sumOf { it.weeks.count } != remote.weeks.count ||
                 parts.fold(WeekSet.EMPTY) { weeks, part -> weeks + part.weeks } != remote.weeks
@@ -297,8 +300,8 @@ object DiffEngine {
         local: CourseWithSessions,
         overriddenIds: Set<String>,
     ): NormalizedCourse {
-        if (overriddenIds.isEmpty() || sessions.none { it.hasMergedPeriods }) return this
-        val overrides = local.sessions.filter { it.id in overriddenIds }
+        if (sessions.none { it.hasMergedPeriods }) return this
+        val overrides = local.sessions.filter { it.hasPersonalChanges(overriddenIds) }
         if (overrides.isEmpty()) return this
         val intact = sessions.mapTo(hashSetOf()) { it.key() }
         val unmatched = overrides.filterNot { it.key() in intact }

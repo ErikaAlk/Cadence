@@ -633,6 +633,29 @@ class RemoteScheduleWriterTest {
     }
 
     @Test
+    fun `教务合并周次时不同周的个人备注仍各自保留`() = runTest {
+        sync(monday.copy(weeks = WeekSet.range(1, 8)), monday.copy(weeks = WeekSet.range(9, 16)))
+        val saved = db.sessions().getAll().map { it.copy(note = "上课周次 ${it.toModel().weeks}") }
+        db.sessions().updateAll(saved)
+        assertEquals(SyncOutcome.NoChanges, writer.commit(remote(monday)))
+        assertEquals(saved.toSet(), db.sessions().getAll().toSet())
+    }
+
+    @Test
+    fun `教务合并节次时保留只属于第二节的个人备注`() = runTest {
+        val whole = monday.copy(sourceSessionId = null, startPeriod = 1)
+        sync(whole, whole.copy(startPeriod = 2, endPeriod = 2))
+        val second = db.sessions().getAll().single { it.startPeriod == 2 }.copy(note = "交报告")
+        db.sessions().update(second)
+        val merged = remote(whole.copy(originalPeriods = listOf(1..4, 2..2)))
+        assertEquals(SyncOutcome.NoChanges, writer.commit(merged))
+        assertEquals(second, db.sessions().byId(second.id))
+        db.sessions().update(second.copy(note = null))
+        assertEquals(true, writer.commit(merged) is SyncOutcome.Applied)
+        assertEquals(1, db.sessions().getAll().size)
+    }
+
+    @Test
     fun `合并重叠课程时保留单独修改过的分段且清除覆盖后正常合并`() = runTest {
         val full = monday.copy(sourceSessionId = null, startPeriod = 1)
         val second = full.copy(startPeriod = 2, endPeriod = 2)
