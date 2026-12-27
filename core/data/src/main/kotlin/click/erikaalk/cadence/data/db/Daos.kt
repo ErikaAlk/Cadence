@@ -66,9 +66,6 @@ interface CourseDao {
     @Update
     suspend fun updateAll(courses: List<CourseEntity>)
 
-    @Query("DELETE FROM course WHERE id = :id AND sourceId = :source AND createdAt = :created AND updatedAt = :updated")
-    suspend fun deleteIfCurrent(id: String, source: String, created: Long, updated: Long): Int
-
     @Query("DELETE FROM course WHERE id IN (:ids)")
     suspend fun deleteByIds(ids: List<String>)
 }
