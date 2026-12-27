@@ -344,7 +344,10 @@ private fun timetableTargets(text: String, baseUrl: String, unescape: Boolean = 
 }
 
 internal fun List<String>.sameSite(seen: MutableSet<String> = hashSetOf()): List<String> =
-    mapNotNull { it.academicRequestUrl()?.takeIf(seen::add) }
+    mapNotNull { raw ->
+        // 菜单与脚本常给出完全相同的绝对地址。带锚点等写法仍需规范化后再去重。
+        if (raw in seen) null else raw.academicRequestUrl()?.takeIf(seen::add)
+    }
 
 private fun String.academicRequestUrl(): String? {
     val url = toHttpUrlOrNull()?.takeIf { it.isAcademicOrigin() && it.allowsStudentSchedule() } ?: return null
