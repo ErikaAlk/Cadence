@@ -241,10 +241,12 @@ private val WEEK_PICKER_WIDTH = 120.dp
 fun DiagnosticsDialog(sourceId: String, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val graph = context.graph
-    var report by remember { mutableStateOf("正在读取课表页面…") }
+    var report by remember(sourceId) { mutableStateOf("正在等待诊断…") }
 
-    LaunchedEffect(Unit) {
-        report = withContext(Dispatchers.IO) { buildReport(graph, context.filesDir, sourceId) }
+    LaunchedEffect(sourceId) {
+        report = withContext(Dispatchers.IO) {
+            buildReport(graph, context.filesDir, sourceId) { report = it }
+        }
     }
 
     CoAlertDialog(
@@ -266,16 +268,25 @@ fun DiagnosticsDialog(sourceId: String, onDismiss: () -> Unit) {
 /** 对话框是"打断一下"的尺寸，报告再长也自己滚，不顶满屏幕。 */
 private val REPORT_MAX_HEIGHT = 360.dp
 
-private suspend fun buildReport(graph: CadenceGraph, filesDir: File, sourceId: String): String {
+private suspend fun buildReport(
+    graph: CadenceGraph,
+    filesDir: File,
+    sourceId: String,
+    onProgress: (String) -> Unit,
+): String {
     var pageInfo = ""
     var started = false
     val report = describeSchedule(graph.accounts.fetchSchedule(sourceId,
         onDiagnosticStart = {
             started = true
+            onProgress("正在读取课表…")
             if (BuildConfig.DEBUG) dumpPage(filesDir)
             ProviderLog.clearRecent()
         },
         onDiagnosticPage = if (BuildConfig.DEBUG) { html -> pageInfo = dumpPage(filesDir, html) } else null,
+        onWeekProgress = { completed, total ->
+            onProgress(if (completed == total) "正在生成诊断报告…" else "已读取 $completed/$total 周")
+        },
     ))
     return if (started) report + trace() + pageInfo else report
 }

@@ -301,11 +301,12 @@ class SchoolAccounts(
     suspend fun fetchSchedule(
         sourceId: String,
         onDiagnosticPage: ((String) -> Unit)? = null,
+        onWeekProgress: ((Int, Int) -> Unit)? = null,
         onDiagnosticStart: () -> Unit = {},
     ): ProviderResult<click.erikaalk.cadence.model.NormalizedSchedule> {
         val expected = revision(sourceId)
         return withSyncLock(sourceId) {
-            diagnose(sourceId, expected, onDiagnosticPage, onDiagnosticStart)
+            diagnose(sourceId, expected, onDiagnosticPage, onWeekProgress, onDiagnosticStart)
         }
     }
 
@@ -313,6 +314,7 @@ class SchoolAccounts(
         sourceId: String,
         expected: Long,
         onDiagnosticPage: ((String) -> Unit)?,
+        onWeekProgress: ((Int, Int) -> Unit)?,
         onDiagnosticStart: () -> Unit,
     ): ProviderResult<click.erikaalk.cadence.model.NormalizedSchedule> {
         val changed = ProviderResult.Failure(ProviderError.Unknown("登录状态已变更，请重新诊断"))
@@ -327,6 +329,7 @@ class SchoolAccounts(
         val result = readSchedule(sourceId, access.revision) {
             checkNotNull(registry[sourceId]).fetchSchedule(
                 access.session,
+                onWeekProgress = onWeekProgress,
                 onDiagnosticPage = if (onDiagnosticPage == null) null else { html -> page = html },
             ) { refreshed = it }
         } ?: return changed
