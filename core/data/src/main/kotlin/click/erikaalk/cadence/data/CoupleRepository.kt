@@ -7,6 +7,10 @@ import click.erikaalk.cadence.model.Schedule
 import click.erikaalk.cadence.provider.ProviderLog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.NonCancellable
@@ -58,6 +62,15 @@ class CoupleRepository(
     @Volatile
     var connectionRevision = 0L
         private set
+    private var connectionChanged = CompletableDeferred<Unit>()
+
+    /** 持有缓存锁时调用。仅结束旧上传的等待，教务同步仍可继续。 */
+    private fun advanceConnection() {
+        revision++
+        connectionRevision++
+        connectionChanged.complete(Unit)
+        connectionChanged = CompletableDeferred()
+    }
 
     private val http by lazy {
         OkHttpClient.Builder()
@@ -108,8 +121,7 @@ class CoupleRepository(
             }
 
             cacheMutex.withLock {
-                revision++
-                connectionRevision++
+                advanceConnection()
                 authStore.putSecret(SECRET_KEY, password)
                 settings.setCoupleAccount(user.trim(), slot, myName.trim())
             }
@@ -119,8 +131,7 @@ class CoupleRepository(
     /** 只断网盘。TA 的课表留着——课表页上那些块不该因为换个网盘账号就消失。 */
     suspend fun disconnect() = withContext(Dispatchers.IO + NonCancellable) {
         cacheMutex.withLock {
-            revision++
-            connectionRevision++
+            advanceConnection()
             authStore.clearSecret(SECRET_KEY)
             settings.clearCouple()
         }
@@ -217,12 +228,20 @@ class CoupleRepository(
         restored: Deferred<Unit>,
         readSchedule: suspend () -> Schedule?,
     ): String? = withContext(Dispatchers.IO) {
-        cacheMutex.withLock {
+        val changed = cacheMutex.withLock {
             if (restored.isCompleted) return@withContext SCHEDULE_RESTORED
             if (expected != connectionRevision) return@withContext CONNECTION_CHANGED
             if (!settings.current().couple.connected) return@withContext NOT_CONNECTED
+            connectionChanged
         }
-        val schedule = readSchedule() ?: return@withContext SCHEDULE_RESTORED
+        val schedule = coroutineScope {
+            val read = async { readSchedule() }
+            select<Schedule?> {
+                changed.onAwait { read.cancel(); null }
+                restored.onAwait { read.cancel(); null }
+                read.onAwait { it }
+            }
+        } ?: return@withContext if (changed.isCompleted) CONNECTION_CHANGED else SCHEDULE_RESTORED
         currentCoroutineContext().ensureActive()
         val (config, auth) = cacheMutex.withLock {
             if (restored.isCompleted) return@withContext SCHEDULE_RESTORED

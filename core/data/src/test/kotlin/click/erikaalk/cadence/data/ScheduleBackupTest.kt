@@ -34,6 +34,9 @@ import kotlin.test.assertNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.async
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.cancel
@@ -511,7 +514,15 @@ class ScheduleBackupTest {
             couple.push(repo.restoreSignal(repo.restoreRevision)) { reads++; repo.currentSchedule() }
         }
         couple.disconnect()
+        val stopped = withContext(Dispatchers.Default) {
+            withTimeoutOrNull(5_000) {
+                first.join()
+                second.join()
+                true
+            }
+        }
         release.complete(Unit)
+        assertEquals(true, stopped)
         assertEquals("网盘连接已更改，本次上传已取消", first.await())
         assertEquals("网盘连接已更改，本次上传已取消", second.await())
         assertEquals(0, reads)
