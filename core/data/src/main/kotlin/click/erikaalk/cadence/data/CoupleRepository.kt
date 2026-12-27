@@ -51,11 +51,13 @@ class CoupleRepository(
     private val cacheMutex = Mutex()
     private var revision = 0L
 
-    private val http = OkHttpClient.Builder()
-        .connectTimeout(Duration.ofSeconds(15))
-        .readTimeout(Duration.ofSeconds(30))
-        .writeTimeout(Duration.ofSeconds(30))
-        .build()
+    private val http by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(Duration.ofSeconds(15))
+            .readTimeout(Duration.ofSeconds(30))
+            .writeTimeout(Duration.ofSeconds(30))
+            .build()
+    }
 
     private val _partner = MutableStateFlow<PartnerSchedule?>(null)
 
