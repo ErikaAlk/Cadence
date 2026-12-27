@@ -255,6 +255,25 @@ class DiffEngineTest {
     }
 
     @Test
+    fun `只改课程名称时保持重复编号的对应关系`() {
+        val records = listOf(
+            localSession("a", "c1", location = "A101", remoteId = "shared"),
+            localSession("b", "c1", location = "A102", remoteId = "shared"),
+        )
+        val incoming = records.map { remoteSession(location = it.location, remoteId = "shared") }
+        for (order in listOf(incoming, incoming.reversed())) {
+            val diff = DiffEngine.diff(
+                listOf(local("c1", "实验", sessions = records)),
+                remote(NormalizedCourse("c1", "实验课", order)),
+            )
+            assertEquals(1, diff.changeCount)
+            val change = diff.changedCourses.single()
+            assertEquals(records.zip(incoming), change.unchangedSessions)
+            assertTrue(change.sessionIdsChanged.isEmpty())
+        }
+    }
+
+    @Test
     fun `两千条无编号排课倒序补发编号后仍保留每间教室的本地记录`() {
         val records = List(2000) { index ->
             localSession("s$index", "c1", location = " 教室$index ", teacher = null, remoteId = null)

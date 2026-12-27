@@ -214,7 +214,8 @@ object DiffEngine {
                 added += rc
                 continue
             }
-            val adjusted = if (match.sameSessions(rc)) {
+            val comparison = match.compareSessions(rc)
+            val adjusted = if (comparison != SessionComparison.Changed) {
                 // 课程改名或补发课程编号不改变分段，无需读取个人覆盖。
                 if (match.course.officialName.trim() == rc.officialName.trim() &&
                     (rc.sourceCourseId.isNullOrBlank() || match.course.sourceCourseId == rc.sourceCourseId)
@@ -229,7 +230,7 @@ object DiffEngine {
                     .preserveLocalWeeks(match, overriddenSessionIds)
                     .preserveOverriddenPeriods(match, overriddenSessionIds)
             }
-            val d = diffCourse(match, adjusted)
+            val d = diffCourse(match, adjusted, comparison)
             if (d.hasChanges) changed += d else {
                 unchanged++
                 if (d.courseIdChanged || d.sessionIdsChanged.isNotEmpty()) identityUpdates += d
@@ -241,15 +242,17 @@ object DiffEngine {
         return ScheduleDiff(sourceId, added, removed, changed, unchanged, identityUpdates)
     }
 
+    private enum class SessionComparison { Identical, Reordered, Changed }
+
     /** 排课编号也要相同。只补录排课编号的同步仍需进入正常匹配流程。 */
-    private fun CourseWithSessions.sameSessions(remote: NormalizedCourse): Boolean {
-        if (sessions.size != remote.sessions.size) return false
+    private fun CourseWithSessions.compareSessions(remote: NormalizedCourse): SessionComparison {
+        if (sessions.size != remote.sessions.size) return SessionComparison.Changed
         val firstDifference = sessions.indices.firstOrNull { i ->
             val old = sessions[i]
             val incoming = remote.sessions[i]
             old.sourceSessionId != incoming.sourceSessionId || old.key() != incoming.key()
-        } ?: return true
-        if (firstDifference == sessions.lastIndex) return false
+        } ?: return SessionComparison.Identical
+        if (firstDifference == sessions.lastIndex) return SessionComparison.Changed
 
         // 学校返回的顺序可能与数据库不同。只核对剩余排课，重复项逐次抵消。
         val counts = hashMapOf<Pair<String?, SessionKey>, Int>()
@@ -261,10 +264,10 @@ object DiffEngine {
         for (i in firstDifference until remote.sessions.size) {
             val incoming = remote.sessions[i]
             val key = incoming.sourceSessionId to incoming.key()
-            val count = counts[key] ?: return false
+            val count = counts[key] ?: return SessionComparison.Changed
             if (count == 1) counts.remove(key) else counts[key] = count - 1
         }
-        return counts.isEmpty()
+        return SessionComparison.Reordered
     }
 
     /** 先给整张课表保留课程编号，再处理同名课。每组内用原始排课区分班次。 */
@@ -586,11 +589,21 @@ object DiffEngine {
         return parts
     }
 
-    private fun diffCourse(local: CourseWithSessions, remote: NormalizedCourse): CourseDiff {
+    private fun diffCourse(
+        local: CourseWithSessions,
+        remote: NormalizedCourse,
+        comparison: SessionComparison,
+    ): CourseDiff {
         val nameChange = if (local.course.officialName.trim() != remote.officialName.trim()) {
             FieldChange("课程名", local.course.officialName, remote.officialName)
         } else {
             null
+        }
+
+        if (comparison != SessionComparison.Changed) {
+            val pairs = if (comparison == SessionComparison.Identical) local.sessions.zip(remote.sessions)
+                else matchSessions(local.sessions, remote.sessions).pairs
+            return CourseDiff(local.course, remote, nameChange, emptyList(), emptyList(), emptyList(), pairs)
         }
 
         val (pairs, added, removed) = matchSessions(local.sessions, remote.sessions)
