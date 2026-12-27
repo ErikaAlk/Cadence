@@ -113,12 +113,13 @@ class PartnerGridTest {
     }
 
     @Test
-    fun `设置里挪了周次就跟着挪，没挪时一周都不动`() {
-        // 对方那份文件里的开学日期填错一周时，用户在设置里挪回来
+    fun `周次偏移为正时课程提前显示，负数时推迟显示`() {
         val resolver = TestSchedule.resolver()
         val p = partner(WeekSet.of(3))
+        assertEquals(1, resolver.partnerGrid(p, week = 2).size)
         assertTrue(resolver.partnerGrid(p, week = 1).isEmpty())
         assertEquals(1, resolver.partnerGrid(p, week = 1, weekOffset = 1).size)
+        assertEquals(1, resolver.partnerGrid(p, week = 3, weekOffset = -1).size)
     }
 
     @Test

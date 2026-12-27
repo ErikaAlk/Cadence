@@ -212,7 +212,7 @@ fun CoupleScreen(onBack: () -> Unit) {
                                 val offset = couple.weekOffset
                                 if (offset != 0) {
                                     CadenceText(
-                                        if (offset > 0) "TA 的课往后挪 $offset 周" else "TA 的课往前挪 ${-offset} 周",
+                                        if (offset > 0) "TA 的课提前 $offset 周显示" else "TA 的课推迟 ${-offset} 周显示",
                                         style = CadenceType.secondary,
                                         color = colors.textSecondary,
                                     )
