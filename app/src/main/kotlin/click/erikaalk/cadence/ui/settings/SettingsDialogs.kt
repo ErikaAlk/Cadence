@@ -320,6 +320,8 @@ internal suspend fun buildReport(
     val requested = TimeSource.Monotonic.markNow()
     var waiting: Duration? = null
     var readStarted: Duration? = null
+    var weeksStarted: Duration? = null
+    var weeksFinished: Duration? = null
     val (result, lines, slowest, omitted, timedRequests) = ProviderLog.captureReport {
         graph.accounts.fetchSchedule(sourceId,
             onDiagnosticStart = {
@@ -333,6 +335,8 @@ internal suspend fun buildReport(
             },
             onDiagnosticPage = if (BuildConfig.DEBUG) { html -> pageInfo = dumpPage(filesDir, html) } else null,
             onWeekProgress = { completed, total ->
+                if (completed == 0) weeksStarted = requested.elapsedNow()
+                if (completed == total) weeksFinished = requested.elapsedNow()
                 onProgress(if (completed == total) "正在生成诊断报告…" else "已读取 $completed/$total 周")
             },
         )
@@ -344,7 +348,16 @@ internal suspend fun buildReport(
     val timing = buildString {
         appendLine("总耗时 ${elapsed.inWholeMilliseconds} 毫秒 · 已计时请求 $timedRequests 次")
         append("排队 ${queued.inWholeMilliseconds} 毫秒 · 登录准备与验证 ${authentication.inWholeMilliseconds} 毫秒")
-        if (reading != null) append("\n读取与解析 ${(elapsed - reading).inWholeMilliseconds} 毫秒")
+        if (reading != null) {
+            append("\n读取与解析 ${(elapsed - reading).inWholeMilliseconds} 毫秒")
+            val start = weeksStarted
+            val finish = weeksFinished
+            if (start != null) {
+                append("\n分周前准备 ${(start - reading).inWholeMilliseconds} 毫秒")
+                append(" · 分周读取 ${((finish ?: elapsed) - start).inWholeMilliseconds} 毫秒")
+                if (finish != null) append(" · 汇总与返回 ${(elapsed - finish).inWholeMilliseconds} 毫秒")
+            }
+        }
         if (slowest != null) append("\n最慢请求：$slowest")
     }
     return describeSchedule(result, timing) + trace(lines, omitted) + pageInfo
