@@ -127,6 +127,12 @@ object LzuScheduleParser {
         val sorted = sessions.sortedWith(
             compareBy({ it.dayOfWeek }, { it.weeks.bits }, { it.teacher }, { it.location }, { it.startPeriod }),
         )
+        // 先还原各自的连排时段，重叠时保留这些边界，供同步匹配已有的个人修改。
+        val contiguous = mergePeriods(sorted, combineOverlaps = false)
+        return mergePeriods(contiguous, combineOverlaps = true)
+    }
+
+    private fun mergePeriods(sorted: List<NormalizedSession>, combineOverlaps: Boolean): List<NormalizedSession> {
         val out = mutableListOf<NormalizedSession>()
         for (s in sorted) {
             val last = out.lastOrNull()
@@ -135,9 +141,12 @@ object LzuScheduleParser {
                 last.weeks == s.weeks &&
                 last.teacher == s.teacher &&
                 last.location == s.location &&
-                s.startPeriod <= last.endPeriod + 1
+                (s.startPeriod == last.endPeriod + 1 || combineOverlaps && s.startPeriod <= last.endPeriod)
             if (continues) {
-                out[out.lastIndex] = last.copy(endPeriod = maxOf(last.endPeriod, s.endPeriod))
+                val original = if (combineOverlaps) {
+                    last.originalPeriods.ifEmpty { listOf(last.startPeriod..last.endPeriod) } + listOf(s.startPeriod..s.endPeriod)
+                } else emptyList()
+                out[out.lastIndex] = last.copy(endPeriod = maxOf(last.endPeriod, s.endPeriod), originalPeriods = original)
             } else {
                 out += s
             }

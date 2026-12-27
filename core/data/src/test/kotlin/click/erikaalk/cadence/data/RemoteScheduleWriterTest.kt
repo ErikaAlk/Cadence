@@ -100,6 +100,34 @@ class RemoteScheduleWriterTest {
 
     private suspend fun override(id: String) = db.overrides().bySession(id)?.toModel()
 
+    @Test
+    fun `其他教室的独立修改不会拆开已经合并的课程`() = runTest {
+        val full = monday.copy(sourceSessionId = null, startPeriod = 1)
+        val other = full.copy(startPeriod = 2, endPeriod = 2, location = "B201")
+        sync(full, other)
+        val id = db.sessions().getAll().single { it.startPeriod == 2 }.id
+        repo.setOverride(SessionOverride(id, location = "A101"))
+        val merged = remote(full.copy(originalPeriods = listOf(1..4, 2..2)), other)
+        assertEquals(SyncOutcome.NoChanges, writer.commit(merged))
+        assertEquals("A101", override(id)?.location)
+    }
+
+    @Test
+    fun `合并重叠课程时保留单独修改过的分段且清除覆盖后正常合并`() = runTest {
+        val full = monday.copy(sourceSessionId = null, startPeriod = 1)
+        val second = full.copy(startPeriod = 2, endPeriod = 2)
+        sync(full, second)
+        val id = db.sessions().getAll().single { it.startPeriod == 2 }.id
+        repo.setOverride(SessionOverride(id, location = "A101"))
+        val merged = remote(full.copy(originalPeriods = listOf(1..4, 2..2)))
+        assertEquals(SyncOutcome.NoChanges, writer.commit(merged))
+        assertEquals(overriddenAt503(id), override(id))
+        assertEquals(2, db.sessions().getAll().size)
+        repo.clearOverride(id)
+        assertEquals(true, writer.commit(merged) is SyncOutcome.Applied)
+        assertEquals(1, db.sessions().getAll().single().startPeriod)
+    }
+
     /** 课表上挂着的冲突，和界面上看到的是同一份：从库里推出来。 */
     private suspend fun pending() = OverrideConflicts.pending(repo.currentSchedule().sessions)
 

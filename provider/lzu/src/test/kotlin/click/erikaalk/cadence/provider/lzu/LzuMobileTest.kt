@@ -174,6 +174,7 @@ class LzuMobileTest {
         assertIs<ProviderResult.Success<Unit>>(semester.append(rows))
         val session = semester.finish().value.courses.single().sessions.single()
         assertEquals(1..4, session.startPeriod..session.endPeriod)
+        assertEquals(listOf(1..3, 2..4), session.originalPeriods)
         assertEquals(WeekSet.parse("1,3"), session.weeks)
     }
 

@@ -44,4 +44,6 @@ data class NormalizedSession(
     val teacher: String? = null,
     val location: String? = null,
     val note: String? = null,
+    /** 合并重叠排课前的独立时段，供同步保留用户单独修改过的节次。 */
+    val originalPeriods: List<IntRange> = emptyList(),
 )

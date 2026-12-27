@@ -95,7 +95,11 @@ data class ScheduleDiff(
  */
 object DiffEngine {
 
-    fun diff(local: List<CourseWithSessions>, remote: NormalizedSchedule): ScheduleDiff {
+    fun diff(
+        local: List<CourseWithSessions>,
+        remote: NormalizedSchedule,
+        overriddenSessionIds: Set<String> = emptySet(),
+    ): ScheduleDiff {
         val sourceId = remote.sourceId
         val localOfSource = local.filter { it.course.sourceId == sourceId }
 
@@ -113,7 +117,7 @@ object DiffEngine {
                 added += rc
                 continue
             }
-            val d = diffCourse(match, rc)
+            val d = diffCourse(match, rc.preserveOverriddenPeriods(match, overriddenSessionIds))
             if (d.hasChanges) changed += d else {
                 unchanged++
                 if (d.courseIdChanged || d.sessionIdsChanged.isNotEmpty()) identityUpdates += d
@@ -190,6 +194,26 @@ object DiffEngine {
         matchBy({ it.course.sourceCourseId?.takeIf(String::isNotBlank) }, { it.sourceCourseId?.takeIf(String::isNotBlank) })
         matchBy({ it.course.officialName.trim() }, { it.officialName.trim() })
         return matches
+    }
+
+    private fun NormalizedCourse.preserveOverriddenPeriods(
+        local: CourseWithSessions,
+        overriddenIds: Set<String>,
+    ): NormalizedCourse {
+        if (overriddenIds.isEmpty() || sessions.none { it.originalPeriods.isNotEmpty() }) return this
+        val intact = sessions.mapTo(hashSetOf()) { it.key() }
+        val edited = local.sessions.filter { it.id in overriddenIds && it.key() !in intact }
+        if (edited.isEmpty()) return this
+        return copy(sessions = sessions.flatMap { remote ->
+            val split = remote.originalPeriods.isNotEmpty() && edited.any { old ->
+                old.dayOfWeek == remote.dayOfWeek && (old.weeks intersect remote.weeks).isNotEmpty &&
+                    (old.startPeriod != remote.startPeriod || old.endPeriod != remote.endPeriod) &&
+                    (old.startPeriod..old.endPeriod) in remote.originalPeriods
+            }
+            if (split) remote.originalPeriods.map { range ->
+                remote.copy(startPeriod = range.first, endPeriod = range.last, originalPeriods = emptyList())
+            } else listOf(remote)
+        })
     }
 
     private fun diffCourse(local: CourseWithSessions, remote: NormalizedCourse): CourseDiff {
