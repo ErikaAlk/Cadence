@@ -33,6 +33,23 @@ sealed interface SubPage {
     /** 一个教务来源的登录与同步。 */
     class Source(val sourceId: String) : SubPage {
         internal var result by mutableStateOf<SyncOutcome?>(null)
+        internal var diagnostic by mutableStateOf<Diagnostic?>(null)
+            private set
+
+        internal class Diagnostic(scope: CoroutineScope, read: suspend ((String) -> Unit) -> String) {
+            var text by mutableStateOf("正在等待诊断…")
+                private set
+            val job = scope.launch { text = read { text = it } }
+        }
+
+        internal fun startDiagnostic(scope: CoroutineScope, read: suspend ((String) -> Unit) -> String) {
+            if (diagnostic == null) diagnostic = Diagnostic(scope, read)
+        }
+
+        internal fun dismissDiagnostic() {
+            diagnostic?.job?.cancel()
+            diagnostic = null
+        }
     }
     data class CardTransactions(val sourceId: String) : SubPage
     data object Reminders : SubPage

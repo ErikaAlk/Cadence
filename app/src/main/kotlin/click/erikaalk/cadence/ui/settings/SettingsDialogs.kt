@@ -66,7 +66,6 @@ import click.erikaalk.coloroskit.components.LocalCoBottomSheetClose
 import click.erikaalk.coloroskit.tokens.CoTokens
 import java.io.File
 import java.time.LocalDate
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -272,17 +271,7 @@ private val WEEK_PICKER_WIDTH = 120.dp
  * 展示课程和请求轨迹。调试包仅在本次诊断收到网页时保存私有副本。
  */
 @Composable
-fun DiagnosticsDialog(sourceId: String, onDismiss: () -> Unit) {
-    val context = LocalContext.current
-    val graph = context.graph
-    var report by remember(sourceId) { mutableStateOf("正在等待诊断…") }
-
-    LaunchedEffect(sourceId) {
-        report = withContext(Dispatchers.IO) {
-            buildReport(graph, context.filesDir, sourceId) { report = it }
-        }
-    }
-
+fun DiagnosticsDialog(report: String, onDismiss: () -> Unit) {
     CoAlertDialog(
         onDismissRequest = onDismiss,
         title = "解析诊断",
@@ -302,7 +291,7 @@ fun DiagnosticsDialog(sourceId: String, onDismiss: () -> Unit) {
 /** 对话框是"打断一下"的尺寸，报告再长也自己滚，不顶满屏幕。 */
 private val REPORT_MAX_HEIGHT = 360.dp
 
-private suspend fun buildReport(
+internal suspend fun buildReport(
     graph: CadenceGraph,
     filesDir: File,
     sourceId: String,

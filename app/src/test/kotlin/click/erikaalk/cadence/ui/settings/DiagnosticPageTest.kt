@@ -13,8 +13,41 @@ import click.erikaalk.cadence.model.WeekSet
 import java.time.DayOfWeek
 import click.erikaalk.cadence.provider.ProviderResult
 import click.erikaalk.cadence.provider.ProviderError
+import click.erikaalk.cadence.NavigationViewModel
+import click.erikaalk.cadence.ui.SubPage
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.runBlocking
 
 class DiagnosticPageTest {
+    @Test fun `教务页面重新读取导航状态时保留同一份诊断且关闭时取消任务`() = runBlocking {
+        val navigation = NavigationViewModel()
+        val source = SubPage.Source("school")
+        navigation.page.value = source
+        val started = CompletableDeferred<Unit>()
+        val stopped = CompletableDeferred<Unit>()
+        source.startDiagnostic(this) { progress ->
+            progress("正在读取课表…")
+            started.complete(Unit)
+            try {
+                kotlinx.coroutines.awaitCancellation()
+            } finally {
+                stopped.complete(Unit)
+            }
+        }
+        started.await()
+        val retained = navigation.page.value as SubPage.Source
+        assertEquals("正在读取课表…", retained.diagnostic?.text)
+        retained.dismissDiagnostic()
+        stopped.await()
+        assertEquals(null, source.diagnostic)
+        val report = describeSchedule(ProviderResult.Failure(ProviderError.AuthExpired))
+        retained.startDiagnostic(this) { report }
+        kotlinx.coroutines.yield()
+        assertEquals(report, (navigation.page.value as SubPage.Source).diagnostic?.text)
+        retained.dismissDiagnostic()
+        assertEquals(null, source.diagnostic)
+    }
+
     @Test fun `报告中的星期单节课和单双周与变更明细一致`() {
         val session = NormalizedSession(null, DayOfWeek.SUNDAY, 3, 3, WeekSet.even(2, 16), location = "教学楼")
         val course = NormalizedCourse(null, "大学物理", listOf(session))

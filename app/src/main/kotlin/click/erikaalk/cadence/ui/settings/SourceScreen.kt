@@ -21,6 +21,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.compose.viewModel
+import click.erikaalk.cadence.NavigationViewModel
 import click.erikaalk.cadence.data.CadenceSettings
 import click.erikaalk.cadence.data.ScheduleProgress
 import click.erikaalk.cadence.data.SyncOutcome
@@ -70,7 +73,7 @@ fun SourceScreen(page: SubPage.Source, onBack: () -> Unit) {
     val running by graph.sync.running.collectAsStateWithLifecycle()
     val syncing = sourceId in running
     var confirmLogout by remember { mutableStateOf(false) }
-    var showDiagnostics by remember { mutableStateOf(false) }
+    val diagnosticScope = viewModel<NavigationViewModel>().viewModelScope
     var showConflicts by remember { mutableStateOf(false) }
     // 这个来源的课上、教务改了覆盖过的值的那几处。同步结果的 Snackbar 一闪就没，这一行一直挂到拿完主意
     val conflicts = remember(schedule, sourceId) {
@@ -168,7 +171,12 @@ fun SourceScreen(page: SubPage.Source, onBack: () -> Unit) {
                     })
                 }
                 row { p ->
-                    CoListItem("解析诊断", p, trailing = CoTrailing.Arrow, enabled = connected && !syncing, onClick = { showDiagnostics = true })
+                    CoListItem("解析诊断", p, trailing = CoTrailing.Arrow, enabled = connected && !syncing, onClick = {
+                        val filesDir = context.filesDir
+                        page.startDiagnostic(diagnosticScope) { progress ->
+                            withContext(Dispatchers.IO) { buildReport(graph, filesDir, sourceId, progress) }
+                        }
+                    })
                 }
             }
 
@@ -204,8 +212,8 @@ fun SourceScreen(page: SubPage.Source, onBack: () -> Unit) {
             ),
         )
     }
-    if (showDiagnostics) {
-        DiagnosticsDialog(sourceId, onDismiss = { showDiagnostics = false })
+    page.diagnostic?.let { diagnostic ->
+        DiagnosticsDialog(diagnostic.text, onDismiss = page::dismissDiagnostic)
     }
     if (showConflicts) {
         OverrideConflictSheet(conflicts, onDismiss = { showConflicts = false })
