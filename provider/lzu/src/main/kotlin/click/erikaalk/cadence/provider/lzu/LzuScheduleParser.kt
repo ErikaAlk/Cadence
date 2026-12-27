@@ -177,7 +177,9 @@ object LzuScheduleParser {
         var endPeriod = sorted.first().endPeriod
         for (index in 1 until sorted.size) {
             val session = sorted[index]
-            if (session.startPeriod > endPeriod + 1) {
+            if (session.startPeriod > endPeriod + 1 ||
+                session.startPeriod == endPeriod + 1 && endPeriod in LzuPeriods.longBreaksAfter
+            ) {
                 if (index - start > 1) blocks += sorted.subList(start, index).toList()
                 start = index
             }

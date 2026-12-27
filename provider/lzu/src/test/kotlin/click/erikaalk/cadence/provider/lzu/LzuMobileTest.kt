@@ -310,6 +310,12 @@ class LzuMobileTest {
             )
         val separate = LzuScheduleParser.normalizeSessions((1..12).map { lesson(it, it) })
         assertEquals(listOf(1..4, 5..8, 9..12), separate.map { it.startPeriod..it.endPeriod })
+        val independent = LzuScheduleParser.normalizeSessions(listOf(
+            lesson(3, 4), lesson(4, 4, WeekSet.of(2)), lesson(5, 8), lesson(9, 10),
+        ))
+        val morning = independent.single { it.startPeriod == 3 }
+        assertEquals(listOf(3, 4), morning.beforeWeekMerge.map { it.startPeriod })
+        assertTrue(independent.filter { it.startPeriod >= 5 }.all { it.beforeWeekMerge.isEmpty() })
         val crossing = LzuScheduleParser.normalizeSessions(listOf(
             lesson(3, 4), lesson(4, 5, WeekSet.of(2)), lesson(5, 6),
         ))
