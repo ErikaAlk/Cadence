@@ -29,6 +29,18 @@ class CourseColorContrastTest {
     }
 
     @Test
+    fun `选择器勾选旧编号当前显示的颜色`() {
+        for ((_, colors) in palettes) {
+            for (index in listOf(Int.MIN_VALUE, -1, 0, colors.paletteSize, Int.MAX_VALUE)) {
+                val selected = colors.swatchIndex(index)
+                assertTrue(selected in 0 until colors.paletteSize)
+                assertEquals(colors.courseColor(index), colors.courseColor(selected))
+                assertEquals(colors.courseName(index), colors.courseName(selected))
+            }
+        }
+    }
+
+    @Test
     fun `界面的中性色和主题色全部来自设计库`() {
         val c = CoTokens.Color
         val t = CadenceThemeColor
