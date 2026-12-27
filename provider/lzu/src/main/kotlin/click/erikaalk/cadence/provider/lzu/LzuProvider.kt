@@ -309,6 +309,7 @@ private fun timetableTargets(text: String, baseUrl: String, unescape: Boolean = 
     val base = baseUrl.toHttpUrlOrNull() ?: return emptyList()
     return TIMETABLE_RE.findAll(text)
         .map { if (unescape) Parser.unescapeEntities(it.groupValues[1], true) else it.groupValues[1] }
+        .filterNot { "\${" in it }
         .mapNotNull { base.resolve(it)?.toString() }
         .distinct()
         .toList()
@@ -323,5 +324,5 @@ private fun String.academicRequestUrl(): String? {
 }
 
 // 只从页面开头或分隔符后尝试匹配，避免在长脚本中逐字符重复扫描其余内容。
-private val TIMETABLE_TARGET = Regex("""showTimetable\.do(?:;[^"'\s<>()/?#]*)?\?""")
-private val TIMETABLE_RE = Regex("""(?:^|["'\s<>()])([^"'\s<>()=?#]*$TIMETABLE_TARGET[^"'\s<>()]+)""")
+private val TIMETABLE_TARGET = Regex("""showTimetable\.do(?:;[^"'`\s<>()/?#]*)?\?""")
+private val TIMETABLE_RE = Regex("""(?:^|["'`\s<>()])([^"'`\s<>()=?#]*$TIMETABLE_TARGET[^"'`\s<>()]+)""")

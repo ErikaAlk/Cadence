@@ -196,6 +196,19 @@ class TimetableUrlsTest {
     }
 
     @Test
+    fun `读取反引号中的静态课表地址并跳过尚未填入参数的模板`() {
+        val path = LzuEndpoints.TIMETABLE_PATH
+        val html = """
+            <script>open(`$path?id=${'$'}{id}`); open(`$path?id=2&amp;termid=1`)</script>
+            <button onclick="open(`$path?id=3`)">个人课表</button>
+        """
+        assertEquals(
+            listOf(LzuEndpoints.BASE + path + "?id=2&termid=1", LzuEndpoints.BASE + path + "?id=3"),
+            timetableUrlsIn(Jsoup.parse(html, base)),
+        )
+    }
+
+    @Test
     fun `HTML 实体的参数分隔符要还原`() {
         val html = """<a href="showTimetable.do?id=1&amp;yearid=46">课表</a>"""
         assertTrue(timetableUrlsIn(Jsoup.parse(html, base)).single().endsWith("showTimetable.do?id=1&yearid=46"))
