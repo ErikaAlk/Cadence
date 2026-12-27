@@ -83,10 +83,12 @@ class DeviceAcceptanceTest {
                 store.saveLogin(id, session, id to UUID.randomUUID().toString())
             }
             assertEquals(listOf(true, true), observed)
+            assertEquals(null, store.webLoginSession(id))
             val web = ProviderSession(mapOf("session" to UUID.randomUUID().toString()))
             store.saveLogin(id, web)
             assertTrue(!prefs.contains("credentials_$id"))
             assertTrue(store.load(id) == web)
+            assertEquals(web, store.webLoginSession(id))
         } finally {
             prefs.unregisterOnSharedPreferenceChangeListener(listener)
             store.clear(id)

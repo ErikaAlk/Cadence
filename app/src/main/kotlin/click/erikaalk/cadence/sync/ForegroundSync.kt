@@ -75,7 +75,7 @@ object ForegroundSync {
             if (graph.settings.current().keepAliveEnabled) {
                 for (source in graph.repository.currentSources()) {
                     if (source.authState == AuthState.CONNECTED) {
-                        graph.authStore.load(source.id)?.let { KeepAlive.register(it) }
+                        graph.authStore.webLoginSession(source.id)?.let { KeepAlive.register(it) }
                     }
                 }
             }

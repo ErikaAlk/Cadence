@@ -93,7 +93,7 @@ fun SourceScreen(page: SubPage.Source, onBack: () -> Unit) {
     ) {
         val provider = graph.registry[source.providerId]
         value = provider?.account != null && withContext(Dispatchers.IO) {
-            val saved = graph.authStore.load(source.id)
+            val saved = graph.authStore.webLoginSession(source.id)
             saved == null || provider.auth.extractSession(saved.cookies) == null
         }
     }

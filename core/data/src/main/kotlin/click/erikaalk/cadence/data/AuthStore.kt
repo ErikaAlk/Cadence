@@ -118,6 +118,10 @@ class AuthStore(context: Context) {
 
     fun hasSession(sourceId: String): Boolean = load(sourceId) != null
 
+    /** 账号密码登录无需网页保活，跳过移动端会话解密。 */
+    fun webLoginSession(sourceId: String): ProviderSession? =
+        if (prefs.contains(credentialsKey(sourceId))) null else load(sourceId)
+
     // ── 任意密文（目前只有 WebDAV 应用密码）────────────────
 
     fun putSecret(key: String, value: String) {
