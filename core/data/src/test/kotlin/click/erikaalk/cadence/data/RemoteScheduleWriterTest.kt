@@ -454,6 +454,27 @@ class RemoteScheduleWriterTest {
     }
 
     @Test
+    fun `连排课只改变返回顺序时不查询个人修改且保留重复次数`() = runTest {
+        val first = monday.copy(originalPeriods = listOf(3..3, 4..4))
+        val second = first.copy(dayOfWeek = DayOfWeek.FRIDAY)
+        writer.commit(remote(first, first, second))
+        val local = repo.coursesWithSessions("school")
+        val stored = local.single().sessions
+        assertEquals(3, stored.size)
+        var queries = 0
+        suspend fun compare(vararg sessions: NormalizedSession) = DiffEngine.diffWithOverrides(local, remote(*sessions)) {
+            queries++
+            db.overrides().bySource("school").mapTo(hashSetOf()) { it.sessionId }
+        }
+        val reordered = if (stored.first().dayOfWeek == first.dayOfWeek) listOf(second, first, first)
+            else listOf(first, first, second)
+        assertEquals(false, compare(*reordered.toTypedArray()).hasChanges)
+        assertEquals(0, queries)
+        assertEquals(true, compare(first, second, second).hasChanges)
+        assertEquals(1, queries)
+    }
+
+    @Test
     fun `原样同步跳过个人修改查询且多门连排变化只查询一次`() = runTest {
         val slot = monday.copy(originalPeriods = listOf(3..3, 4..4))
         fun schedule(session: NormalizedSession) = remote().copy(courses = (1..3).map {

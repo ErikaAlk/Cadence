@@ -239,11 +239,27 @@ object DiffEngine {
         if (course.sourceCourseId != remote.sourceCourseId || course.officialName != remote.officialName ||
             sessions.size != remote.sessions.size
         ) return false
-        return sessions.indices.all { i ->
+        val firstDifference = sessions.indices.firstOrNull { i ->
             val old = sessions[i]
             val incoming = remote.sessions[i]
-            old.sourceSessionId == incoming.sourceSessionId && old.key() == incoming.key()
+            old.sourceSessionId != incoming.sourceSessionId || old.key() != incoming.key()
+        } ?: return true
+        if (firstDifference == sessions.lastIndex) return false
+
+        // 学校返回的顺序可能与数据库不同。只核对剩余排课，重复项逐次抵消。
+        val counts = hashMapOf<Pair<String?, SessionKey>, Int>()
+        for (i in firstDifference until sessions.size) {
+            val old = sessions[i]
+            val key = old.sourceSessionId to old.key()
+            counts[key] = (counts[key] ?: 0) + 1
         }
+        for (i in firstDifference until remote.sessions.size) {
+            val incoming = remote.sessions[i]
+            val key = incoming.sourceSessionId to incoming.key()
+            val count = counts[key] ?: return false
+            if (count == 1) counts.remove(key) else counts[key] = count - 1
+        }
+        return counts.isEmpty()
     }
 
     /** 先给整张课表保留课程编号，再处理同名课。每组内用原始排课区分班次。 */
