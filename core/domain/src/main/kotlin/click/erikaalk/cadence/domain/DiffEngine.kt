@@ -298,7 +298,9 @@ object DiffEngine {
             val group = remote.beforeWeekMerge
             when {
                 group !in restore -> listOf(remote)
-                restored.add(group) -> restoreWeekRanges(group, matching)
+                restored.add(group) -> group.groupBy { it.startPeriod to it.endPeriod }.values.flatMap { slot ->
+                    restoreWeekRanges(slot, matching)
+                }
                 else -> emptyList()
             }
         }
@@ -319,9 +321,9 @@ object DiffEngine {
         group: List<NormalizedSession>,
         matching: Map<NormalizedSession, List<WeekSet>>,
     ): List<NormalizedSession> {
-        val first = group.first()
-        if (group.any { it.startPeriod != first.startPeriod || it.endPeriod != first.endPeriod }) return group
+        if (group.size < 2) return group
         val ranges = group.flatMap { matching[it].orEmpty() }.distinct()
+        if (ranges.isEmpty()) return group
         val overlappingEdits = ranges.sumOf { it.count } > ranges.fold(WeekSet.EMPTY) { all, weeks -> all + weeks }.count
         val parts = group.toMutableList()
         for (weeks in ranges) {
