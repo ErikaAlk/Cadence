@@ -85,6 +85,14 @@ class LzuScheduleParserTest {
         )) assertTrue(LzuScheduleParser.parse(html) is LzuScheduleParser.Outcome.NotASchedule)
     }
 
+    @Test fun `中文节次保留完整编号和连排范围`() {
+        for ((label, periods) in listOf("一、二节" to 1..2, "第十一节" to 11..11, "第十一至十二节" to 11..12)) {
+            val course = parsed(gridHtml.replace("第3-4节", label)).single { it.officialName == "工程制图" }
+            val session = course.sessions.single()
+            assertEquals(label, periods, session.startPeriod..session.endPeriod)
+        }
+    }
+
     private val gridHtml = page(
         """
         <table border="1">

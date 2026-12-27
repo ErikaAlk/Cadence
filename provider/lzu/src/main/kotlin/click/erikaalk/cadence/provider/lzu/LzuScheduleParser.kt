@@ -295,22 +295,14 @@ object LzuScheduleParser {
         // 「中午1节」「中午2节」在兰大作息里没有对应编号，交给上层跳过
         if (t.contains("中午")) return null
 
-        PERIOD_RANGE.find(t)?.let { m ->
-            val a = m.groupValues[1].toIntOrNull()
-            val b = m.groupValues[2].toIntOrNull()
-            if (a != null && b != null && a in 1..MAX_PERIOD && b in 1..MAX_PERIOD) {
-                return minOf(a, b)..maxOf(a, b)
-            }
-        }
         val explicit = PERIOD_TOKEN.findAll(t)
-            .mapNotNull { it.groupValues[1].toIntOrNull() ?: CN_DIGITS[it.groupValues[1]] }
-            .filter { it in 1..MAX_PERIOD }
+            .map { it.groupValues[1].toIntOrNull() ?: CN_DIGITS[it.groupValues[1]] ?: 0 }
             .toList()
         if (explicit.isNotEmpty()) return explicit.min()..explicit.max()
 
         val nums = NUMBER.findAll(t).mapNotNull { it.value.toIntOrNull() }
         val fromCn = CN_PERIOD.findAll(t).mapNotNull { CN_DIGITS[it.value] }
-        val all = (nums + fromCn).filter { it in 1..MAX_PERIOD }.toList()
+        val all = (nums + fromCn).toList()
         if (all.isEmpty()) return null
         return all.min()..all.max()
     }
@@ -454,7 +446,6 @@ object LzuScheduleParser {
     }
 
     private const val MIN_DAY_COLUMNS = 5
-    private const val MAX_PERIOD = 20
     private const val MAX_TEACHERS = 8
     private const val MAX_NAME_LENGTH = 6
     private const val DEFAULT_TOTAL_WEEKS = 16
@@ -468,11 +459,11 @@ object LzuScheduleParser {
     // 「1,3,5周」共用一个标记，只有完整周次之后才开始下一组。
     private val WEEK_SEPARATOR = Regex("""(?<=[周单双）)])\s*[,，、;；]\s*(?=第?\s*\d)""")
     private val CLOCK = Regex("\\d{1,2}\\s*[:：]\\s*\\d{2}")
-    private val PERIOD_RANGE = Regex("(\\d+)\\s*[-–~]\\s*(\\d+)\\s*节")
-    private val PERIOD_TOKEN = Regex("第?([一二三四五六七八九十]|\\d{1,2})\\s*节")
+    private const val CHINESE_PERIOD = "[一二三四五六七八九十]+"
+    private val PERIOD_TOKEN = Regex("""第?($CHINESE_PERIOD|\d+)\s*(?=节|[-–~至、,，]\s*第?(?:$CHINESE_PERIOD|\d+)\s*节)""")
     private val WEEK_TOKEN = Regex("\\d+\\s*[-–~至]\\s*\\d+|\\d+")
     private val NOISE = Regex("^\\S{0,6}学时$")
-    private val CN_PERIOD = Regex("[一二三四五六七八九十]")
+    private val CN_PERIOD = Regex(CHINESE_PERIOD)
     private val PAREN_GROUP = Regex("[（(][^）)]*[）)]")
     // 不要往里加「体育」这种既是地点又是课名的词：「体育选修」会被当成教室，
     // 同格的第二门课就永远拆不出来了。
@@ -482,6 +473,7 @@ object LzuScheduleParser {
     private val CN_DIGITS = mapOf(
         "一" to 1, "二" to 2, "三" to 3, "四" to 4, "五" to 5,
         "六" to 6, "七" to 7, "八" to 8, "九" to 9, "十" to 10,
+        "十一" to 11, "十二" to 12,
     )
 
     private val CN_DAYS = mapOf(
