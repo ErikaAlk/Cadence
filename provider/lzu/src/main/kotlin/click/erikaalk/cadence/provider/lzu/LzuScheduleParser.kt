@@ -356,11 +356,16 @@ object LzuScheduleParser {
      * 否则「第一节」这种行首标题会被当成周一，整张表就错位了。
      */
     private fun dayOf(text: String): DayOfWeek? {
-        val t = text.trim().replace(NBSP, ' ').replace(" ", "")
+        val t = text.filterNot(Char::isWhitespace)
         if (t.isEmpty() || t.length > 10) return null
-        val stripped = t.removePrefix("星期").removePrefix("礼拜").removePrefix("周")
-        if (stripped.length == 1) CN_DAYS[stripped]?.let { return it }
-        return EN_DAYS[t.removeSuffix(".").uppercase(Locale.ROOT)]
+        if (t.length == 1) return CN_DAYS[t]
+        val stripped = when {
+            t.startsWith("星期") || t.startsWith("礼拜") -> t.drop(2)
+            t.startsWith("周") -> t.drop(1)
+            else -> return EN_DAYS[t.removeSuffix(".").uppercase(Locale.ROOT)]
+        }
+        val day = stripped.singleOrNull() ?: return null
+        return CN_DAYS[stripped] ?: day.digitToIntOrNull()?.takeIf { it in 1..7 }?.let(DayOfWeek::of)
     }
 
     // ── 还原网格 ────────────────────────────────────────────

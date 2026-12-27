@@ -99,6 +99,15 @@ class LzuScheduleParserTest {
         assertEquals(parsed(gridHtml), parsed(gridHtml.replaceFirst("<body>", "<body>$calendar")))
     }
 
+    @Test fun `星期表头允许全角空格和带前缀的数字并拒绝重复前缀`() {
+        for (label in listOf("星　期　一", "周　１", "星期1", "礼拜 １")) {
+            assertEquals(label, parsed(gridHtml), parsed(gridHtml.replace("星期一", label)))
+        }
+        for (label in listOf("1", "星期周一", "礼拜周一", "周８", "星期１节")) {
+            assertTrue(label, LzuScheduleParser.parse(gridHtml.replace("星期一", label)) is LzuScheduleParser.Outcome.NotASchedule)
+        }
+    }
+
     @Test fun `英文星期支持完整名称和缩写并排除相同开头的无关词语`() {
         val chinese = listOf("星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日")
         fun headers(names: List<String>) = chinese.zip(names).fold(gridHtml) { html, (day, label) ->
