@@ -111,6 +111,8 @@ class ScheduleRepository(
 
     suspend fun currentSources(): List<ScheduleSource> = db.sources().getAll().map { it.toModel() }
 
+    suspend fun sourceIds(): Set<String> = db.sources().ids().toSet()
+
     suspend fun source(id: String): ScheduleSource? = db.sources().byId(id)?.toModel()
 
     suspend fun upsertSource(source: ScheduleSource) = db.sources().upsert(source.toEntity())

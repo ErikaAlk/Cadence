@@ -184,6 +184,9 @@ interface SourceDao {
     @Query("SELECT * FROM source")
     suspend fun getAll(): List<SourceEntity>
 
+    @Query("SELECT id FROM source")
+    suspend fun ids(): List<String>
+
     @Query("SELECT * FROM source WHERE id = :id")
     suspend fun byId(id: String): SourceEntity?
 

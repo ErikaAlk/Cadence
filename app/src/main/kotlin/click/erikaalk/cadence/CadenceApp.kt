@@ -150,7 +150,7 @@ class CadenceGraph(private val app: Application) {
      */
     private suspend fun initializeSchedule(): Boolean {
         // 已有来源的登录状态由数据库维护，只有首次创建时才需要读取本机会话。
-        val existing = repository.currentSources().mapTo(mutableSetOf()) { it.id }
+        val existing = repository.sourceIds()
         registry.all.forEach { provider ->
             val id = provider.metadata.providerId
             if (id in existing) return@forEach
