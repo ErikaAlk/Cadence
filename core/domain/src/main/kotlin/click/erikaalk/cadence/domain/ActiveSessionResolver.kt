@@ -77,7 +77,9 @@ data class PartnerCover(
 fun partnerCover(mine: List<WeekGridEntry>, theirs: List<PartnerGridEntry>): List<PartnerCover> {
     fun clash(t: PartnerGridEntry, m: WeekGridEntry) =
         t.startPeriod <= m.session.endPeriod && m.session.startPeriod <= t.endPeriod
-    return theirs.map { t -> PartnerCover(t, mine.filter { clash(t, it) }) }
+    if (theirs.isEmpty()) return emptyList()
+    val ordered = mine.sortedByDescending { it.activeThisWeek }
+    return theirs.map { t -> PartnerCover(t, ordered.filter { clash(t, it) }) }
 }
 
 /**
