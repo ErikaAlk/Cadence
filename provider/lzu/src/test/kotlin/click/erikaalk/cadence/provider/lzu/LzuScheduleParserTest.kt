@@ -93,6 +93,13 @@ class LzuScheduleParserTest {
         }
     }
 
+    @Test fun `带学分的周易课名不参与周次计算`() {
+        val html = gridHtml.replace("高等数学（同济版）A（2）", "&lt;&lt;周易&gt;&gt;;2")
+        val session = parsed(html).single { it.officialName == "周易" }.sessions.single()
+        assertEquals("李四", session.teacher)
+        assertEquals(WeekSet.range(1, 16), session.weeks)
+    }
+
     private val gridHtml = page(
         """
         <table border="1">

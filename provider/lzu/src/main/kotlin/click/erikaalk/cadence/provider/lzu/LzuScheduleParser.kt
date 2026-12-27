@@ -354,6 +354,12 @@ object LzuScheduleParser {
         }
 
         for (line in lines) {
+            // 带书名号的课程标题可能同时含有“周”和学分数字。
+            if (COURSE_TITLE.matches(line)) {
+                flush()
+                name = line
+                continue
+            }
             // 「讲课学时」这类是学时类型，既不是课名也不是教师。不滤掉的话：
             // 它会被当成同格下一门课的课名，真正的第二门课就跟着错位了。
             if (isNoise(line)) continue
@@ -456,6 +462,7 @@ object LzuScheduleParser {
     private val HR = Regex("(?i)<hr\\s*/?>")
     private val BLOCK_END = Regex("(?i)</(p|div|li)>")
     private val NUMBER = Regex("\\d+")
+    private val COURSE_TITLE = Regex("""(?:<<.+>>|《.+》|〈.+〉)\s*(?:[;；].*)?""")
     // 「1,3,5周」共用一个标记，只有完整周次之后才开始下一组。
     private val WEEK_SEPARATOR = Regex("""(?<=[周单双）)])\s*[,，、;；]\s*(?=第?\s*\d)""")
     private val CLOCK = Regex("\\d{1,2}\\s*[:：]\\s*\\d{2}")
