@@ -70,9 +70,12 @@ fun CourseDetailSheet(
     val colors = cadenceColors
 
     var editing by rememberSaveable(session.id) { mutableStateOf<EditTarget?>(null) }
-    var confirmDelete by remember(session.course) { mutableStateOf(false) }
-
     val course = session.course
+    val arrangements = remember(schedule, course.id, course.isManual) {
+        if (course.isManual) schedule.sessions.mapNotNull { it.session.takeIf { row -> row.courseId == course.id } }
+        else emptyList()
+    }
+    var confirmDelete by remember(course, arrangements) { mutableStateOf(false) }
     val periods = schedule.periodsFor(session)
     val start = periods.startOf(session.startPeriod)
     val end = periods.endOf(session.endPeriod)
@@ -242,7 +245,7 @@ fun CourseDetailSheet(
                 CoDialogButton("删除", CoDialogButtonRole.Danger) {
                     // 面板马上就关，它的作用域一取消，删到一半或者后处理没跑完。所以放在 App 级的作用域里
                     graph.scope.launch {
-                        if (graph.repository.deleteManualCourse(course)) graph.postCommit.onScheduleChanged()
+                        if (graph.repository.deleteManualCourse(course, arrangements)) graph.postCommit.onScheduleChanged()
                     }
                     onDismiss()
                 },

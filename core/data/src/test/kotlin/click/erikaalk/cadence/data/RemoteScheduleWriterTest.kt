@@ -1571,10 +1571,24 @@ class RemoteScheduleWriterTest {
     fun `手动删除入口不能删除教务课和对应的个人覆盖`() = runTest {
         val session = importWithOverride()
         val school = db.courses().getAll().single()
-        assertEquals(false, repo.deleteManualCourse(school.toModel()))
-        assertEquals(false, repo.deleteManualCourse(school.toModel().copy(sourceId = "manual")))
+        val sessions = repo.coursesWithSessions().single().sessions
+        assertEquals(false, repo.deleteManualCourse(school.toModel(), sessions))
+        assertEquals(false, repo.deleteManualCourse(school.toModel().copy(sourceId = "manual"), sessions))
         assertEquals(school, db.courses().byId(school.id))
         assertEquals(overriddenAt503(session), override(session))
+    }
+
+    @Test
+    fun `确认删除期间新增排课时旧详情不能连带删除新安排`() = runTest {
+        val draft = ManualSessionDraft(dayOfWeek = DayOfWeek.MONDAY, startPeriod = 3, endPeriod = 4, weeks = WeekSet.of(7))
+        repo.addManualCourse("自习", sessions = listOf(draft))
+        val original = repo.coursesWithSessions().single()
+        val row = db.sessions().getAll().single()
+        db.sessions().insert(listOf(row.copy(id = "next", startPeriod = 5, endPeriod = 6)))
+        assertEquals(false, repo.deleteManualCourse(original.course, original.sessions))
+        assertEquals(2, db.sessions().getAll().size)
+        val latest = repo.coursesWithSessions().single()
+        assertEquals(true, repo.deleteManualCourse(latest.course, latest.sessions.reversed()))
     }
 
     @Test
@@ -1583,16 +1597,17 @@ class RemoteScheduleWriterTest {
         val id = repo.addManualCourse("自习", sessions = listOf(draft))
         val original = checkNotNull(db.courses().byId(id))
         val sameTime = original.copy(note = "带书")
+        val sessions = repo.coursesWithSessions().single().sessions
         db.courses().update(sameTime)
-        assertEquals(false, repo.deleteManualCourse(original.toModel()))
+        assertEquals(false, repo.deleteManualCourse(original.toModel(), sessions))
         assertEquals(sameTime, db.courses().byId(id))
         val changed = sameTime.copy(updatedAt = original.updatedAt + 1000)
         db.courses().update(changed)
-        assertEquals(false, repo.deleteManualCourse(sameTime.toModel()))
+        assertEquals(false, repo.deleteManualCourse(sameTime.toModel(), sessions))
         assertEquals(changed, db.courses().byId(id))
-        assertEquals(true, repo.deleteManualCourse(changed.toModel()))
+        assertEquals(true, repo.deleteManualCourse(changed.toModel(), sessions))
         assertNull(db.sessions().byId(draft.id))
-        assertEquals(false, repo.deleteManualCourse(changed.toModel()))
+        assertEquals(false, repo.deleteManualCourse(changed.toModel(), sessions))
     }
 
     @Test
