@@ -194,7 +194,11 @@ class LzuProvider(
         val found = Followables(
             timetable = (personal + timetableUrlsIn(page.html, doc.baseUri())).sameSite(),
             menu = anchors
-                .filter { it.text().contains("课表") }
+                .filter { link ->
+                    "课表" in link.text() || "课表" in link.attr("title") ||
+                        "课表" in link.attr("aria-label") || "课表" in link.attr("alt") ||
+                        link.selectFirst("img[alt*=课表]") != null
+                }
                 .map { it.absUrl("href") }
                 .sameSite(),
             structure = doc.select("frame[src], iframe[src]")

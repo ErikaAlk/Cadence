@@ -80,6 +80,22 @@ class TimetableUrlsTest {
     }
 
     @Test
+    fun `课表菜单可由图片说明或无障碍名称标明`() {
+        for (element in listOf(
+            """<a href="/academic/term.do"><img alt="本学期课表"></a>""",
+            """<a href="/academic/term.do" aria-label="个人课表"></a>""",
+            """<a href="/academic/term.do" title="查看课表"></a>""",
+            """<map><area href="/academic/term.do" alt="本学期课表"></map>""",
+        )) {
+            val links = LzuProvider().ScheduleLinks()
+            val home = checkNotNull(links.next())
+            val html = """<a href="https://example.org/" title="课表"></a>$element"""
+            links.follow(LzuHttp.Page(home, html), org.jsoup.Jsoup.parse(html, home))
+            assertEquals("https://jwk.lzu.edu.cn/academic/term.do", links.next())
+        }
+    }
+
+    @Test
     fun `个人课表图片链接按页面声明的目录解析且不请求属性名开头的地址`() {
         val links = LzuProvider().ScheduleLinks()
         val home = checkNotNull(links.next())
