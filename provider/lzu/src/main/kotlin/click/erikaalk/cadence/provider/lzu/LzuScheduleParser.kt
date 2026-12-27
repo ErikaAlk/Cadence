@@ -413,7 +413,8 @@ object LzuScheduleParser {
             // 它会被当成同格下一门课的课名，真正的第二门课就跟着错位了。
             if (isNoise(line)) continue
             // 这一行能不能填进当前这门课还空着的位置
-            val fillsSlot = isWeeks(line) ||
+            val weekLine = isWeeks(line)
+            val fillsSlot = weekLine ||
                 name == null ||
                 (location == null && isLocation(line)) ||
                 (teacher == null && isTeacher(line))
@@ -421,7 +422,7 @@ object LzuScheduleParser {
             if (!fillsSlot && name != null && weeks != null) flush()
 
             when {
-                isWeeks(line) -> {
+                weekLine -> {
                     val parsed = parseWeeks(line)
                     if (parsed.isEmpty) return null
                     weeks = (weeks ?: WeekSet.EMPTY) + parsed
@@ -438,7 +439,7 @@ object LzuScheduleParser {
     }
 
     private fun isWeeks(line: String): Boolean =
-        (line.contains('周') && NUMBER.containsMatchIn(line)) ||
+        (WEEK_MARKER.containsMatchIn(line) && NUMBER.containsMatchIn(line)) ||
             line.contains("单周") || line.contains("双周")
 
     private fun isLocation(line: String): Boolean =
@@ -525,6 +526,7 @@ object LzuScheduleParser {
     private val PERIOD_TOKEN = Regex("""第?(?:$PERIOD_NUMBER)(?:\s*节?\s*[-–—－~～至、,，]\s*第?(?:$PERIOD_NUMBER))*\s*节""")
     private val PERIOD_RANGE = Regex("""($PERIOD_NUMBER)(?:\s*节?\s*[-–—－~～至]\s*第?($PERIOD_NUMBER))?""")
     private val WEEK_RANGE_SEPARATOR = Regex("""(?<=\d)\s*周?\s*[-–—－~～至]\s*第?\s*(?=\d)""")
+    private val WEEK_MARKER = Regex("""\d\s*周|[）)]\s*周|周次|周\s*[:：]?\s*第?\s*\d|全周""")
     private val WEEK_TOKEN = Regex("""\d+(?:-\d+)?""")
     private val WEEK_EXPRESSION = Regex("""[\d\s第周单双全至,，、;；–—－~～-]+""")
     private val NOISE = Regex("^\\S{0,6}学时$")

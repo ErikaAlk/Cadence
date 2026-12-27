@@ -116,6 +116,7 @@ class LzuScheduleParserTest {
             "1-5周 单周 6-10周 双周" to "1,3,5,6,8,10",
             "第2周 3-7周（单）" to "2,3,5,7",
             "单周 1-5周" to "1,3,5",
+            "1-5（单）周" to "1,3,5",
             "第2周、3-7周（单）" to "2,3,5,7",
             "1-4周(双), 5-7周全周" to "2,4,5,6,7",
         )) {
@@ -155,6 +156,15 @@ class LzuScheduleParserTest {
             val course = parsed(gridHtml.replace("第3-4节", label)).single { it.officialName == "工程制图" }
             val session = course.sessions.single()
             assertEquals(label, periods, session.startPeriod..session.endPeriod)
+        }
+    }
+
+    @Test fun `普通课名含周字和数字仍保留原名及周次`() {
+        for (title in listOf("周易（2）", "周期信号分析1", "牙周病学（2）")) {
+            val html = gridHtml.replace("高等数学（同济版）A（2）", title).replaceFirst("1-16周", "3-6周")
+            val session = parsed(html).single { it.officialName == title }.sessions.single()
+            assertEquals("李四", session.teacher)
+            assertEquals(WeekSet.range(3, 6), session.weeks)
         }
     }
 
