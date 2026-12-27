@@ -195,9 +195,6 @@ class LzuProvider(
         return found
     }
 
-    private fun List<String>.sameSite(): List<String> =
-        filter { it.toHttpUrlOrNull()?.isAcademicOrigin() == true }.distinct()
-
     /** 日志只留 path：query 里有学号之类的东西。 */
     private fun pathOf(url: String): String = url.toHttpUrlOrNull()?.encodedPath ?: "?"
 
@@ -226,6 +223,11 @@ internal fun timetableUrlsIn(html: String, baseUrl: String): List<String> {
         .distinct()
         .toList()
 }
+
+internal fun List<String>.sameSite(): List<String> = mapNotNull { address ->
+    val url = address.toHttpUrlOrNull()?.takeIf { it.isAcademicOrigin() } ?: return@mapNotNull null
+    if (url.fragment == null) url.toString() else url.newBuilder().fragment(null).build().toString()
+}.distinct()
 
 // 只从页面开头或分隔符后尝试匹配，避免在长脚本中逐字符重复扫描其余内容。
 private val TIMETABLE_RE = Regex("""(?:^|["'\s<>()])([^"'\s<>()]*showTimetable\.do\?[^"'\s<>()]+)""")

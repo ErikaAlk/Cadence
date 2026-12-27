@@ -39,6 +39,12 @@ class TimetableUrlsTest {
     }
 
     @Test
+    fun `同一页面不同锚点只请求一次且保留不同学期的参数`() {
+        val links = listOf("$base?term=1#a", "$base?term=1#b", "$base?term=2", "$base?term=2#c", "https://example.org/")
+        assertEquals(listOf("$base?term=1", "$base?term=2"), links.sameSite())
+    }
+
+    @Test
     fun `没有课表地址就返回空`() {
         assertEquals(emptyList(), timetableUrlsIn("<html><body>没有</body></html>", base))
     }
