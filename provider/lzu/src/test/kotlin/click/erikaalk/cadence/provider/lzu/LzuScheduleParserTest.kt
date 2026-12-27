@@ -63,6 +63,9 @@ class LzuScheduleParserTest {
         for (html in listOf(
             gridHtml.replace("星期三", "未知"),
             gridHtml.replace("星期三", "星期二"),
+            gridHtml.replace("<th>星期三", "<th colspan='2'>星期三"),
+            gridHtml.replace("<th>星期三", "<th rowspan='2'>星期三"),
+            gridHtml.replace("<th>节次", "<th colspan='2'>节次"),
             gridHtml.replace("星期日", "未知"),
             gridHtml.replaceFirst("第1-2节</td>", "第1-2节</td><td></td>"),
             gridHtml.replaceFirst("&nbsp;", "第9周<br>讲课学时"),

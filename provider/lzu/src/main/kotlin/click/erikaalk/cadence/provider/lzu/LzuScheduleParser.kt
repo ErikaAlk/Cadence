@@ -54,10 +54,13 @@ object LzuScheduleParser {
         val table = personal.singleOrNull() ?: findScheduleTable(doc)
             ?: return Outcome.NotASchedule("页面里没有找到含星期和节次的课表表格")
 
-        val dayColumns = readDayColumns(table)
-        val width = headerRowOf(table)?.let { directCells(it).size } ?: 0
+        val headers = headerRowOf(table)?.let(::directCells).orEmpty()
+        if (headers.any { it.hasMergedSpan("colspan") || it.hasMergedSpan("rowspan") }) {
+            return Outcome.NotASchedule("课表表头跨越多行或多列，无法确定上课日期", tableFound = true)
+        }
+        val dayColumns = readDayColumns(headers)
         if (dayColumns.size < MIN_DAY_COLUMNS || dayColumns.values.toSet().size != dayColumns.size ||
-            dayColumns.keys.first() > 1 || dayColumns.keys.first() + dayColumns.size != width
+            dayColumns.keys.first() > 1 || dayColumns.keys.first() + dayColumns.size != headers.size
         ) {
             return Outcome.NotASchedule("课表星期列缺失或重复", tableFound = true)
         }
@@ -285,11 +288,13 @@ object LzuScheduleParser {
     private fun directCells(row: Element): List<Element> =
         row.children().filter { it.normalName() == "th" || it.normalName() == "td" }
 
+    private fun Element.hasMergedSpan(attribute: String) =
+        hasAttr(attribute) && attr(attribute).trim().toIntOrNull() != 1
+
     /** 表头里第几列对应星期几。 */
-    private fun readDayColumns(table: Element): Map<Int, DayOfWeek> {
-        val headerRow = headerRowOf(table) ?: return emptyMap()
+    private fun readDayColumns(headers: List<Element>): Map<Int, DayOfWeek> {
         val out = LinkedHashMap<Int, DayOfWeek>()
-        directCells(headerRow).forEachIndexed { index, cell ->
+        headers.forEachIndexed { index, cell ->
             dayOf(cell.text())?.let { out[index] = it }
         }
         return out
