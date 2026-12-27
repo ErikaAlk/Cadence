@@ -245,6 +245,7 @@ fun CurrentWeekDialog(onDismiss: () -> Unit, onPickDate: () -> Unit) {
                 onValueChange = { selected = it },
                 range = 1..semester.totalWeeks,
                 format = { "第 $it 周" },
+                semanticLabel = "当前教学周",
                 modifier = Modifier.width(WEEK_PICKER_WIDTH),
             )
         }
