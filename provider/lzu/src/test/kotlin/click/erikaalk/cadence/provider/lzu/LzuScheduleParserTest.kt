@@ -464,6 +464,22 @@ class LzuScheduleParserTest {
     }
 
     @Test
+    fun `课程名称标注保留完整标题并分开同格课程`() {
+        val html = gridHtml.replace("大学物理<br>王五<br>1-16周(单)<br>天山堂A110",
+            "课程名称：大学物理<br>教师：王五<br>1-16周(单)<br>课名:《周易》;2<br>教师：赵六<br>1-16周(双)")
+        val courses = parsed(html)
+        val physics = courses.single { it.officialName == "大学物理" }.sessions.single()
+        val other = courses.single { it.officialName == "周易" }.sessions.single()
+        assertEquals("王五", physics.teacher)
+        assertEquals(WeekSet.odd(1, 16), physics.weeks)
+        assertEquals("赵六", other.teacher)
+        assertEquals(WeekSet.even(1, 16), other.weeks)
+        val teacherFirst = html.replace("课程名称：大学物理<br>教师：王五", "教师：王五<br>课程名称：大学物理")
+        assertEquals(physics, parsed(teacherFirst).single { it.officialName == "大学物理" }.sessions.single())
+        assertTrue(LzuScheduleParser.parse(html.replace("课名:《周易》;2", "课名：")) is LzuScheduleParser.Outcome.NotASchedule)
+    }
+
+    @Test
     fun `教师与教室带字段名时按标注识别并只显示字段值`() {
         val courseCount = parsed(gridHtml).size
         for (lines in listOf(

@@ -585,11 +585,18 @@ object LzuScheduleParser {
         var index = 0
         while (index < lines.size) {
             val line = lines[index++]
-            if (name != null && (':' in line || '：' in line)) {
+            if (':' in line || '：' in line) {
                 val label = COURSE_FIELD.find(line)
                 if (label != null) {
                     val value = line.drop(label.value.length).trim()
-                    if (label.groupValues[1].endsWith("教师")) teacher = value else location = value
+                    when (label.groupValues[1]) {
+                        "课程名称", "课名" -> {
+                            if (name != null) flush()
+                            name = value
+                        }
+                        "教师", "任课教师", "授课教师" -> teacher = value
+                        else -> location = value
+                    }
                     continue
                 }
             }
@@ -806,7 +813,7 @@ object LzuScheduleParser {
     private const val DIGIT = "[0-9０-９]"
     private val NUMBER = Regex("$DIGIT+")
     private val COURSE_TITLE = Regex("""(?:<<.+>>|《.+》|〈.+〉)\s*(?:[;；].*)?""")
-    private val COURSE_FIELD = Regex("""^((?:任课|授课)?教师|(?:上课)?(?:教室|地点))[\s　]*[:：]""")
+    private val COURSE_FIELD = Regex("""^(课程名称|课名|(?:任课|授课)?教师|(?:上课)?(?:教室|地点))[\s　]*[:：]""")
     private val MODIFIER_LABEL = Regex("""([单双全]周)\s*[:：]\s*""")
     // 「1,3,5周」共用一个标记，只有完整周次之后才开始下一组。
     private val WEEK_PREFIX = Regex("""([,，、;；]\s*[单双全]周)\s+(?=第?\s*$DIGIT)""")
