@@ -608,7 +608,13 @@ object LzuScheduleParser {
                     when (label.groupValues[1]) {
                         "课程名称", "课名" -> {
                             if (name != null) flush()
-                            name = value
+                            name = value.ifEmpty {
+                                val next = lines.getOrNull(index)
+                                if (next != null && isCourseNameValue(next)) {
+                                    index++
+                                    next
+                                } else ""
+                            }
                         }
                         "教师", "任课教师", "授课教师" -> teacher = value
                         else -> location = value
@@ -669,6 +675,10 @@ object LzuScheduleParser {
         flush()
         return entries
     }
+
+    private fun isCourseNameValue(line: String): Boolean =
+        COURSE_TITLE.matches(line) || (!COURSE_FIELD.containsMatchIn(line) && !WEEK_FIELD.containsMatchIn(line) &&
+            !isWeeks(line) && !isWeekRange(line) && !isNoise(line) && !isLocation(line))
 
     private fun afterExclusions(lines: List<String>, start: Int): Int {
         var index = start

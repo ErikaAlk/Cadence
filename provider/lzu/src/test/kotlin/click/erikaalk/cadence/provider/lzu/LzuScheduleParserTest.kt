@@ -496,6 +496,13 @@ class LzuScheduleParserTest {
         assertEquals(WeekSet.even(1, 16), other.weeks)
         val teacherFirst = html.replace("课程名称：大学物理<br>教师：王五", "教师：王五<br>课程名称：大学物理")
         assertEquals(physics, parsed(teacherFirst).single { it.officialName == "大学物理" }.sessions.single())
+        val split = html.replace("课程名称：大学物理", "课程名称：<br>大学物理")
+            .replace("课名:《周易》;2", "课名:<br>《周易》;2")
+        assertEquals(courses, parsed(split))
+        for (next in listOf("1-16周", "周次：1、3、5", "教室：A101", "课名：其他课程")) {
+            val missing = html.replace("课名:《周易》;2", "课名：<br>$next")
+            assertTrue(next, LzuScheduleParser.parse(missing) is LzuScheduleParser.Outcome.NotASchedule)
+        }
         assertTrue(LzuScheduleParser.parse(html.replace("课名:《周易》;2", "课名：")) is LzuScheduleParser.Outcome.NotASchedule)
     }
 
