@@ -122,7 +122,7 @@ object ForegroundSync {
         graph.sync.uploadTo(graph.couple, openedAt, connection)
             ?.let { ProviderLog.d(TAG, "情侣课表上传：$it") }
         if (graph.sync.restoreRevision != openedAt || graph.couple.connectionRevision != connection) return
-        graph.couple.pull(automaticAt = partner)?.let { ProviderLog.d(TAG, "情侣课表拉取：$it") }
+        graph.couple.pull(partner, automatic = true)?.let { ProviderLog.d(TAG, "情侣课表拉取：$it") }
     }
 
     /**

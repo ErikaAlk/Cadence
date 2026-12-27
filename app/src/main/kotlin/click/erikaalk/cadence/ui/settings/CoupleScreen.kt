@@ -261,10 +261,12 @@ fun CoupleScreen(onBack: () -> Unit) {
             // 连上先跑一次，不然要等到下次打开 App 才有 TA 的课表
             onConnected = {
                 val revision = graph.sync.restoreRevision
+                val connection = graph.couple.connectionRevision
+                val partnerAtConnect = graph.couple.partnerRevision
                 run(Transfer.Upload, {
-                    val upload = graph.sync.uploadTo(graph.couple, revision)
+                    val upload = graph.sync.uploadTo(graph.couple, revision, connection)
                     transfer = Transfer.Download
-                    val download = graph.couple.pull()
+                    val download = graph.couple.pull(partnerAtConnect)
                     when {
                         upload != null && download != null -> "已连接，上传和拉取均失败，请分别重试"
                         upload != null -> "已拉取 TA 的课表，我的课表未上传。$upload"

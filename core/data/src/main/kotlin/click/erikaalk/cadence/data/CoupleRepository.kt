@@ -176,7 +176,7 @@ class CoupleRepository(
 
     private suspend fun savePartner(text: String, parsed: PartnerSchedule, expected: Long): String? =
         cacheMutex.withLock {
-            if (expected != revision) return@withLock "绑定或课表已更改，本次更新已取消"
+            if (expected != revision) return@withLock PARTNER_CHANGED
             withContext(NonCancellable) {
                 // 临时文件和缓存位于同一目录，写入中断时保留原来的课表。
                 val result = runCatching {
@@ -274,13 +274,12 @@ class CoupleRepository(
     }
 
     /** 拉对方的槽位。成功时刷新 [partner]。 */
-    suspend fun pull(automaticAt: Long? = null): String? = withContext(Dispatchers.IO) {
-        val (config, auth, expected) = cacheMutex.withLock {
-            // 修改绑定和导入文件都会更新版本，早于这些操作的自动拉取到此结束。
-            if (automaticAt != null && automaticAt != revision) return@withContext null
+    suspend fun pull(expected: Long = partnerRevision, automatic: Boolean = false): String? = withContext(Dispatchers.IO) {
+        val (config, auth) = cacheMutex.withLock {
+            if (expected != revision) return@withContext if (automatic) null else PARTNER_CHANGED
             val current = settings.current().couple
-            if (automaticAt != null && !current.autoPull) return@withContext null
-            Triple(current, auth(current) ?: return@withContext NOT_CONNECTED, revision)
+            if (automatic && !current.autoPull) return@withContext null
+            current to (auth(current) ?: return@withContext NOT_CONNECTED)
         }
         val text = runCatching {
             http.newCall(
@@ -361,6 +360,7 @@ class CoupleRepository(
             if (status in 200..299 || status == 405) null else "无法准备课表目录，坚果云返回 $status"
 
         const val NOT_CONNECTED = "还没连接坚果云"
+        private const val PARTNER_CHANGED = "绑定或课表已更改，本次更新已取消"
         private const val CONNECTION_CHANGED = "网盘连接已更改，本次上传已取消"
         private const val SCHEDULE_RESTORED = "课表已恢复，本次上传已取消"
         const val PARTNER_MISSING = "TA 还没上传课表"
