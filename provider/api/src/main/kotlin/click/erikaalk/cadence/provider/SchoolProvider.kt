@@ -115,7 +115,7 @@ sealed interface ProviderError {
     data class ParseFailed(val detail: String, val credits: CampusCredits? = null) : ProviderError
 
     /** 学校服务器自己出错。 */
-    data class Server(val code: Int, val scheduleWeek: Int? = null) : ProviderError
+    data class Server(val code: Int, val scheduleWeek: Int? = null, val retryAfterSeconds: Int? = null) : ProviderError
 
     data class Unknown(val detail: String) : ProviderError
 }

@@ -74,7 +74,7 @@ internal class MobileTransport(client: OkHttpClient, encrypted: Boolean = false)
                 val body = response.body()
                 val result = when {
                     response.code() == 401 || response.code() == 403 -> ProviderResult.Failure(ProviderError.AuthExpired)
-                    !response.isSuccessful -> ProviderResult.Failure(ProviderError.Server(response.code()))
+                    !response.isSuccessful -> ProviderResult.Failure(response.headers().serverError(response.code()))
                     body == null || (body.json == null && body.xml == null) -> mobileParseFailure("学校接口响应为空或格式无效")
                     else -> ProviderResult.Success(body)
                 }

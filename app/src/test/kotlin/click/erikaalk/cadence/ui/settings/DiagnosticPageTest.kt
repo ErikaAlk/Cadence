@@ -65,6 +65,11 @@ class DiagnosticPageTest {
     }
 
     @Test fun `区分学校响应超时和限制访问频率并保留状态码`() {
+        val limited = ProviderError.Server(429, scheduleWeek = 5, retryAfterSeconds = 90)
+        val detail = describeSchedule(ProviderResult.Failure(limited))
+        assertTrue(detail.contains("第 5 周"))
+        assertTrue(detail.contains("90 秒后"))
+        assertTrue(limited.loginMessage().contains("90 秒后"))
         for ((code, reason) in listOf(408 to "超时", 504 to "超时", 429 to "请求过于频繁", 503 to "暂时不可用")) {
             val message = describeSchedule(ProviderResult.Failure(ProviderError.Server(code, scheduleWeek = 12)))
             assertTrue(message.contains("第 12 周"))

@@ -18,6 +18,19 @@ import java.nio.file.Path
 import kotlin.test.*
 
 class LzuMobileTest {
+    @Test fun `教务服务的重试间隔支持秒数和相对服务器时间的日期`() {
+        val date = "Wed, 21 Oct 2015 07:28:00 GMT"
+        for ((value, expected) in listOf(
+            "90" to 90, "Wed, 21 Oct 2015 07:30:00 GMT" to 120,
+            "0" to null, "-5" to null, "9999999999999999" to null, date to null,
+        )) {
+            val headers = okhttp3.Headers.headersOf("Date", date, "Retry-After", value)
+            assertEquals(expected, headers.serverError(429).retryAfterSeconds)
+            assertEquals(expected, headers.serverError(503).retryAfterSeconds)
+            assertNull(headers.serverError(404).retryAfterSeconds)
+        }
+    }
+
     @Test fun `教务请求在连接和单次读取之外也限制总时长`() {
         val client = LzuHttp.defaultClient()
         assertEquals(15_000, client.connectTimeoutMillis)

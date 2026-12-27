@@ -9,5 +9,6 @@ internal fun ProviderError.Server.schoolServiceMessage(): String {
         502, 503 -> "学校服务暂时不可用"
         else -> "学校服务异常"
     }
-    return "$reason（$code），请稍后重试"
+    val retry = retryAfterSeconds?.let { "请在 $it 秒后重试" } ?: "请稍后重试"
+    return "$reason（$code），$retry"
 }
