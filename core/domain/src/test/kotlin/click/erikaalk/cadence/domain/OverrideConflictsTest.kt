@@ -32,7 +32,7 @@ class OverrideConflictsTest {
         val even = locationOverridden("甲", "乙", "丙", "b").withRemote { it.copy(weeks = WeekSet.even(2, 6)) }
         assertEquals(
             listOf("周一 第 3-4 节 · 1-5 周 单周", "周一 第 3-4 节 · 2-6 周 双周"),
-            OverrideConflicts.pending(listOf(odd, even)).map { it.slot },
+            OverrideConflicts.pending(listOf(even, odd)).map { it.slot },
         )
     }
 

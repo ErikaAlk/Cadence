@@ -47,10 +47,20 @@ object OverrideConflicts {
      * 课表里全部待用户拿主意的冲突，按这节课排在哪（覆盖后的星期、节次）、课名排，同一节课里按 [OverrideField] 的顺序。
      * 隐藏的课不算：它不出现在课表、小组件和提醒里，用哪个值都不影响什么；恢复之后冲突照样在。
      */
-    fun pending(sessions: List<EffectiveSession>): List<OverrideConflict> =
-        sessions.filter { it.override != null && !it.course.hidden }
-            .sortedWith(compareBy({ it.dayOfWeek }, { it.startPeriod }, { it.course.shownName }, { it.id }))
-            .flatMap { s -> OverrideField.entries.mapNotNull { conflict(s, it) } }
+    fun pending(sessions: List<EffectiveSession>): List<OverrideConflict> {
+        val pending = mutableListOf<Pair<EffectiveSession, OverrideConflict>>()
+        for (session in sessions) {
+            if (session.override == null || session.course.hidden) continue
+            for (field in OverrideField.entries) {
+                val change = conflict(session, field) ?: continue
+                pending += session to change
+            }
+        }
+        if (pending.isEmpty()) return emptyList()
+        // 稳定排序保留同一节课的字段顺序。
+        pending.sortWith(compareBy({ it.first.dayOfWeek }, { it.first.startPeriod }, { it.second.courseName }, { it.second.sessionId }))
+        return pending.map { it.second }
+    }
 
     /**
      * 保存覆盖时，覆盖值变了的项记下用户看到的教务值，
