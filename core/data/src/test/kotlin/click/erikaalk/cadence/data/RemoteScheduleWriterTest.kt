@@ -285,6 +285,16 @@ class RemoteScheduleWriterTest {
     }
 
     @Test
+    fun `退出学校账号清除诊断网页`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val accounts = SchoolAccounts(ProviderRegistry(emptyList()), AuthStore(context), repo)
+        val file = context.filesDir.resolve("last-schedule.html")
+        file.writeText("本次诊断")
+        accounts.logout("school")
+        assertEquals(false, file.exists())
+    }
+
+    @Test
     fun `诊断只等待同一来源的课表同步结束后才读取认证`() = runTest {
         val accounts = SchoolAccounts(ProviderRegistry(emptyList()), AuthStore(ApplicationProvider.getApplicationContext()), repo)
         val expired = ProviderResult.Failure(ProviderError.AuthExpired)

@@ -13,6 +13,8 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
+const val DIAGNOSTIC_PAGE = "last-schedule.html"
+
 /**
  * 学校账号密码经设备 Keystore 加密保存在本机，不进入系统备份；用户开启云端备份时随备份整体加密。
  *
@@ -25,6 +27,11 @@ import javax.crypto.spec.GCMParameterSpec
  * 设备密钥保存在 Keystore；云端备份在本机解密凭据后整体加密，恢复时使用新的设备密钥重新加密。
  */
 class AuthStore(context: Context) {
+    private val diagnosticPage = context.filesDir.resolve(DIAGNOSTIC_PAGE)
+
+    internal fun clearDiagnosticPage() {
+        java.nio.file.Files.deleteIfExists(diagnosticPage.toPath())
+    }
 
     private val prefs: SharedPreferences =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -125,6 +132,7 @@ class AuthStore(context: Context) {
             editor.putString(name, encrypt(values.getString(name)))
         }
         check(editor.commit()) { "恢复认证信息失败" }
+        clearDiagnosticPage()
     }
 
     // ── 加解密 ──────────────────────────────────────────────

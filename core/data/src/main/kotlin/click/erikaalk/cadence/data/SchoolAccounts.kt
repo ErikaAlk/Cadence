@@ -38,7 +38,8 @@ class SchoolAccounts(
     /** 必须持有来源锁。 */
     internal fun isCurrent(sourceId: String, access: Access) = access.revision == (revisions[sourceId] ?: 0)
 
-    private fun clearCached(sourceId: String) {
+    private suspend fun clearCached(sourceId: String) {
+        withContext(Dispatchers.IO) { authStore.clearDiagnosticPage() }
         revisions[sourceId] = (revisions[sourceId] ?: 0) + 1
         walletCache.remove(sourceId)
         registry[sourceId]?.campusCard?.clearSession()
@@ -73,6 +74,14 @@ class SchoolAccounts(
         else if (result is ProviderResult.Failure && result.error == ProviderError.AuthExpired)
             repository.setAuthState(sourceId, AuthState.AUTH_EXPIRED)
         return result
+    }
+
+    suspend fun loginWithWebSession(sourceId: String, session: ProviderSession) = withSourceLock(sourceId) {
+        withContext(NonCancellable) {
+            clearCached(sourceId)
+            authStore.save(sourceId, session)
+            repository.recordLogin(sourceId)
+        }
     }
 
     suspend fun logout(sourceId: String) = withSourceLock(sourceId) {

@@ -256,7 +256,7 @@ private suspend fun buildReport(graph: CadenceGraph, filesDir: File, sourceId: S
 }
 
 internal fun dumpPage(filesDir: File, html: String? = null): String {
-    val file = File(filesDir, "last-schedule.html")
+    val file = File(filesDir, click.erikaalk.cadence.data.DIAGNOSTIC_PAGE)
     if (html == null) {
         java.nio.file.Files.deleteIfExists(file.toPath())
         return ""

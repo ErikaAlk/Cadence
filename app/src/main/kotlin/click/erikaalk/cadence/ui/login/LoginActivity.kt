@@ -76,8 +76,7 @@ class LoginActivity : ComponentActivity() {
                     val session = provider.auth.extractSession(cookies) ?: return
                     finished = true
                     CoroutineScope(Dispatchers.Default).launch {
-                        graph.authStore.save(providerId, session)
-                        graph.repository.recordLogin(providerId)
+                        graph.accounts.loginWithWebSession(providerId, session)
                         runOnUiThread {
                             setResult(Activity.RESULT_OK)
                             finish()
