@@ -186,7 +186,8 @@ class LzuMobileTest {
             assertEquals("1", assertIs<ProviderResult.Success<MobileBody>>(transport.execute(post)).value.xml?.selectFirst("Code")?.text())
             val json = """{"code":1}"""
             val mobile = MobileTransport(client, encrypted = true)
-            for (text in listOf(json, MobileCipher.encrypt(json))) {
+            val formatted = "\uFEFF\r\n  $json\n"
+            for (text in listOf(json, formatted, MobileCipher.encrypt(json), MobileCipher.encrypt(formatted))) {
                 Files.writeString(input, text)
                 val (response, trace) = ProviderLog.capture { mobile.execute(weekRequest) }
                 assertContains(trace.single(), Regex("""第 12 周课表 200 \d+ 毫秒"""))

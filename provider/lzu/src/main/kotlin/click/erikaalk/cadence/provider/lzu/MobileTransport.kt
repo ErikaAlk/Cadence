@@ -32,7 +32,7 @@ internal class MobileBody private constructor(val json: JsonObject? = null, val 
             val json = when {
                 raw.startsWith('{') -> raw
                 encrypted && raw.isNotEmpty() && raw.length % 32 == 0 && raw.all { it in "0123456789abcdefABCDEF" } ->
-                    MobileCipher.decrypt(raw)
+                    MobileCipher.decrypt(raw).removePrefix("\uFEFF").trimStart()
                 else -> return MobileBody()
             }
             if (!json.startsWith('{')) return MobileBody()
