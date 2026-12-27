@@ -471,7 +471,7 @@ object LzuScheduleParser {
             if (cells.isEmpty() || fullRow != null) {
                 if (occupied.values.any { it > 0 }) return null
                 if (fullRow != null) {
-                    if (isPeriodLabel(fullRow.text())) return null
+                    if (fullRow.hasMergedSpan("rowspan") || isPeriodLabel(fullRow.text())) return null
                     for (lines in cellGroups(fullRow)) {
                         if (isPeriodLabel(lines.first())) return null
                         if (lines.any(COURSE_TITLE::matches) && lines.any(::isWeeks)) return null

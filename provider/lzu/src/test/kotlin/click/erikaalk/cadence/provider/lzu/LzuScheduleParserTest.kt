@@ -44,6 +44,16 @@ class LzuScheduleParserTest {
     }
 
     @Test
+    fun `整行说明跨入课程行时不能忽略被占用的星期列`() {
+        for (span in listOf("0", "2", "x")) {
+            val note = "<tr><td colspan='8' rowspan='$span'>说明</td></tr>"
+            val damaged = gridHtml.replaceFirst("</tr>", "</tr>$note")
+            val result = LzuScheduleParser.parse(damaged)
+            assertTrue(result is LzuScheduleParser.Outcome.NotASchedule && result.tableFound)
+        }
+    }
+
+    @Test
     fun `整行合并导致节次或课程缺少星期时保留原课表`() {
         for (label in listOf(
             "第5-6节", "第五节 14:00-14:45", "5-6",
