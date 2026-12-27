@@ -17,6 +17,24 @@ import java.nio.file.Path
 import kotlin.test.*
 
 class LzuMobileTest {
+    @Test fun `教务网页在传输正文时断开返回网络错误`() = runBlocking<Unit> {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/page") { exchange ->
+            exchange.use {
+                it.sendResponseHeaders(200, 1024)
+                it.responseBody.write("中断".toByteArray())
+            }
+        }
+        server.start()
+        try {
+            val request = Request.Builder().url("http://127.0.0.1:${server.address.port}/page").build()
+            val result = LzuHttp().readPage(request)
+            assertIs<ProviderError.Network>(assertIs<ProviderResult.Failure>(result).error)
+        } finally {
+            server.stop(0)
+        }
+    }
+
     @Test fun `课程名称无效时拒绝整批课表`() {
         val valid = Json.parseToJsonElement("""{"kcmc":"通信原理","jc":"11000000000000","skxql":"2","week":"1"}""").jsonObject
         for (name in listOf("false", "123", "\" null \"", "null", "\"  \"")) {
@@ -50,6 +68,8 @@ class LzuMobileTest {
                 assertIs<ProviderError.ParseFailed>(failure.error)
             }
             Files.writeString(input, "<EasyTong><Code>1</Code></EasyTong>")
+            val page = assertIs<ProviderResult.Success<LzuHttp.WebResponse>>(LzuHttp().readPage(request)).value
+            assertContentEquals(Files.readAllBytes(input), page.bytes)
             assertEquals("1", assertIs<ProviderResult.Success<MobileBody>>(transport.execute(post)).value.xml?.selectFirst("Code")?.text())
             val json = """{"code":1}"""
             val mobile = MobileTransport(client, encrypted = true)

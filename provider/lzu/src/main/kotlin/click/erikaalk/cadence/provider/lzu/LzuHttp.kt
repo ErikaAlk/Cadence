@@ -6,12 +6,24 @@ import click.erikaalk.cadence.provider.ProviderResult
 import click.erikaalk.cadence.provider.ProviderSession
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.suspendCancellableCoroutine
 import okhttp3.HttpUrl
 import okhttp3.Cookie
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.ResponseBody
+import retrofit2.Call
+import retrofit2.Callback
+import retrofit2.Converter
+import retrofit2.Response
+import retrofit2.Retrofit
+import retrofit2.http.GET
+import retrofit2.http.HeaderMap
+import retrofit2.http.Url
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import java.io.IOException
 import java.nio.charset.Charset
 import java.util.concurrent.TimeUnit
@@ -25,9 +37,42 @@ import java.util.concurrent.TimeUnit
  *   一看到 Location 指向 SSO 就判定会话失效，而不是傻跟到登录页再去解析。
  */
 class LzuHttp(client: OkHttpClient = defaultClient()) {
-    private val client = if (client.followRedirects) client.newBuilder().followRedirects(false).build() else client
+    private interface Endpoint {
+        @GET fun get(@Url url: String, @HeaderMap headers: Map<String, String>): Call<ByteArray>
+    }
+
+    private val endpoint = Retrofit.Builder().baseUrl(LzuEndpoints.BASE)
+        .client(client.newBuilder().followRedirects(false).build())
+        .addConverterFactory(object : Converter.Factory() {
+            override fun responseBodyConverter(
+                type: java.lang.reflect.Type, annotations: Array<out Annotation>, retrofit: Retrofit,
+            ) = if (type == ByteArray::class.java) Converter<ResponseBody, ByteArray> { it.bytes() } else null
+        }).build().create(Endpoint::class.java)
 
     data class Page(val url: String, val html: String)
+
+    internal data class WebResponse(val raw: okhttp3.Response, val bytes: ByteArray?)
+
+    /** 正文由传输层完整读取，读取中断与连接中断走同一条失败路径。 */
+    internal suspend fun readPage(request: Request): ProviderResult<WebResponse> =
+        suspendCancellableCoroutine { continuation ->
+            val call = endpoint.get(request.url.toString(), request.headers.toMap())
+            continuation.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback<ByteArray> {
+                override fun onResponse(call: Call<ByteArray>, response: Response<ByteArray>) {
+                    response.errorBody()?.close()
+                    if (continuation.isActive) {
+                        continuation.resume(ProviderResult.Success(WebResponse(response.raw(), response.body())))
+                    }
+                }
+
+                override fun onFailure(call: Call<ByteArray>, error: Throwable) {
+                    if (!continuation.isActive) return
+                    if (error is IOException) continuation.resume(ProviderResult.Failure(ProviderError.Network(error.javaClass.simpleName)))
+                    else continuation.resumeWithException(error)
+                }
+            })
+        }
 
     /**
      * 取一个页面，自己跟内部跳转；跳到 SSO 就是登录态没了。
@@ -51,13 +96,10 @@ class LzuHttp(client: OkHttpClient = defaultClient()) {
                 .header("Accept", "text/html,application/xhtml+xml,*/*")
                 .build()
 
-            val response = try {
-                client.newCall(request).execute()
-            } catch (e: IOException) {
-                return ProviderResult.Failure(ProviderError.Network(e.javaClass.simpleName))
-            }
-
-            response.use { r ->
+            val loaded = readPage(request)
+            if (loaded is ProviderResult.Failure) return loaded
+            val page = (loaded as ProviderResult.Success).value
+            page.raw.let { r ->
                 jar.absorb(r.headers("Set-Cookie"), current)
                 if (r.isRedirect) {
                     val location = r.header("Location")
@@ -70,13 +112,13 @@ class LzuHttp(client: OkHttpClient = defaultClient()) {
                     }
                     current = next
                     hops++
-                    return@use
+                    return@let
                 }
                 ProviderLog.d(TAG, "GET " + brief(current) + " → " + r.code)
                 if (r.code !in 200..299) {
                     return ProviderResult.Failure(ProviderError.Server(r.code))
                 }
-                val bytes = r.body?.bytes()
+                val bytes = page.bytes
                     ?: return ProviderResult.Failure(ProviderError.ParseFailed("响应没有正文"))
                 val charset = charsetOf(r.header("Content-Type"))
                 return ProviderResult.Success(Page(current.toString(), String(bytes, charset)))
