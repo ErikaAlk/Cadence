@@ -49,6 +49,7 @@ class CoupleRepository(
 
     private val cacheFile = File(context.filesDir, PARTNER_FILE)
     private val cacheMutex = Mutex()
+    private val uploadMutex = Mutex()
     private var revision = 0L
     // 拉取对方课表也会更新缓存版本，只有网盘连接变更才会使待上传的课表失效。
     private var connectionRevision = 0L
@@ -193,10 +194,16 @@ class CoupleRepository(
     // ── 同步 ────────────────────────────────────────────────
 
     /** 把我的课表写进我的槽位，让对方的轻屿课表能拉到。 */
-    suspend fun push(readSchedule: suspend () -> Schedule?): String? = withContext(Dispatchers.IO) {
-        val expected = cacheMutex.withLock {
+    suspend fun push(readSchedule: suspend () -> Schedule?): String? {
+        val expected = cacheMutex.withLock { connectionRevision }
+        // 轮到本次上传才读取课表，避免慢请求最后写回旧内容。网络传输不占用缓存锁。
+        return uploadMutex.withLock { pushLocked(expected, readSchedule) }
+    }
+
+    private suspend fun pushLocked(expected: Long, readSchedule: suspend () -> Schedule?): String? = withContext(Dispatchers.IO) {
+        cacheMutex.withLock {
+            if (expected != connectionRevision) return@withContext CONNECTION_CHANGED
             if (!settings.current().couple.connected) return@withContext NOT_CONNECTED
-            connectionRevision
         }
         val schedule = readSchedule() ?: return@withContext "课表已恢复，本次上传已取消"
         val (config, auth) = cacheMutex.withLock {

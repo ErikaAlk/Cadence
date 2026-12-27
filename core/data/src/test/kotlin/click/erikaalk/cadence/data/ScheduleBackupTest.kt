@@ -32,6 +32,9 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
 import org.json.JSONArray
 import org.json.JSONException
@@ -414,6 +417,34 @@ class ScheduleBackupTest {
         val content = "课".repeat(4 * 1024 * 1024)
         assertEquals(content, content.reader().use { it.readPartnerText() })
         assertFailsWith<java.io.IOException> { (content + "表").reader().use { it.readPartnerText() } }
+    }
+
+    @Test
+    fun `手动和自动上传依次读取教务课表且排队时断开连接不会继续读取`() = runTest {
+        seedLocal()
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val settings = SettingsStore(context)
+        val couple = CoupleRepository(context, settings, AuthStore(context))
+        settings.setCoupleAccount("本机验收", 1, "课表")
+        val started = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val first = async {
+            couple.push {
+                started.complete(Unit)
+                release.await()
+                repo.currentSchedule()
+            }
+        }
+        started.await()
+        var reads = 0
+        val second = async(start = CoroutineStart.UNDISPATCHED) {
+            couple.push { reads++; repo.currentSchedule() }
+        }
+        couple.disconnect()
+        release.complete(Unit)
+        assertEquals("网盘连接已更改，本次上传已取消", first.await())
+        assertEquals("网盘连接已更改，本次上传已取消", second.await())
+        assertEquals(0, reads)
     }
 
     @Test
