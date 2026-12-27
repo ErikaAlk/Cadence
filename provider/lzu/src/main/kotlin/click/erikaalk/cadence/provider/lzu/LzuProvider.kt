@@ -107,9 +107,7 @@ class LzuProvider(
      *
      * 首页是 frameset。先检查直接链接和本学期入口，再逐个读取子框架里的菜单。
      *
-     * **不按层走，按可能性走**：一旦在某页上看到 `showTimetable.do`，下一个请求就是它。
-     * 按层走会出事——实测「本学期课表」页在第 4 层才出现，那两个课表地址是在第 4 层
-     * 末尾发现的，深度一到就停了，发现了却没请求（v0.1.7 卡在这里）。
+     * 「本学期课表」可能出现在第 4 层菜单，优先访问它和它提供的个人课表。
      *
      * 总请求数有上限（[MAX_PAGES]）：找不到就算了，别把学校刷一遍。
      */
@@ -144,6 +142,8 @@ class LzuProvider(
     internal inner class ScheduleLinks(private val jar: SessionJar? = null) {
         private val visited = mutableSetOf<String>()
         private var requested = 0
+        private val current = ArrayDeque<String>()
+        private var readingCurrent = false
         private val timetable = ArrayDeque<String>()
         private val menu = ArrayDeque<String>()
         private val structure = ArrayDeque<String>()
@@ -156,7 +156,8 @@ class LzuProvider(
             while (requested < MAX_PAGES) {
                 // 前面的直达链接或菜单连续失效时，仍给本学期入口及其个人课表留出请求次数。
                 val reserve = MAX_PAGES - requested <= terms.size + 1
-                val url = if (requested == 0) LzuEndpoints.HOME else (if (reserve) terms.removeFirstOrNull() else null)
+                val priority = if (reserve && terms.isNotEmpty()) terms.removeFirst() else current.removeFirstOrNull()
+                val url = if (requested == 0) LzuEndpoints.HOME else priority
                     ?: timetable.removeFirstOrNull()
                     ?: menu.removeFirstOrNull()
                     ?: terms.removeFirstOrNull()
@@ -165,6 +166,7 @@ class LzuProvider(
                 // 菜单也可能列出刚刚经跳转访问的中间页或失败页。
                 if (jar?.requestedByRedirect(url) != true && visited.add(url)) {
                     requested++
+                    readingCurrent = priority != null
                     return url
                 }
             }
@@ -175,8 +177,8 @@ class LzuProvider(
             // 跳转后的真实页面已经读过，页面中的自身链接无需再次请求。
             page.url.academicRequestUrl()?.let { visited.add(it) }
             val found = followables(page, doc, visited)
-            // 最后一次请求优先留给刚从本学期入口发现的地址。
-            if (requested == MAX_PAGES - 1) timetable.addAll(0, found.timetable)
+            current += found.current
+            if (readingCurrent || requested == MAX_PAGES - 1) timetable.addAll(0, found.timetable)
             else timetable += found.timetable
             menu += found.menu
             structure += found.structure
@@ -184,12 +186,13 @@ class LzuProvider(
     }
 
     private data class Followables(
+        val current: List<String>,
         val timetable: List<String>,
         val menu: List<String>,
         val structure: List<String>,
     )
 
-    /** 这一页上值得继续跟的地址，按「像不像课表」分三档。 */
+    /** 按学期和入口类型排列同站点地址。 */
     private fun followables(page: LzuHttp.Page, doc: Document, visited: Set<String>): Followables {
         // 同一地址可能同时出现在个人课表按钮、菜单和框架中，保留优先级最高的入口。
         val seen = visited.toMutableSet()
@@ -225,14 +228,15 @@ class LzuProvider(
             }
         }
         val found = Followables(
-            timetable = (currentTargets.toList() + personal + embedded).sameSite(seen),
-            menu = (currentTerm + menu).sameSite(seen),
+            current = (currentTargets.toList() + currentTerm).sameSite(seen),
+            timetable = (personal + embedded).sameSite(seen),
+            menu = menu.sameSite(seen),
             structure = frames.sameSite(seen),
         )
-        val total = found.timetable.size + found.menu.size + found.structure.size
+        val total = found.current.size + found.timetable.size + found.menu.size + found.structure.size
         if (total > 0) {
             ProviderLog.d(TAG, "从 " + pathOf(page.url) + " 跟进 " + total + " 个地址")
-            (found.timetable + found.menu + found.structure)
+            (found.current + found.timetable + found.menu + found.structure)
                 .take(LOG_LINKS)
                 .forEach { ProviderLog.d(TAG, "  → " + pathOf(it)) }
         }
