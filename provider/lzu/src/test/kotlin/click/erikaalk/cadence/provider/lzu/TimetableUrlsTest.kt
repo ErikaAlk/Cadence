@@ -1,6 +1,8 @@
 package click.erikaalk.cadence.provider.lzu
 
 import click.erikaalk.cadence.provider.ProviderError
+import click.erikaalk.cadence.provider.ProviderSession
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.jsoup.Jsoup
 
 import kotlin.test.Test
@@ -80,6 +82,24 @@ class TimetableUrlsTest {
         assertEquals(LzuEndpoints.SCHEDULE_CANDIDATES.single(), links.next(ProviderError.Server(404)))
     }
 
+
+    @Test
+    fun `菜单跳转后已经请求过的失效入口只在会话改变时再次访问`() {
+        for (renew in listOf(false, true)) {
+            val jar = SessionJar(ProviderSession(mapOf("SESSION" to "initial")))
+            val links = LzuProvider().ScheduleLinks(jar)
+            val home = checkNotNull(links.next())
+            val first = LzuEndpoints.BASE + "/academic/a.do"
+            val target = LzuEndpoints.BASE + "/academic/b.do"
+            val html = """<a href="$first">本学期课表</a><a href="$target">个人课表</a>"""
+            links.follow(LzuHttp.Page(home, html), Jsoup.parse(html, home))
+            assertEquals(first, links.next())
+            jar.recordRedirectTarget("$target#course".toHttpUrl())
+            val value = if (renew) "renewed" else "initial"
+            jar.absorb(listOf("SESSION=$value; Path=/academic"))
+            assertEquals(if (renew) target else LzuEndpoints.SCHEDULE_CANDIDATES.single(), links.next(ProviderError.Server(404)))
+        }
+    }
 
     @Test
     fun `重定向后菜单自身的链接不占用下一次访问`() {

@@ -117,6 +117,7 @@ class LzuHttp(client: OkHttpClient = defaultClient()) {
             if (!visits.enter(current, cookies)) {
                 return ProviderResult.Failure(ProviderError.ParseFailed("教务页面循环跳转"))
             }
+            if (hops > 0) jar.recordRedirectTarget(current)
             val request = Request.Builder()
                 .url(current)
                 .header("User-Agent", USER_AGENT)
@@ -191,6 +192,13 @@ class SessionJar(session: ProviderSession) {
     private val extras = session.extras
     private val cookies = session.cookies.toMutableMap()
     private val initial = session.cookies
+    private val redirects = mutableSetOf<String>()
+
+    internal fun recordRedirectTarget(url: HttpUrl) {
+        redirects.add(url.newBuilder().fragment(null).build().toString())
+    }
+
+    internal fun requestedByRedirect(url: String) = url in redirects
 
     fun header(): String = cookies.entries.joinToString("; ") { it.key + "=" + it.value }
 
@@ -198,9 +206,9 @@ class SessionJar(session: ProviderSession) {
         for (raw in setCookies) {
             val cookie = Cookie.parse(url, raw) ?: continue
             if (cookie.value.isEmpty() || cookie.expiresAt <= System.currentTimeMillis()) {
-                cookies.remove(cookie.name)
-            } else {
-                cookies[cookie.name] = cookie.value
+                if (cookies.remove(cookie.name) != null) redirects.clear()
+            } else if (cookies.put(cookie.name, cookie.value) != cookie.value) {
+                redirects.clear()
             }
         }
     }

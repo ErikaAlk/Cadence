@@ -114,7 +114,7 @@ class LzuProvider(
      * 总请求数有上限（[MAX_PAGES]）：找不到就算了，别把学校刷一遍。
      */
     private suspend fun locateSchedulePage(jar: SessionJar): ProviderResult<SchedulePage> {
-        val links = ScheduleLinks()
+        val links = ScheduleLinks(jar)
         var lastFailure: ProviderResult.Failure? = null
 
         while (true) {
@@ -141,7 +141,7 @@ class LzuProvider(
             ?: ProviderResult.Failure(ProviderError.ParseFailed("没有找到课表页面入口"))
     }
 
-    internal inner class ScheduleLinks {
+    internal inner class ScheduleLinks(private val jar: SessionJar? = null) {
         private val visited = mutableSetOf<String>()
         private var requested = 0
         private val timetable = ArrayDeque<String>()
@@ -162,7 +162,8 @@ class LzuProvider(
                     ?: terms.removeFirstOrNull()
                     ?: structure.removeFirstOrNull()
                     ?: return null
-                if (visited.add(url)) {
+                // 菜单也可能列出刚刚经跳转访问的中间页或失败页。
+                if (jar?.requestedByRedirect(url) != true && visited.add(url)) {
                     requested++
                     return url
                 }
