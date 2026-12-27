@@ -126,6 +126,9 @@ class LzuProvider(
                 is ProviderResult.Success -> {
                     val doc = Jsoup.parse(page.value.html, page.value.url)
                     val outcome = LzuScheduleParser.parse(doc)
+                    if (outcome is LzuScheduleParser.Outcome.NotASchedule && outcome.loginRequired) {
+                        return ProviderResult.Failure(ProviderError.AuthExpired)
+                    }
                     if (outcome !is LzuScheduleParser.Outcome.NotASchedule || outcome.tableFound) {
                         return ProviderResult.Success(SchedulePage(page.value, outcome))
                     }

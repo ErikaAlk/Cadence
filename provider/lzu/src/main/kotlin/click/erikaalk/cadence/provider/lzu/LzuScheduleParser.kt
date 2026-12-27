@@ -37,13 +37,17 @@ object LzuScheduleParser {
         data object NoCourses : Outcome
 
         /** 已找到课表时，保留该页供诊断，停止继续寻找入口。 */
-        data class NotASchedule(val reason: String, val tableFound: Boolean = false) : Outcome
+        data class NotASchedule(
+            val reason: String,
+            val tableFound: Boolean = false,
+            val loginRequired: Boolean = false,
+        ) : Outcome
     }
 
     fun parse(html: String): Outcome = parse(Jsoup.parse(html))
 
     internal fun parse(doc: Document): Outcome {
-        if (looksLikeLoginPage(doc)) return Outcome.NotASchedule("落到了登录页，会话可能已失效")
+        loginPage(doc)?.let { return it }
 
         val personal = doc.select("table#timetable")
         if (personal.size > 1) return Outcome.NotASchedule("页面包含多张个人课表", tableFound = true)
@@ -223,10 +227,13 @@ object LzuScheduleParser {
 
     // ── 找表 ────────────────────────────────────────────────
 
-    private fun looksLikeLoginPage(doc: Document): Boolean {
+    private fun loginPage(doc: Document): Outcome.NotASchedule? {
         val title = doc.title()
-        if (title.contains("统一身份认证") || title.contains("登录")) return true
-        return doc.select("input[type=password]").isNotEmpty()
+        val loginTitle = "统一身份认证" in title || "登录" in title
+        val password = doc.selectFirst("input[type=password]")
+        if (!loginTitle && password == null) return null
+        val confirmed = loginTitle && "密码" !in title && password?.closest("form") != null
+        return Outcome.NotASchedule("落到了登录页，会话可能已失效", loginRequired = confirmed)
     }
 
     private fun findScheduleTable(doc: Document): Element? =

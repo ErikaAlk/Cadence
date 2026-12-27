@@ -511,13 +511,17 @@ class LzuScheduleParserTest {
     }
 
     @Test
-    fun `落到登录页时报的是页面不对而不是没有课`() {
+    fun `认证页直接返回登录表单时停止寻找课表`() {
         val html = """
             <html><head><title>兰州大学统一身份认证</title></head>
             <body><form><input type="password" name="pw"></form></body></html>
         """.trimIndent()
-        val outcome = LzuScheduleParser.parse(html)
-        assertTrue(outcome is LzuScheduleParser.Outcome.NotASchedule)
+        fun requiresLogin(text: String) = (LzuScheduleParser.parse(text) as LzuScheduleParser.Outcome.NotASchedule).loginRequired
+        assertTrue(requiresLogin(html))
+        assertTrue(requiresLogin(html.replace("统一身份认证", "教务系统登录")))
+        assertTrue(!requiresLogin(html.replace("兰州大学统一身份认证", "修改密码")))
+        assertTrue(!requiresLogin(html.replace("兰州大学统一身份认证", "修改登录密码")))
+        assertTrue(!requiresLogin(html.replace("type=\"password\"", "type=\"text\"")))
     }
 
     @Test
