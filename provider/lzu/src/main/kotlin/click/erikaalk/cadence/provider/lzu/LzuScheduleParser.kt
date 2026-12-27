@@ -476,6 +476,19 @@ object LzuScheduleParser {
      * 「第9周」这几种写法。
      */
     fun parseWeeks(text: String): WeekSet {
+        if (!CANCELLATION.containsMatchIn(text)) return includedWeeks(text)
+        var excluded = WeekSet.EMPTY
+        for (note in EXCLUDED_WEEKS.findAll(text)) {
+            val weeks = includedWeeks(note.groupValues[1])
+            if (weeks.isEmpty) return WeekSet.EMPTY
+            excluded += weeks
+        }
+        val schedule = text.replace(EXCLUDED_WEEKS, "")
+        if (CANCELLATION.containsMatchIn(schedule)) return WeekSet.EMPTY
+        return includedWeeks(schedule) - excluded
+    }
+
+    private fun includedWeeks(text: String): WeekSet {
         var result = WeekSet.EMPTY
         val firstNumber = NUMBER.find(text)?.range?.first ?: return parseWeekGroup(text)
         val prefix = text.take(firstNumber)
@@ -530,6 +543,10 @@ object LzuScheduleParser {
     private val WEEK_MARKER = Regex("""\d\s*周|[）)]\s*周|周次|周\s*[:：]?\s*第?\s*\d|全周""")
     private val WEEK_TOKEN = Regex("""\d+(?:-\d+)?""")
     private val WEEK_EXPRESSION = Regex("""[\d\s第周单双全至,，、;；–—－~～-]+""")
+    private val CANCELLATION = Regex("停课|除外")
+    private val EXCLUDED_WEEKS = Regex(
+        """[（(]\s*(第?\s*\d+(?:\s*周?\s*[,，、;；至–—－~～-]\s*第?\s*\d+)*\s*周)\s*(?:停课|除外)\s*[）)]""",
+    )
     private val NOISE = Regex("^\\S{0,6}学时$")
     private val PAREN_GROUP = Regex("[（(][^）)]*[）)]")
     // 不要往里加「体育」这种既是地点又是课名的词：「体育选修」会被当成教室，

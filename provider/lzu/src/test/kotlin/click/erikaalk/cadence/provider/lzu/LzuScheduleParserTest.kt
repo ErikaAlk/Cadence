@@ -105,6 +105,20 @@ class LzuScheduleParserTest {
         }
     }
 
+    @Test fun `括号中的明确停课周从上课周次扣除`() {
+        for ((text, expected) in listOf(
+            "1-10周（第8周停课）" to "1-7,9-10",
+            "1-10周单周(第3、5周除外)" to "1,7,9",
+            "1-4周、7-9周（第2周至第3周停课）（第8周停课）" to "1,4,7,9",
+        )) {
+            val course = parsed(gridHtml.replaceFirst("1-16周", text)).single { it.officialName.startsWith("高等数学") }
+            assertEquals(text, WeekSet.parse(expected), course.sessions.single().weeks)
+        }
+        for (text in listOf("1-16周（第61周停课）", "1-16周（第3-周停课）", "1-16周（停课待定）", "1-16周<br>第8周停课")) {
+            assertTrue(text, LzuScheduleParser.parse(gridHtml.replaceFirst("1-16周", text)) is LzuScheduleParser.Outcome.NotASchedule)
+        }
+    }
+
     @Test fun `括号内的周次范围参与排课且不混入学时`() {
         for ((text, expected) in listOf(
             "单周（1-5周）" to "1,3,5",
