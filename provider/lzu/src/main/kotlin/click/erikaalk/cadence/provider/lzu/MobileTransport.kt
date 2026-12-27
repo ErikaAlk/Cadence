@@ -56,12 +56,24 @@ internal class MobileTransport(client: OkHttpClient, encrypted: Boolean = false)
 
     suspend fun execute(request: Request): ProviderResult<MobileBody> = suspendCancellableCoroutine { continuation ->
         val log = ProviderLog.timedRequestLogger("SchoolRequest")
-        val stage = if (log == null) null else when (val operation = request.url.pathSegments.last()) {
+        val stage = if (log == null) null else when (request.url.pathSegments.last().substringBefore(';')) {
             "login" -> "学校登录"
             "getXlxx" -> "读取校历"
             "getZdyCourse" -> request.url.queryParameter("zc")?.toIntOrNull()
                 ?.takeIf { it in 1..WeekSet.MAX_WEEK }?.let { "第 $it 周课表" } ?: "读取课表"
-            else -> operation
+            "getSt" -> "申请校园卡票据"
+            "ExchangeEtToken" -> "建立校园卡会话"
+            "GetAccInfo" -> "读取校园卡账户"
+            "GetWalletMoney" -> "查询校园卡余额"
+            "getH5QRCode" -> "读取付款码"
+            "GetSelfTransferParams" -> "读取充值设置"
+            "GetAccRechargeAuthority" -> "检查充值权限"
+            "GetBankTransferWallet" -> "读取可充值钱包"
+            "GetRechargeLimit" -> "查询充值限额"
+            "getPayTypeFromAggregate" -> "读取支付渠道"
+            "hzsunPayByOtherType" -> "创建充值订单"
+            "GetDealRec" -> "查询校园卡交易"
+            else -> "学校请求"
         }
         val headers = request.headers
         val call = if (request.method == "POST") endpoint.post(request.url.toString(), headers, checkNotNull(request.body))
