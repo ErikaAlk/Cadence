@@ -326,16 +326,21 @@ object LzuScheduleParser {
 
     /**
      * 行首的节次说明。支持「第1节」「1」「1-2节」「一、二节」。
-     * 认不出返回 null，由行序兜底。
+     * 未标节次时按行序推算，明确标注但内容损坏时拒绝导入。
      *
      * ⚠ 大节课表里这一格长这样：「第1节 08:30 ⋮ 09:15」。
      * **必须先把时间抠掉**，否则 08 / 30 / 09 / 15 全被当成节次号，
      * 一行直接变成「1-15 节」，整张表跟着废掉。
      */
     private fun parsePeriods(text: String): List<IntRange>? {
-        val t = text.replace(CLOCK, " ")
+        val t = text.replace(CLOCK_SPAN, " ")
         // 「中午1节」「中午2节」在兰大作息里没有对应编号，交给上层跳过
         if (t.contains("中午")) return null
+
+        val remainder = PERIOD_RANGE.replace(t, "")
+        if (RANGE_SIGN.containsMatchIn(remainder) || ('节' in t && !PERIOD_NUMBER.containsMatchIn(t))) {
+            return listOf(IntRange.EMPTY)
+        }
 
         val explicit = PERIOD_TOKEN.findAll(t).joinToString("、") { it.value }
         fun number(value: String) = value.toIntOrNull() ?: CN_DIGITS[value] ?: 0
@@ -549,9 +554,10 @@ object LzuScheduleParser {
     private val CLOCK = Regex("\\d{1,2}\\s*[:：]\\s*\\d{2}")
     private const val CHINESE_PERIOD = "[一二三四五六七八九十]+"
     private val PERIOD_NUMBER = Regex("""$CHINESE_PERIOD|\d+""")
-    private val PERIOD_TOKEN = Regex("""第?(?:$PERIOD_NUMBER)(?:\s*节?\s*[-–—－~～至、,，]\s*第?(?:$PERIOD_NUMBER))*\s*节""")
-    private val PERIOD_RANGE = Regex("""($PERIOD_NUMBER)(?:\s*节?\s*[-–—－~～至]\s*第?($PERIOD_NUMBER))?""")
+    private val PERIOD_TOKEN = Regex("""第?\s*(?:$PERIOD_NUMBER)(?:\s*节?\s*[-–—－~～至、,，]\s*第?\s*(?:$PERIOD_NUMBER))*\s*节""")
+    private val PERIOD_RANGE = Regex("""($PERIOD_NUMBER)(?:\s*节?\s*[-–—－~～至]\s*第?\s*($PERIOD_NUMBER))?""")
     private const val RANGE_SIGN_PATTERN = "[-–—－~～至]"
+    private val CLOCK_SPAN = Regex("""$CLOCK(?:\s*$RANGE_SIGN_PATTERN\s*$CLOCK)?""")
     private val RANGE_SIGN = Regex(RANGE_SIGN_PATTERN)
     private val WEEK_RANGE_SEPARATOR = Regex("""(?<=\d)\s*周?\s*$RANGE_SIGN_PATTERN\s*第?\s*(?=\d)""")
     private val WEEK_MARKER = Regex("""\d\s*(?:$RANGE_SIGN_PATTERN\s*)?周|[）)]\s*周|周次|周\s*[:：]?\s*第?\s*\d|全周""")

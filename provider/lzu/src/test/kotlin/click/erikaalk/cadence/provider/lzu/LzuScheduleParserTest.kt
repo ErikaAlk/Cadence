@@ -166,6 +166,15 @@ class LzuScheduleParserTest {
         )) assertTrue(LzuScheduleParser.parse(html) is LzuScheduleParser.Outcome.NotASchedule)
     }
 
+    @Test fun `缺损节次不能按行号补齐或只保留末尾数字`() {
+        for (label in listOf("第3--4节", "第三至节", "第3-4-5节", "第X节", "第-4节", "3～")) {
+            assertTrue(label, LzuScheduleParser.parse(gridHtml.replace("第3-4节", label)) is LzuScheduleParser.Outcome.NotASchedule)
+        }
+        for (label in listOf("第3-4节 10:30-12:10", "3-4 10:30 至 12:10", "第 3 节 至 第 4 节")) {
+            assertEquals(label, parsed(gridHtml), parsed(gridHtml.replace("第3-4节", label)))
+        }
+    }
+
     @Test fun `分散节次保留间隔并合并相邻部分`() {
         for ((label, expected) in listOf(
             "第1、3节" to listOf(1..1, 3..3),
