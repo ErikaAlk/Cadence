@@ -54,6 +54,8 @@ import kotlinx.coroutines.launch
 /** 叠加颜色的三个槽。 */
 private enum class CoupleColor(val label: String) { Mine("我的课"), Theirs("TA 的课"), Shared("一起上课") }
 
+private enum class Transfer { Upload, Download, Import }
+
 /**
  * 情侣课表（二级页）。
  *
@@ -74,18 +76,19 @@ fun CoupleScreen(onBack: () -> Unit) {
     val couple = settings.couple
 
     var showConnect by remember { mutableStateOf(false) }
-    var busy by remember { mutableStateOf(false) }
+    var transfer by remember { mutableStateOf<Transfer?>(null) }
+    val busy = transfer != null
     var confirmDisconnect by remember { mutableStateOf(false) }
     var confirmForget by remember { mutableStateOf(false) }
     var confirmImport by remember { mutableStateOf(false) }
     var picking by remember { mutableStateOf<CoupleColor?>(null) }
 
-    fun run(block: suspend () -> String?, success: String) {
-        if (busy) return
-        busy = true
+    fun run(action: Transfer, block: suspend () -> String?, success: String) {
+        if (transfer != null) return
+        transfer = action
         scope.launch {
             val failure = block()
-            busy = false
+            transfer = null
             snackBar.show(failure ?: success)
         }
     }
@@ -107,7 +110,7 @@ fun CoupleScreen(onBack: () -> Unit) {
     // .mikcb 没有注册过 MIME，限定类型会让文件在选择器里变灰选不中
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
-        run({
+        run(Transfer.Import, {
             graph.couple.importFromFile { context.contentResolver.readDocument(uri) { it.readPartnerText() } }
         }, "已导入 TA 的课表")
     }
@@ -179,12 +182,12 @@ fun CoupleScreen(onBack: () -> Unit) {
                 }
                 Spacer(Modifier.height(CoTokens.List.groupTop))
                 CoCardGroup {
-                    actionItem(if (busy) "正在同步…" else "拉取 TA 的课表", enabled = !busy) {
-                        run({ graph.couple.pull() }, "已拉取 TA 的课表")
+                    actionItem(if (transfer == Transfer.Download) "正在拉取 TA 的课表…" else "拉取 TA 的课表", enabled = !busy) {
+                        run(Transfer.Download, { graph.couple.pull() }, "已拉取 TA 的课表")
                     }
-                    actionItem("上传我的课表", enabled = !busy) {
+                    actionItem(if (transfer == Transfer.Upload) "正在上传我的课表…" else "上传我的课表", enabled = !busy) {
                         val revision = graph.sync.restoreRevision
-                        run({ graph.sync.uploadTo(graph.couple, revision) }, "已上传")
+                        run(Transfer.Upload, { graph.sync.uploadTo(graph.couple, revision) }, "已上传")
                     }
                 }
             }
@@ -192,7 +195,8 @@ fun CoupleScreen(onBack: () -> Unit) {
             CardGroup(title = "课表文件") {
                 row { p -> CoListItem("导出我的课表给 TA", p, onClick = { exportLauncher.launch("cadence-课表.mikcb") }) }
                 row { p ->
-                    CoListItem("导入 TA 的课表", p, enabled = !busy, onClick = {
+                    val label = if (transfer == Transfer.Import) "正在导入 TA 的课表…" else "导入 TA 的课表"
+                    CoListItem(label, p, enabled = !busy, onClick = {
                         if (bound == null) importLauncher.launch(arrayOf("*/*")) else confirmImport = true
                     })
                 }
@@ -257,8 +261,9 @@ fun CoupleScreen(onBack: () -> Unit) {
             // 连上先跑一次，不然要等到下次打开 App 才有 TA 的课表
             onConnected = {
                 val revision = graph.sync.restoreRevision
-                run({
+                run(Transfer.Upload, {
                     val upload = graph.sync.uploadTo(graph.couple, revision)
+                    transfer = Transfer.Download
                     val download = graph.couple.pull()
                     when {
                         upload != null && download != null -> "已连接，上传和拉取均失败，请分别重试"
