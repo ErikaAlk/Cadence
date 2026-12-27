@@ -322,6 +322,7 @@ internal suspend fun buildReport(
     var readStarted: Duration? = null
     var weeksStarted: Duration? = null
     var weeksFinished: Duration? = null
+    var readProgress: String? = null
     val (result, lines, slowest, omitted, timedRequests) = ProviderLog.captureReport {
         graph.accounts.fetchSchedule(sourceId,
             onDiagnosticStart = {
@@ -334,8 +335,12 @@ internal suspend fun buildReport(
                 onProgress("正在读取课表…")
             },
             onDiagnosticPage = if (BuildConfig.DEBUG) { html -> pageInfo = dumpPage(filesDir, html) } else null,
-            onPageProgress = { onProgress(pageReadStatus(it)) },
+            onPageProgress = { number ->
+                readProgress = "尝试访问 $number 个网页入口"
+                onProgress(pageReadStatus(number))
+            },
             onWeekProgress = { completed, total ->
+                readProgress = "已校验 $completed/$total 周"
                 if (completed == 0) weeksStarted = requested.elapsedNow()
                 if (completed == total) weeksFinished = requested.elapsedNow()
                 onProgress(weekReadStatus(completed, total))
@@ -352,6 +357,7 @@ internal suspend fun buildReport(
         append("排队 ${queued.inWholeMilliseconds} 毫秒 · 登录准备与验证 ${authentication.inWholeMilliseconds} 毫秒")
         if (reading != null) {
             append("\n读取与解析 ${(elapsed - reading).inWholeMilliseconds} 毫秒")
+            readProgress?.let { append(" · $it") }
             val start = weeksStarted
             val finish = weeksFinished
             if (start != null) {
