@@ -120,9 +120,11 @@ class SyncCoordinator(
         }
     }
 
-    suspend fun syncOnOpen(source: ScheduleSource): SyncOutcome {
+    val restoreRevision get() = repo.restoreRevision
+
+    suspend fun syncOnOpen(source: ScheduleSource, openedAt: Long = repo.restoreRevision): SyncOutcome {
         if (!source.shouldSyncOnOpen()) return SyncOutcome.NoChanges
-        return request(source.id, accounts.revision(source.id), repo.restoreRevision, automatic = true).await() ?: SyncOutcome.NoChanges
+        return request(source.id, accounts.revision(source.id), openedAt, automatic = true).await() ?: SyncOutcome.NoChanges
     }
 
     private fun ScheduleSource.shouldSyncOnOpen(): Boolean {

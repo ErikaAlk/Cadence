@@ -17,8 +17,8 @@ internal class ForegroundRequests {
     private val pending = AtomicReference<(suspend () -> Unit)?>(null)
     private val mutex = Mutex()
 
-    fun submit(scope: CoroutineScope, sync: suspend () -> Unit) {
-        pending.set(sync)
+    fun submit(scope: CoroutineScope, restoreRevision: Long, sync: suspend (Long) -> Unit) {
+        pending.set { sync(restoreRevision) }
         scope.launch {
             mutex.withLock { pending.getAndSet(null)?.invoke() }
         }
@@ -36,7 +36,7 @@ object ForegroundSync {
     fun trigger(context: Context) {
         val app = context.applicationContext
         val graph = app.graph
-        requests.submit(graph.scope) {
+        requests.submit(graph.scope, graph.sync.restoreRevision) { revision ->
             val sources = graph.repository.currentSources()
             // 保活注册每次打开都要更新，课表同步单独检查六小时间隔。
             if (graph.settings.current().keepAliveEnabled) {
@@ -47,7 +47,7 @@ object ForegroundSync {
                 }
             }
             for (source in sources) {
-                when (val outcome = graph.sync.syncOnOpen(source)) {
+                when (val outcome = graph.sync.syncOnOpen(source, revision)) {
                     is SyncOutcome.Applied -> ProviderLog.d(
                         TAG,
                         "打开同步：" + outcome.diff.changeCount + " 处变化，" + outcome.conflicts.size + " 处和本地覆盖冲突",

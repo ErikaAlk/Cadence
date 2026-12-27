@@ -12,17 +12,26 @@ class ForegroundSyncTest {
         val started = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
         val order = mutableListOf<Int>()
+        var revision = 0L
+        val opened = mutableListOf<Long>()
         coroutineScope {
-            requests.submit(this) {
+            requests.submit(this, revision) {
                 started.complete(Unit)
                 release.await()
                 order += 1
             }
             started.await()
-            requests.submit(this) { order += 2 }
-            requests.submit(this) { order += 3 }
+            requests.submit(this, revision) { order += 2 }
+            requests.submit(this, revision) {
+                order += 3
+                opened += it
+            }
+            revision++
             release.complete(Unit)
         }
         assertEquals(listOf(1, 3), order)
+        assertEquals(listOf(0L), opened)
+        coroutineScope { requests.submit(this, revision) { opened += it } }
+        assertEquals(listOf(0L, 1L), opened)
     }
 }
