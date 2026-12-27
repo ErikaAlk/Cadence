@@ -349,6 +349,7 @@ class LzuMobileTest {
         val session = sessions.single()
         assertEquals(1, session.startPeriod)
         assertEquals(2, session.endPeriod)
+        assertEquals(listOf(1..1, 2..2), session.originalPeriods)
     }
 
     @Test fun `校历缺少总周数时返回明确失败`() {

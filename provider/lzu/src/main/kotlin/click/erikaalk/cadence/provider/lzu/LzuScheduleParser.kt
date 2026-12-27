@@ -170,6 +170,7 @@ object LzuScheduleParser {
 
     private fun mergePeriods(sorted: List<NormalizedSession>, combineOverlaps: Boolean): List<NormalizedSession> {
         val out = mutableListOf<NormalizedSession>()
+        var extending = false
         for (s in sorted) {
             val last = out.lastOrNull()
             val continues = last != null &&
@@ -179,13 +180,14 @@ object LzuScheduleParser {
                 last.location == s.location &&
                 (s.startPeriod == last.endPeriod + 1 || combineOverlaps && s.startPeriod <= last.endPeriod)
             if (continues) {
-                val original = if (combineOverlaps) {
-                    last.originalPeriods.ifEmpty { listOf(last.startPeriod..last.endPeriod) } + listOf(s.startPeriod..s.endPeriod)
-                } else emptyList()
+                // 本轮第一次合并时保留输入段的完整边界，之后再逐段追加。
+                val previous = if (extending) last.originalPeriods else listOf(last.startPeriod..last.endPeriod)
+                val original = previous + listOf(s.startPeriod..s.endPeriod)
                 out[out.lastIndex] = last.copy(endPeriod = maxOf(last.endPeriod, s.endPeriod), originalPeriods = original)
             } else {
                 out += s
             }
+            extending = continues
         }
         return out
     }
