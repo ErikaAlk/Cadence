@@ -156,28 +156,27 @@ class SyncCoordinator(
                 requests.progress(sourceId, revision, restoreRevision, ScheduleProgress(completed, total))
             }) { refreshed = it }
         } ?: return SyncOutcome.SessionChanged
-        return accounts.withSourceLock(sourceId) {
-            if (!accounts.canApplySchedule(sourceId, access)) return@withSourceLock SyncOutcome.SessionChanged
-            accounts.recordScheduleSession(sourceId, refreshed, fetched)
-            if (fetched is ProviderResult.Failure) {
-                return@withSourceLock when (fetched.error) {
-                    ProviderError.AuthExpired -> SyncOutcome.AuthExpired
-
-                    else -> {
-                        ProviderLog.w(TAG, "同步失败：" + fetched.error)
-                        SyncOutcome.Failed(fetched.error)
-                    }
+        // 写库与刷新不可被页面关闭打断。课表提交后即可释放账号锁，供退出和校园卡查询使用。
+        return withContext(NonCancellable) {
+            val (outcome, weeksGrown) = accounts.withSourceLock(sourceId) {
+                if (!accounts.canApplySchedule(sourceId, access)) {
+                    return@withSourceLock RemoteScheduleWriter.SyncCommit(SyncOutcome.SessionChanged, weeksGrown = false)
                 }
+                accounts.recordScheduleSession(sourceId, refreshed, fetched)
+                if (fetched is ProviderResult.Failure) {
+                    val failure = when (fetched.error) {
+                        ProviderError.AuthExpired -> SyncOutcome.AuthExpired
+                        else -> {
+                            ProviderLog.w(TAG, "同步失败：" + fetched.error)
+                            SyncOutcome.Failed(fetched.error)
+                        }
+                    }
+                    return@withSourceLock RemoteScheduleWriter.SyncCommit(failure, weeksGrown = false)
+                }
+                writer.commitSync(sourceId, (fetched as ProviderResult.Success).value, restoreRevision)
             }
-
-            val remote = (fetched as ProviderResult.Success).value
-            // 拉到课表之后的这一段不许被取消（不变量 10）：在设置里点了同步就离开，页面的协程会被取消，
-            // 课表或总周数写进去了，提醒和小组件却还是旧的，下次同步没有变化也补不回来。
-            withContext(NonCancellable) {
-                val (outcome, weeksGrown) = writer.commitSync(sourceId, remote, restoreRevision)
-                if (outcome is SyncOutcome.Applied || weeksGrown) postCommit.onScheduleChanged()
-                outcome
-            }
+            if (outcome is SyncOutcome.Applied || weeksGrown) postCommit.onScheduleChanged()
+            if (accounts.revision(sourceId) == revision) outcome else SyncOutcome.SessionChanged
         }
     }
 
