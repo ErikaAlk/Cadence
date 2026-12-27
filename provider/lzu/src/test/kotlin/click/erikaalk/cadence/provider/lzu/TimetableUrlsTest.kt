@@ -192,6 +192,25 @@ class TimetableUrlsTest {
     }
 
     @Test
+    fun `当前学期入口优先于通用菜单并跳过明确的历史和下学期课表`() {
+        val links = LzuProvider().ScheduleLinks()
+        val home = checkNotNull(links.next())
+        val path = LzuEndpoints.TIMETABLE_PATH
+        val html = """
+            <a href="$path?termid=1">上学期个人课表</a>
+            <a href="/academic/history.do">历年课表</a>
+            <a href="/academic/other.do">查看课表</a>
+            <input type="button" value="下学期课表" onclick="window.open('$path?termid=3')">
+            <a href="/academic/current.do">本 学 期 课 程 表</a>
+        """.trimIndent()
+        links.follow(LzuHttp.Page(home, html), org.jsoup.Jsoup.parse(html, home))
+        assertEquals(LzuEndpoints.BASE + "/academic/current.do", links.next())
+        assertEquals(LzuEndpoints.BASE + "/academic/other.do", links.next())
+        assertEquals(LzuEndpoints.SCHEDULE_CANDIDATES.single(), links.next())
+        assertEquals(null, links.next())
+    }
+
+    @Test
     fun `不带类型参数的教师和教室入口也不能排在个人课表前面`() {
         val links = LzuProvider().ScheduleLinks()
         val home = checkNotNull(links.next())

@@ -190,6 +190,7 @@ class LzuProvider(
         // 同一地址可能同时出现在个人课表按钮、菜单和框架中，保留优先级最高的入口。
         val seen = visited.toMutableSet()
         val personal = mutableListOf<String>()
+        val currentTerm = mutableListOf<String>()
         val menu = mutableListOf<String>()
         val frames = mutableListOf<String>()
         for (link in doc.select("a[href], area[href], frame[src], iframe[src], [onclick]")) {
@@ -198,7 +199,7 @@ class LzuProvider(
             val names = labels.filter { it.isNotBlank() }.map { it.filterNot(Char::isWhitespace) }.toList()
             val frame = link.normalName() == "frame" || link.normalName() == "iframe"
             val attribute = if (frame) "src" else "href"
-            if (names.any { otherSchedule.containsMatchIn(it) }) {
+            if (names.any { otherSchedule.containsMatchIn(it) || otherTerm.containsMatchIn(it) }) {
                 // 页面源码也会列出这些地址，先排除明确属于其他类型的入口。
                 link.absUrl(attribute).academicRequestUrl()?.let(seen::add)
                 for (key in listOf(attribute, "onclick")) {
@@ -209,12 +210,13 @@ class LzuProvider(
             if (frame) frames += link.absUrl("src")
             else if (link.hasAttr("href")) {
                 if (TIMETABLE_TARGET.containsMatchIn(link.attr("href"))) personal += link.absUrl("href")
-                else if (names.any { "课表" in it }) menu += link.absUrl("href")
+                else if (names.any { currentSchedule.containsMatchIn(it) }) currentTerm += link.absUrl("href")
+                else if (names.any { scheduleLabel.containsMatchIn(it) }) menu += link.absUrl("href")
             }
         }
         val found = Followables(
             timetable = (personal + timetableUrlsIn(page.html, doc.baseUri())).sameSite(seen),
-            menu = menu.sameSite(seen),
+            menu = (currentTerm + menu).sameSite(seen),
             structure = frames.sameSite(seen),
         )
         val total = found.timetable.size + found.menu.size + found.structure.size
@@ -238,6 +240,9 @@ class LzuProvider(
         private const val MAX_PAGES = 24
         private const val LOG_LINKS = 6
         private val otherSchedule = Regex("""(?:教师|教室|班级)(?:个人)?课(?:程)?表""")
+        private val otherTerm = Regex("""^(?:查看|查询)?(?:上学期|下学期|上一学期|下一学期|历年|历史|往期)(?:个人)?课(?:程)?表""")
+        private val currentSchedule = Regex("""(?:本学期|当前学期)(?:个人)?课(?:程)?表(?!格)""")
+        private val scheduleLabel = Regex("""课(?:程)?表(?!格)""")
 
     }
 }
