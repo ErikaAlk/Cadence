@@ -248,12 +248,12 @@ class SyncCoordinator(
         }) { refreshed = it }
         if (accounts.revision(sourceId) != revision || repo.restoreRevision != restoreRevision) return interrupted()
         if (fetched is ProviderResult.Success) report(ScheduleProgress.Updating)
-        // 写库与刷新不可被页面关闭打断。课表提交后即可释放账号锁，供退出和校园卡查询使用。
-        return withContext(NonCancellable) {
-            val (outcome, weeksGrown) = accounts.withSourceLock(sourceId) {
-                if (!accounts.canApplySchedule(sourceId, access)) {
-                    return@withSourceLock RemoteScheduleWriter.SyncCommit(SyncOutcome.SessionChanged, weeksGrown = false)
-                }
+        // 等待账号锁和核验会话时仍可取消。开始写入后必须完成提交与提醒刷新。
+        val (outcome, weeksGrown) = accounts.withSourceLock(sourceId) {
+            if (!accounts.canApplySchedule(sourceId, access) || repo.restoreRevision != restoreRevision) {
+                return@withSourceLock RemoteScheduleWriter.SyncCommit(interrupted(), weeksGrown = false)
+            }
+            withContext(NonCancellable) {
                 accounts.recordScheduleSession(sourceId, refreshed, fetched)
                 if (fetched is ProviderResult.Failure) {
                     val failure = when (fetched.error) {
@@ -263,10 +263,12 @@ class SyncCoordinator(
                             SyncOutcome.Failed(fetched.error)
                         }
                     }
-                    return@withSourceLock RemoteScheduleWriter.SyncCommit(failure, weeksGrown = false)
+                    return@withContext RemoteScheduleWriter.SyncCommit(failure, weeksGrown = false)
                 }
                 writer.commitSync(sourceId, (fetched as ProviderResult.Success).value, restoreRevision)
             }
+        }
+        return withContext(NonCancellable) {
             if (outcome is SyncOutcome.Applied || weeksGrown) {
                 report(ScheduleProgress.Refreshing)
                 postCommit.onScheduleChanged()

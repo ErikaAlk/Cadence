@@ -112,7 +112,7 @@ class SchoolAccounts(
         fresh: Boolean = false,
         expectedRevision: Long = revision(sourceId),
     ): ProviderResult<Access> = withSourceLock(sourceId) {
-        if (revision(sourceId) != expectedRevision) {
+        if (!isActive(sourceId, expectedRevision)) {
             return@withSourceLock ProviderResult.Failure(ProviderError.AuthExpired)
         }
         val refresh = fresh && !recentLogins.consume(sourceId, SystemClock.elapsedRealtime())
@@ -122,13 +122,19 @@ class SchoolAccounts(
         }
     }
 
-    /** 持有来源锁。另一项请求可能已确认登录失效，此时账号代次仍然相同。 */
+    private fun isActive(sourceId: String, expected: Long): Boolean {
+        val state = accountState(sourceId)
+        return state.revision == expected && !state.changed.isCompleted
+    }
+
+    /** 持有来源锁。退出通知会先于凭据清理到达。 */
     internal suspend fun isCurrent(sourceId: String, access: Access) =
-        access.revision == revision(sourceId) && repository.source(sourceId)?.authState == AuthState.CONNECTED
+        repository.source(sourceId)?.authState == AuthState.CONNECTED && isActive(sourceId, access.revision)
 
     /** 持有来源锁时检查。校园卡重新认证可能在同一账号下换发会话。 */
     internal suspend fun canApplySchedule(sourceId: String, access: Access) =
-        isCurrent(sourceId, access) && withContext(Dispatchers.IO) { authStore.load(sourceId) == access.session }
+        isCurrent(sourceId, access) && withContext(Dispatchers.IO) { authStore.load(sourceId) == access.session } &&
+            isActive(sourceId, access.revision)
 
     private suspend fun clearCached(sourceId: String) {
         withContext(Dispatchers.IO) { authStore.clearDiagnosticPage() }

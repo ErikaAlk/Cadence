@@ -664,6 +664,22 @@ class RemoteScheduleWriterTest {
     }
 
     @Test
+    fun `退出已确认但凭据尚未清理时也禁止提交旧课表`() = runTest {
+        val accounts = SchoolAccounts(ProviderRegistry(emptyList()), AuthStore(ApplicationProvider.getApplicationContext()), repo)
+        val source = ScheduleSource("school", "school", "教务", SourceType.SCHOOL, authState = AuthState.CONNECTED)
+        repo.upsertSource(source)
+        val access = SchoolAccounts.Access(ProviderSession(emptyMap()), accounts.revision(source.id))
+        val logout = accounts.withSourceLock(source.id) {
+            assertEquals(true, accounts.isCurrent(source.id, access))
+            val leaving = launch(start = CoroutineStart.UNDISPATCHED) { accounts.logout(source.id) }
+            assertEquals(false, accounts.isCurrent(source.id, access))
+            leaving
+        }
+        logout.join()
+        assertEquals(AuthState.NOT_CONNECTED, repo.source(source.id)?.authState)
+    }
+
+    @Test
     fun `退出通知到达时等待认证的校园卡查询立即结束`() = runTest {
         val accounts = SchoolAccounts(ProviderRegistry(emptyList()), AuthStore(ApplicationProvider.getApplicationContext()), repo)
         val logout = accounts.withSourceLock("school") {
