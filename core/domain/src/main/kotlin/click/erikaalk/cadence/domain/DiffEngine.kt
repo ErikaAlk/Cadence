@@ -290,14 +290,15 @@ object DiffEngine {
         }
         val groups = sessions.map { it.beforeWeekMerge }.filter { it.isNotEmpty() }.distinct()
         val parts = groups.flatten()
-        val matching = edited.mapNotNullTo(hashSetOf()) { candidate(it, parts) }
+        val matching = edited.mapNotNull { old -> candidate(old, parts)?.let { it to old.weeks } }
+            .groupBy({ it.first }, { it.second })
         val restore = groups.filterTo(hashSetOf()) { group -> group.any { it in matching } }
         val restored = mutableSetOf<List<NormalizedSession>>()
         val expanded = sessions.flatMap { remote ->
             val group = remote.beforeWeekMerge
             when {
                 group !in restore -> listOf(remote)
-                restored.add(group) -> group
+                restored.add(group) -> restoreWeekRanges(group, matching)
                 else -> emptyList()
             }
         }
@@ -311,6 +312,24 @@ object DiffEngine {
                 remote.copy(startPeriod = range.first, endPeriod = range.last, originalPeriods = emptyList())
             } else listOf(remote)
         })
+    }
+
+    /** 个人修改可能覆盖多个教务周段。新增周段时，保留原来一起修改的完整范围。 */
+    private fun restoreWeekRanges(
+        group: List<NormalizedSession>,
+        matching: Map<NormalizedSession, List<WeekSet>>,
+    ): List<NormalizedSession> {
+        val first = group.first()
+        if (group.any { it.startPeriod != first.startPeriod || it.endPeriod != first.endPeriod }) return group
+        val ranges = group.flatMap { matching[it].orEmpty() }.distinct()
+        val parts = group.toMutableList()
+        for (weeks in ranges) {
+            val covered = parts.filter { (it.weeks intersect weeks).isNotEmpty }
+            if (covered.size < 2 || covered.fold(WeekSet.EMPTY) { total, part -> total + part.weeks } != weeks) continue
+            parts.removeAll(covered.toSet())
+            parts += first.copy(weeks = weeks)
+        }
+        return parts
     }
 
     private fun diffCourse(local: CourseWithSessions, remote: NormalizedCourse): CourseDiff {
