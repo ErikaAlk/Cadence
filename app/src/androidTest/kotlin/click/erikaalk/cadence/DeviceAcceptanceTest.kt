@@ -62,6 +62,31 @@ class DeviceAcceptanceTest {
     }
 
     @Test
+    fun cloudSecretIsDurableOnReturn() {
+        val id = UUID.randomUUID().toString()
+        val store = graph.authStore
+        val file = File(context.applicationInfo.dataDir, "shared_prefs/cadence_auth.xml")
+        val query = XPathFactory.newInstance().newXPath()
+            .compile("string(/map/string[@name='secret_$id'])")
+        fun savedValue() = file.inputStream().use { query.evaluate(org.xml.sax.InputSource(it)) }
+        try {
+            repeat(4) {
+                val value = UUID.randomUUID().toString()
+                store.putSecret(id, value)
+                val encrypted = savedValue()
+                assertTrue(encrypted.isNotBlank() && !encrypted.contains(value))
+                val prefs = context.getSharedPreferences("cadence_auth", Context.MODE_PRIVATE)
+                assertTrue(encrypted == prefs.getString("secret_$id", null))
+                assertTrue(value == store.secret(id))
+            }
+            store.clearSecret(id)
+            assertEquals("", savedValue())
+        } finally {
+            store.clearSecret(id)
+        }
+    }
+
+    @Test
     fun schoolLogoutIsDurableOnReturn() {
         val id = UUID.randomUUID().toString()
         val store = graph.authStore

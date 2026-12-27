@@ -129,7 +129,7 @@ class AuthStore(context: Context) {
     // ── 任意密文（目前只有 WebDAV 应用密码）────────────────
 
     fun putSecret(key: String, value: String) {
-        prefs.edit().putString(secretPrefKey(key), encrypt(value)).apply()
+        check(prefs.edit().putString(secretPrefKey(key), encrypt(value)).commit()) { "保存网盘凭据失败" }
     }
 
     fun secret(key: String): String? {
