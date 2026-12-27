@@ -92,7 +92,8 @@ class ReminderScheduler(
         val settings = graph.settings.current()
         val channel = presenter(settings)
         access.value = permission
-        if (!settings.remindersEnabled) {
+        val allowed = permission == ReminderAccess.ALLOWED
+        if (!settings.remindersEnabled || (!allowed && !hasWidgets())) {
             channel.clear()
             cancelAlarm()
             return false
@@ -101,7 +102,6 @@ class ReminderScheduler(
         val resolver = graph.repository.currentResolver()
         val now = ZonedDateTime.now()
 
-        val allowed = permission == ReminderAccess.ALLOWED
         val window = ReminderPlanner.window(resolver, now, notificationsAllowed = allowed)
         val active = window.active
         val exact = canScheduleExact()
@@ -115,7 +115,7 @@ class ReminderScheduler(
 
         // 连排课可能没有第二次提醒，小组件仍要在下一节开始时结束倒计时。
         val nextStart = window.nextStart
-        val currentEnd = window.currentEnd?.takeIf { hasWidgets() }
+        val currentEnd = window.currentEnd?.takeIf { !allowed || hasWidgets() }
         val wake = nextWake(
             now,
             activeHideAt = active?.hideAt,
