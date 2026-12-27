@@ -43,6 +43,7 @@ import click.erikaalk.cadence.provider.ProviderError
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
+import click.erikaalk.cadence.domain.DiffEngine
 import kotlinx.coroutines.withContext
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -384,6 +385,27 @@ class RemoteScheduleWriterTest {
         assertEquals("C303", override(id)?.location)
         assertEquals(WeekSet.of(17), db.sessions().getAll().single { it.id != id }.toModel().weeks)
         assertEquals(SyncOutcome.NoChanges, writer.commit(remote(merged)))
+    }
+
+    @Test
+    fun `原样同步跳过个人修改查询且多门连排变化只查询一次`() = runTest {
+        val slot = monday.copy(originalPeriods = listOf(3..3, 4..4))
+        fun schedule(session: NormalizedSession) = remote().copy(courses = (1..3).map {
+            NormalizedCourse("c$it", "课程$it", listOf(session.copy(sourceSessionId = "s$it")))
+        })
+        writer.commit(schedule(slot))
+        val local = repo.coursesWithSessions("school")
+        val id = local.first().sessions.single().id
+        repo.setOverride(SessionOverride(id, location = "C303"))
+        var queries = 0
+        suspend fun compare(session: NormalizedSession) = DiffEngine.diffWithOverrides(local, schedule(session)) {
+            queries++
+            db.overrides().bySource("school").mapTo(hashSetOf()) { it.sessionId }
+        }
+        assertEquals(false, compare(slot).hasChanges)
+        assertEquals(0, queries)
+        assertEquals(3, compare(slot.copy(location = "B201")).changedCourses.size)
+        assertEquals(1, queries)
     }
 
     @Test

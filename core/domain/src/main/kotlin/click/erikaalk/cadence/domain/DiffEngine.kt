@@ -176,6 +176,26 @@ object DiffEngine {
         local: List<CourseWithSessions>,
         remote: NormalizedSchedule,
         overriddenSessionIds: Set<String> = emptySet(),
+    ): ScheduleDiff = compareCourses(local, remote) { _, _ -> overriddenSessionIds }
+
+    /** 同步时先比较原排课，仅在变化的课程可能需要恢复分段时读取一次个人修改。 */
+    suspend fun diffWithOverrides(
+        local: List<CourseWithSessions>,
+        remote: NormalizedSchedule,
+        loadIds: suspend () -> Set<String>,
+    ): ScheduleDiff {
+        var loaded: Set<String>? = null
+        return compareCourses(local, remote) { old, incoming ->
+            loaded ?: if (old.sessions.isNotEmpty() && (incoming.sessions.any { it.hasMergedPeriods } ||
+                hasSplitWeeks(old) || hasAdjacentPeriods(old))
+            ) loadIds().also { loaded = it } else emptySet()
+        }
+    }
+
+    private inline fun compareCourses(
+        local: List<CourseWithSessions>,
+        remote: NormalizedSchedule,
+        overrides: (CourseWithSessions, NormalizedCourse) -> Set<String>,
     ): ScheduleDiff {
         val sourceId = remote.sourceId
         val localOfSource = local.filter { it.course.sourceId == sourceId }
@@ -198,6 +218,7 @@ object DiffEngine {
                 unchanged++
                 continue
             }
+            val overriddenSessionIds = overrides(match, rc)
             val adjusted = rc.preserveLocalPeriods(match, overriddenSessionIds)
                 .preserveLocalWeeks(match, overriddenSessionIds)
                 .preserveOverriddenPeriods(match, overriddenSessionIds)
