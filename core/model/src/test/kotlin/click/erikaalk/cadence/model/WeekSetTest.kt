@@ -118,6 +118,19 @@ class WeekSetTest {
     }
 
     @Test
+    fun `导出单双周标记忽略范围外的位且允许不连续周次`() {
+        val unused = WeekSet(Long.MIN_VALUE or (1L shl WeekSet.MAX_WEEK))
+        val odds = unused + WeekSet.of(1, 7, 59)
+        val evens = unused + WeekSet.of(2, 8, 60)
+        assertTrue(odds.isOddOnly())
+        assertTrue(evens.isEvenOnly())
+        assertFalse((odds + evens).isOddOnly())
+        assertFalse((odds + evens).isEvenOnly())
+        assertFalse((unused + WeekSet.of(1)).isOddOnly())
+        assertFalse((unused + WeekSet.of(60)).isEvenOnly())
+    }
+
+    @Test
     fun `单个周次不算单周或双周`() {
         assertFalse(WeekSet.of(3).isOddOnly())
         assertFalse(WeekSet.of(4).isEvenOnly())

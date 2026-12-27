@@ -38,9 +38,9 @@ value class WeekSet(val bits: Long) {
         else WeekSet(bits and (1L shl (week - 1)).inv())
 
     /** 是否只落在单周上，且至少两个周次——只有一个周次时说「单周」没有意义。 */
-    fun isOddOnly(): Boolean = toList().let { list -> list.size >= 2 && list.all { it % 2 == 1 } }
+    fun isOddOnly(): Boolean = count >= 2 && validBits and EVEN_WEEKS == 0L
 
-    fun isEvenOnly(): Boolean = toList().let { list -> list.size >= 2 && list.all { it % 2 == 0 } }
+    fun isEvenOnly(): Boolean = count >= 2 && validBits and ODD_WEEKS == 0L
 
     /** 连续区间压缩成 1-8,10,12-16 这种形式。 */
     fun format(): String {
