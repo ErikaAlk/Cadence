@@ -28,6 +28,7 @@ import click.erikaalk.cadence.reminder.REMINDER_NOTIFICATION_ID
 import click.erikaalk.cadence.ui.settings.exportBackup
 import click.erikaalk.cadence.ui.settings.exportDocument
 import click.erikaalk.cadence.ui.settings.readDocument
+import click.erikaalk.cadence.ui.settings.writeSchedule
 import java.io.File
 import java.time.Instant
 import java.time.ZonedDateTime
@@ -168,7 +169,11 @@ class DeviceAcceptanceTest {
             val sync = SyncCoordinator(db, repo, graph.registry, graph.authStore, graph.postCommit, this)
             val openedAt = sync.restoreRevision
             files.exportBackup(Uri.fromFile(original), context.cacheDir, graph.backup)
+            val calendar = IcsExport.build(repo.currentSchedule())
             files.readDocument(Uri.fromFile(original)) { backup.prepareImport(it) }.use { backup.restore(it) }
+            val output = checkNotNull(files.openOutputStream(Uri.fromFile(restored), "wt"))
+            assertEquals("课表已从备份恢复，请重新导出", output.writeSchedule(sync, openedAt, calendar))
+            assertEquals(0L, restored.length())
             val cancelled = files.exportDocument(Uri.fromFile(original), sync, openedAt) { IcsExport.build(it) }
             assertEquals("课表已从备份恢复，请重新导出", cancelled)
             files.exportBackup(Uri.fromFile(restored), context.cacheDir, backup)
