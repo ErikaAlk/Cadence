@@ -466,8 +466,14 @@ class ScheduleRepository(
         }
     }
 
-    suspend fun setSemesterStart(id: String, startDate: LocalDate): Boolean =
-        editSemester(id) { checkNotNull(it).copy(startDate = startDate) }
+    suspend fun setSemesterStart(original: Semester, startDate: LocalDate): Boolean =
+        editSemester(original.id) { latest ->
+            checkNotNull(latest)
+            if (latest.firstMonday != original.firstMonday || latest.totalWeeks < original.totalWeeks) {
+                return@editSemester null
+            }
+            latest.copy(startDate = startDate)
+        }
 
     private suspend fun editSemester(expectedId: String?, edit: (Semester?) -> Semester?): Boolean = db.withTransaction {
         val latest = activeSemester()

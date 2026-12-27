@@ -51,6 +51,8 @@ import click.erikaalk.cadence.provider.ProviderError
 import click.erikaalk.cadence.provider.ProviderLog
 import click.erikaalk.cadence.provider.ProviderResult
 import click.erikaalk.cadence.ui.LocalToday
+import click.erikaalk.cadence.ui.LocalSnackBar
+import kotlinx.coroutines.Dispatchers
 import click.erikaalk.coloroskit.components.CoAlertDialog
 import click.erikaalk.coloroskit.components.CoBarAction
 import click.erikaalk.coloroskit.components.CoBottomSheet
@@ -194,6 +196,7 @@ fun SemesterSheet(onDismiss: () -> Unit) {
 @Composable
 fun CurrentWeekDialog(onDismiss: () -> Unit, onPickDate: () -> Unit) {
     val graph = LocalContext.current.graph
+    val snackBar = LocalSnackBar.current
 
     val schedule by graph.uiSchedule.collectAsStateWithLifecycle()
     val current = schedule ?: return
@@ -220,7 +223,10 @@ fun CurrentWeekDialog(onDismiss: () -> Unit, onPickDate: () -> Unit) {
                 // 改开学日期和后处理链（不变量 10）不能跟着断，所以放在 App 级的作用域里
                 val date = TeachingWeeks.firstMondayFor(today, week)
                 graph.scope.launch {
-                    if (!graph.repository.setSemesterStart(semester.id, date)) return@launch
+                    if (!graph.repository.setSemesterStart(semester, date)) {
+                        withContext(Dispatchers.Main) { snackBar.show("学期已变更，请重新核对本周周次") }
+                        return@launch
+                    }
                     graph.settings.confirmSemester(date)
                     graph.postCommit.onScheduleChanged()
                 }

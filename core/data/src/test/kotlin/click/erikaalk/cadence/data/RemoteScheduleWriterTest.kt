@@ -383,10 +383,23 @@ class RemoteScheduleWriterTest {
         assertEquals(renamed, repo.activeSemester())
 
         val date = initial.firstMonday.minusWeeks(1)
-        assertEquals(true, repo.setSemesterStart(initial.id, date))
+        assertEquals(true, repo.setSemesterStart(initial, date))
         assertEquals(renamed.copy(startDate = date), repo.activeSemester())
         assertEquals(true, repo.saveSemester(initial, initial.name, initial.firstMonday, 20))
         assertEquals(renamed.copy(startDate = date, totalWeeks = 20), repo.activeSemester())
+    }
+
+    @Test
+    fun `校准提交前同一学期的开学日期已变化时保留新日期`() = runTest {
+        val initial = Semester("term", "school", null, "秋季", LocalDate.of(2026, 9, 7), 16, true)
+        repo.setActiveSemester(initial)
+        val latest = initial.copy(startDate = initial.firstMonday.minusWeeks(1))
+        repo.setActiveSemester(latest)
+        assertEquals(false, repo.setSemesterStart(initial, initial.firstMonday.plusWeeks(1)))
+        assertEquals(latest, repo.activeSemester())
+        repo.setActiveSemester(initial.copy(totalWeeks = 12))
+        assertEquals(false, repo.setSemesterStart(initial, initial.firstMonday.minusWeeks(2)))
+        assertEquals(initial.copy(totalWeeks = 12), repo.activeSemester())
     }
 
     @Test
@@ -421,7 +434,7 @@ class RemoteScheduleWriterTest {
         val next = initial.copy(id = "next", name = "春季", startDate = LocalDate.of(2027, 3, 1))
         repo.setActiveSemester(next)
         assertEquals(false, repo.saveSemester(initial, "上学期", initial.firstMonday, 19))
-        assertEquals(false, repo.setSemesterStart(initial.id, initial.firstMonday))
+        assertEquals(false, repo.setSemesterStart(initial, initial.firstMonday))
         assertEquals(next, repo.activeSemester())
     }
 

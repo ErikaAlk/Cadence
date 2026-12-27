@@ -66,7 +66,7 @@ class ExternalEventsTest {
         val start = day.atTime(8, 0)
         val end = day.atTime(8, 45)
         assertTrue(repo.saveSemester(null, "秋季", day.minusWeeks(1), 16))
-        assertTrue(repo.setSemesterStart(checkNotNull(repo.activeSemester()).id, day))
+        assertTrue(repo.setSemesterStart(checkNotNull(repo.activeSemester()), day))
         assertEquals(EventWrite.CHANGED, repo.putExternalEvent(app, "task-1", "晚自习", null, start, end))
         assertEquals(EventWrite.OUTSIDE_SCHEDULE, repo.putExternalEvent(app, "task-1", "晚自习", null, start.minusWeeks(1), end.minusWeeks(1)))
         assertEquals(listOf(week7), repo.currentResolver().classesOn(day).map { it.session.id })
