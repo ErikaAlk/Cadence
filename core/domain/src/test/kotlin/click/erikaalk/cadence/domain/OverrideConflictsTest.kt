@@ -27,10 +27,20 @@ class OverrideConflictsTest {
     private fun EffectiveSession.withRemote(transform: (CourseSession) -> CourseSession) = copy(session = transform(session))
 
     @Test
+    fun `同一节次的单双周调课能区分各自的上课周次`() {
+        val odd = locationOverridden("甲", "乙", "丙", "a").withRemote { it.copy(weeks = WeekSet.odd(1, 5)) }
+        val even = locationOverridden("甲", "乙", "丙", "b").withRemote { it.copy(weeks = WeekSet.even(2, 6)) }
+        assertEquals(
+            listOf("周一 第 3-4 节 · 1-5 周 单周", "周一 第 3-4 节 · 2-6 周 双周"),
+            OverrideConflicts.pending(listOf(odd, even)).map { it.slot },
+        )
+    }
+
+    @Test
     fun `教务改了覆盖过的教室，报一条冲突，两边的值都写出来`() {
         val conflicts = OverrideConflicts.pending(listOf(locationOverridden("天山堂 A101", "天山堂 A110", "天山堂 B202")))
         assertEquals(
-            listOf(OverrideConflict("s1", OverrideField.LOCATION, "高等数学", "周一 第 3-4 节", mine = "天山堂 A101", remote = "天山堂 B202")),
+            listOf(OverrideConflict("s1", OverrideField.LOCATION, "高等数学", "周一 第 3-4 节 · 1-16 周", mine = "天山堂 A101", remote = "天山堂 B202")),
             conflicts,
         )
     }
@@ -74,7 +84,7 @@ class OverrideConflictsTest {
         assertEquals(OverrideField.PERIODS, conflict.field)
         assertEquals("第 4-5 节", conflict.mine)
         assertEquals("第 3-5 节", conflict.remote)
-        assertEquals("周二 第 4-5 节", conflict.slot)
+        assertEquals("周二 第 4-5 节 · 1-16 周", conflict.slot)
     }
 
     @Test
@@ -92,7 +102,7 @@ class OverrideConflictsTest {
         assertEquals(listOf(OverrideField.DAY, OverrideField.WEEKS), conflicts.map { it.field })
         assertEquals("周四" to "周三", conflicts[0].mine to conflicts[0].remote)
         assertEquals("1-16 周" to "1-8 周", conflicts[1].mine to conflicts[1].remote)
-        assertEquals("周四 第 1 节", conflicts[0].slot)
+        assertEquals("周四 第 1 节 · 1-16 周", conflicts[0].slot)
     }
 
     @Test

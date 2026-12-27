@@ -16,7 +16,7 @@ private val DAY_NAMES = listOf("周一", "周二", "周三", "周四", "周五",
 internal fun periodRangeText(start: Int, end: Int) =
     if (start == end) "第 $start 节" else "第 $start-$end 节"
 
-private fun slot(day: DayOfWeek, start: Int, end: Int, weeks: WeekSet): String =
+internal fun slot(day: DayOfWeek, start: Int, end: Int, weeks: WeekSet): String =
     "${DAY_NAMES[day.value - 1]} ${periodRangeText(start, end)} · ${WeekSetText.describe(weeks)}"
 
 fun NormalizedSession.scheduleDescription() = listOfNotNull(

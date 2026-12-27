@@ -767,7 +767,7 @@ class RemoteScheduleWriterTest {
 
         val conflicts = sync(monday.copy(location = "天山堂B201"))
 
-        val expected = OverrideConflict(id, OverrideField.LOCATION, "数据结构", "周一 第 3-4 节", mine = "A101", remote = "天山堂B201")
+        val expected = OverrideConflict(id, OverrideField.LOCATION, "数据结构", "周一 第 3-4 节 · 1-16 周", mine = "A101", remote = "天山堂B201")
         assertEquals(overriddenAt503(id), override(id))
         assertEquals("天山堂B201", db.sessions().byId(id)?.location)
         assertEquals("A101", shownLocation())

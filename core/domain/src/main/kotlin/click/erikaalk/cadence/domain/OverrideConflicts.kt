@@ -23,7 +23,7 @@ data class OverrideConflict(
     val sessionId: String,
     val field: OverrideField,
     val courseName: String,
-    /** 这节课现在排在哪（按覆盖后的值），「周一 第 3-4 节」。一门课有好几次上课时靠它分开。 */
+    /** 按个人修改后的星期、节次和周次区分同一门课的多次安排。 */
     val slot: String,
     /** 用户的覆盖值，写成界面上的字。 */
     val mine: String,
@@ -108,7 +108,7 @@ object OverrideConflicts {
             sessionId = s.id,
             field = field,
             courseName = s.course.shownName,
-            slot = dayText(s.dayOfWeek) + " " + periodRangeText(s.startPeriod, s.endPeriod),
+            slot = slot(s.dayOfWeek, s.startPeriod, s.endPeriod, s.weeks),
             mine = sides.mineText(),
             remote = sides.remoteText(),
         )
