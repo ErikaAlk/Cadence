@@ -69,6 +69,8 @@ import java.time.LocalDate
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.time.Duration
+import kotlin.time.TimeSource
 
 // 保存打开时的学期，提交时才能区分用户编辑与同步期间的变化。
 private val semesterSaver = listSaver<Semester?, Any?>(
@@ -298,11 +300,12 @@ internal suspend fun buildReport(
     onProgress: (String) -> Unit,
 ): String {
     var pageInfo = ""
-    var started = false
+    val requested = TimeSource.Monotonic.markNow()
+    var waiting: Duration? = null
     val (result, lines) = ProviderLog.capture {
         graph.accounts.fetchSchedule(sourceId,
             onDiagnosticStart = {
-                started = true
+                waiting = requested.elapsedNow()
                 onProgress("正在读取课表…")
                 if (BuildConfig.DEBUG) dumpPage(filesDir)
             },
@@ -312,8 +315,10 @@ internal suspend fun buildReport(
             },
         )
     }
-    val report = describeSchedule(result)
-    return if (started) report + trace(lines) + pageInfo else report
+    val queued = waiting ?: return describeSchedule(result)
+    val reading = requested.elapsedNow() - queued
+    val timing = "等待 ${queued.inWholeMilliseconds} 毫秒 · 读取与解析 ${reading.inWholeMilliseconds} 毫秒"
+    return describeSchedule(result, timing) + trace(lines) + pageInfo
 }
 
 internal fun dumpPage(filesDir: File, html: String? = null): String {
@@ -332,12 +337,13 @@ private fun trace(lines: List<String>): String {
     return "\n\n请求轨迹：\n" + lines.joinToString("\n") { "  " + it }
 }
 
-internal fun describeSchedule(result: ProviderResult<NormalizedSchedule>): String {
+internal fun describeSchedule(result: ProviderResult<NormalizedSchedule>, timing: String? = null): String {
     return when (result) {
         is ProviderResult.Success -> {
             val schedule = result.value
             buildString {
                 appendLine("解析成功")
+                if (timing != null) appendLine(timing)
                 appendLine("课程数：" + schedule.courses.size)
                 appendLine()
                 schedule.courses.forEach { c ->
@@ -359,7 +365,7 @@ internal fun describeSchedule(result: ProviderResult<NormalizedSchedule>): Strin
             is ProviderError.Network -> "网络不通：" + e.detail
             is ProviderError.Server -> "学校服务器返回 " + e.code
             is ProviderError.Unknown -> e.detail
-        }
+        } + timing?.let { "\n$it" }.orEmpty()
     }
 }
 
