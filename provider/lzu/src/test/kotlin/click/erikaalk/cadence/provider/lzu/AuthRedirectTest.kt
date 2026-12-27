@@ -8,6 +8,19 @@ import kotlin.test.assertTrue
 
 class AuthRedirectTest {
     @Test
+    fun `同会话跳回原页面时停止且允许换发会话后回到原地址`() {
+        val redirects = RedirectVisits()
+        val home = LzuEndpoints.HOME.toHttpUrl()
+        val menu = requireNotNull(home.resolve("menu.do?term=1"))
+        assertTrue(redirects.enter(home, "a"))
+        assertTrue(redirects.enter(menu, "a"))
+        assertFalse(redirects.enter(requireNotNull(home.resolve("#top")), "a"))
+        assertTrue(redirects.enter(home, "b"))
+        assertFalse(redirects.enter(home, "b"))
+        assertTrue(redirects.enter(requireNotNull(menu.resolve("?term=2")), "a"))
+    }
+
+    @Test
     fun `网页编码参数支持大小写引号及其他参数`() {
         val http = LzuHttp()
         val title = "高等数学（2）"

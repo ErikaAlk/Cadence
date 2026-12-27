@@ -101,15 +101,20 @@ class LzuHttp(client: OkHttpClient = defaultClient()) {
         var current = url.toHttpUrlOrNull()
             ?: return ProviderResult.Failure(ProviderError.Unknown("URL 不合法"))
         var hops = 0
+        val visits = RedirectVisits()
         while (hops <= MAX_REDIRECTS) {
             currentCoroutineContext().ensureActive()
             if (!current.isAcademicOrigin()) {
                 return ProviderResult.Failure(ProviderError.ParseFailed("教务页面地址不属于学校教务系统"))
             }
+            val cookies = jar.header()
+            if (!visits.enter(current, cookies)) {
+                return ProviderResult.Failure(ProviderError.Unknown("教务页面循环跳转"))
+            }
             val request = Request.Builder()
                 .url(current)
                 .header("User-Agent", USER_AGENT)
-                .header("Cookie", jar.header())
+                .header("Cookie", cookies)
                 .header("Accept", "text/html,application/xhtml+xml,*/*")
                 .build()
 
@@ -206,3 +211,13 @@ class SessionJar(session: ProviderSession) {
  */
 internal fun isAuthRedirect(url: HttpUrl): Boolean =
     url.host.equals(LzuEndpoints.SSO_HOST, ignoreCase = true)
+
+/** 只在单条跳转链中记录请求。换发 Cookie 之后允许再次访问原页面。 */
+internal class RedirectVisits {
+    private val seen = mutableSetOf<Pair<HttpUrl, String>>()
+
+    fun enter(url: HttpUrl, cookies: String): Boolean {
+        val target = if (url.fragment == null) url else url.newBuilder().fragment(null).build()
+        return seen.add(target to cookies)
+    }
+}
