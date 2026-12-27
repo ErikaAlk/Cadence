@@ -334,6 +334,7 @@ internal suspend fun buildReport(
                 onProgress("正在读取课表…")
             },
             onDiagnosticPage = if (BuildConfig.DEBUG) { html -> pageInfo = dumpPage(filesDir, html) } else null,
+            onPageProgress = { onProgress(pageReadStatus(it)) },
             onWeekProgress = { completed, total ->
                 if (completed == 0) weeksStarted = requested.elapsedNow()
                 if (completed == total) weeksFinished = requested.elapsedNow()

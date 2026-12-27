@@ -137,6 +137,19 @@ class TimetableUrlsTest {
     }
 
     @Test
+    fun `网页进度从首页计数且不重复统计同一入口`() {
+        val pages = mutableListOf<Int>()
+        val links = LzuProvider().ScheduleLinks(onPageProgress = { pages += it })
+        val home = checkNotNull(links.next())
+        val html = """<a href="#top">课表</a><a href="/menu">课表</a><iframe src="/menu"></iframe>"""
+        links.follow(LzuHttp.Page(home, html), Jsoup.parse(html, home))
+        assertEquals(LzuEndpoints.BASE + "/menu", links.next())
+        assertEquals(LzuEndpoints.SCHEDULE_CANDIDATES.single(), links.next())
+        assertEquals(null, links.next())
+        assertEquals(listOf(1, 2, 3), pages)
+    }
+
+    @Test
     fun `首页框架先访问本学期入口且入口失效时仍能查找菜单`() {
         val links = LzuProvider().ScheduleLinks()
         val home = checkNotNull(links.next())

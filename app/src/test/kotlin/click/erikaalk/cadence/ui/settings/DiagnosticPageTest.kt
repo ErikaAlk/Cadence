@@ -22,6 +22,10 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 
 class DiagnosticPageTest {
+    @Test fun `网页读取进度仅显示当前序号`() {
+        assertEquals("正在读取第 3 个网页…", syncStatus(ScheduleProgress.Page(3)))
+    }
+
     @Test fun `分周读取完成后进入汇总且尚未更新本地课表`() {
         assertEquals("已读取 19/20 周", syncStatus(ScheduleProgress.Weeks(19, 20)))
         assertEquals("正在汇总课表…", syncStatus(ScheduleProgress.Weeks(20, 20)))

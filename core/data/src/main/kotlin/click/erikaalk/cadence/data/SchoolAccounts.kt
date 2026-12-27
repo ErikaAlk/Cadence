@@ -424,6 +424,7 @@ class SchoolAccounts(
         sourceId: String,
         onDiagnosticPage: ((String) -> Unit)? = null,
         onWeekProgress: ((Int, Int) -> Unit)? = null,
+        onPageProgress: ((Int) -> Unit)? = null,
         onScheduleRead: () -> Unit = {},
         onDiagnosticStart: () -> Unit = {},
     ): ProviderResult<NormalizedSchedule> {
@@ -431,7 +432,7 @@ class SchoolAccounts(
         val openedAt = repository.restoreRevision
         val result = readForAccount(sourceId, expected, openedAt) {
             withSyncLock(sourceId) {
-                diagnose(sourceId, expected, openedAt, onDiagnosticPage, onWeekProgress, onDiagnosticStart, onScheduleRead).also {
+                diagnose(sourceId, expected, openedAt, onDiagnosticPage, onWeekProgress, onPageProgress, onDiagnosticStart, onScheduleRead).also {
                     // 等待中的自动同步取得锁前，应当已经能看到本次诊断收到的重试间隔。
                     if (it is ProviderResult.Failure) {
                         retryWindow.recordFailure(sourceId, expected, it.error, SystemClock.elapsedRealtime())
@@ -452,6 +453,7 @@ class SchoolAccounts(
         openedAt: Long,
         onDiagnosticPage: ((String) -> Unit)?,
         onWeekProgress: ((Int, Int) -> Unit)?,
+        onPageProgress: ((Int) -> Unit)?,
         onDiagnosticStart: () -> Unit,
         onScheduleRead: () -> Unit,
     ): ProviderResult<NormalizedSchedule> {
@@ -469,6 +471,7 @@ class SchoolAccounts(
         val result = checkNotNull(registry[sourceId]).fetchSchedule(
             access.session,
             onWeekProgress = onWeekProgress,
+            onPageProgress = onPageProgress,
             onDiagnosticPage = if (onDiagnosticPage == null) null else { html -> page = html },
         ) { refreshed = it }
         return withSourceLock(sourceId) {

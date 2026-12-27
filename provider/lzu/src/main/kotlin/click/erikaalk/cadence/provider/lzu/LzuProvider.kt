@@ -64,11 +64,12 @@ class LzuProvider(
         remoteTermId: String?,
         onDiagnosticPage: ((String) -> Unit)?,
         onWeekProgress: ((Int, Int) -> Unit)?,
+        onPageProgress: ((Int) -> Unit)?,
         onSessionRefreshed: (ProviderSession) -> Unit,
     ): ProviderResult<NormalizedSchedule> = withContext(Dispatchers.IO) {
         if (LzuMobile.hasSession(session)) return@withContext mobile.schedule(session, onWeekProgress)
         val jar = SessionJar(session)
-        val page = locateSchedulePage(jar)
+        val page = locateSchedulePage(jar, onPageProgress)
         // 解析成不成功都要把换发的会话存回去——会话是会话，解析是解析
         jar.refreshed()?.let(onSessionRefreshed)
         when (page) {
@@ -112,8 +113,8 @@ class LzuProvider(
      *
      * 总请求数有上限（[MAX_PAGES]）：找不到就算了，别把学校刷一遍。
      */
-    private suspend fun locateSchedulePage(jar: SessionJar): ProviderResult<SchedulePage> {
-        val links = ScheduleLinks(jar)
+    private suspend fun locateSchedulePage(jar: SessionJar, onPageProgress: ((Int) -> Unit)?): ProviderResult<SchedulePage> {
+        val links = ScheduleLinks(jar, onPageProgress)
         var lastFailure: ProviderResult.Failure? = null
 
         while (true) {
@@ -140,7 +141,10 @@ class LzuProvider(
             ?: ProviderResult.Failure(ProviderError.ParseFailed("没有找到课表页面入口"))
     }
 
-    internal inner class ScheduleLinks(private val jar: SessionJar? = null) {
+    internal inner class ScheduleLinks(
+        private val jar: SessionJar? = null,
+        private val onPageProgress: ((Int) -> Unit)? = null,
+    ) {
         private val visited = mutableSetOf<String>()
         private var requested = 0
         private val current = ArrayDeque<String>()
@@ -170,6 +174,7 @@ class LzuProvider(
                 // 菜单也可能列出刚刚经跳转访问的中间页或失败页。
                 if (jar?.alreadyRequested(url) != true && visited.add(url)) {
                     requested++
+                    onPageProgress?.invoke(requested)
                     readingCurrent = priority != null || url in LzuEndpoints.SCHEDULE_CANDIDATES
                     return url
                 }

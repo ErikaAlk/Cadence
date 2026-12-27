@@ -45,6 +45,7 @@ interface SchoolProvider {
         remoteTermId: String? = null,
         onDiagnosticPage: ((String) -> Unit)? = null,
         onWeekProgress: ((completed: Int, total: Int) -> Unit)? = null,
+        onPageProgress: ((page: Int) -> Unit)? = null,
         onSessionRefreshed: (ProviderSession) -> Unit = {},
     ): ProviderResult<NormalizedSchedule>
 }

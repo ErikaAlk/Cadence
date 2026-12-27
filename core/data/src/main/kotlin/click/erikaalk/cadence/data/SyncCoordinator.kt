@@ -55,6 +55,7 @@ sealed interface ScheduleProgress {
     data object Waiting : ScheduleProgress
     data object Authenticating : ScheduleProgress
     data object Reading : ScheduleProgress
+    data class Page(val number: Int) : ScheduleProgress
     data class Weeks(val completed: Int, val total: Int) : ScheduleProgress
     data object Updating : ScheduleProgress
     data object Refreshing : ScheduleProgress
@@ -281,7 +282,7 @@ class SyncCoordinator(
         report(ScheduleProgress.Reading)
         val fetched = provider.fetchSchedule(access.session, onWeekProgress = { completed, total ->
             report(ScheduleProgress.Weeks(completed, total))
-        }) { refreshed = it }
+        }, onPageProgress = { report(ScheduleProgress.Page(it)) }) { refreshed = it }
         if (accounts.revision(sourceId) != revision || repo.restoreRevision != restoreRevision) return interrupted()
         if (fetched is ProviderResult.Success) report(ScheduleProgress.Updating)
         // 等待账号锁和核验会话时仍可取消。开始写入后必须完成提交与提醒刷新。
