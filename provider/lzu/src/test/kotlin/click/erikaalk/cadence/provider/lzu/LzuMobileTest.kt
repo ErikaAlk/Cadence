@@ -2,6 +2,7 @@ package click.erikaalk.cadence.provider.lzu
 
 import click.erikaalk.cadence.model.WeekSet
 import click.erikaalk.cadence.provider.ProviderError
+import click.erikaalk.cadence.provider.ProviderLog
 import click.erikaalk.cadence.provider.ProviderResult
 import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.runBlocking
@@ -27,9 +28,11 @@ class LzuMobileTest {
         }
         server.start()
         try {
-            val request = Request.Builder().url("http://127.0.0.1:${server.address.port}/page").build()
-            val result = LzuHttp().readPage(request)
+            val request = Request.Builder().url("http://127.0.0.1:${server.address.port}/page?student=private").build()
+            val (result, trace) = ProviderLog.capture { LzuHttp().readPage(request) }
             assertIs<ProviderError.Network>(assertIs<ProviderResult.Failure>(result).error)
+            assertContains(trace.single(), Regex("""读取教务网页 \w+ \d+ 毫秒"""))
+            assertFalse(trace.single().contains("private"))
         } finally {
             server.stop(0)
         }

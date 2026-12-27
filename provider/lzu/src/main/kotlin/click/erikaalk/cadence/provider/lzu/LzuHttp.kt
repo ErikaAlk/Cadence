@@ -57,6 +57,8 @@ class LzuHttp(client: OkHttpClient = defaultClient()) {
     /** 正文由传输层完整读取，读取中断与连接中断走同一条失败路径。 */
     internal suspend fun readPage(request: Request): ProviderResult<WebResponse> =
         suspendCancellableCoroutine { continuation ->
+            val started = System.nanoTime()
+            val log = ProviderLog.requestLogger(TAG)
             val call = endpoint.get(request.url.toString(), request.headers.toMap())
             continuation.invokeOnCancellation { call.cancel() }
             call.enqueue(object : Callback<ByteArray> {
@@ -69,8 +71,10 @@ class LzuHttp(client: OkHttpClient = defaultClient()) {
 
                 override fun onFailure(call: Call<ByteArray>, error: Throwable) {
                     if (!continuation.isActive) return
-                    if (error is IOException) continuation.resume(ProviderResult.Failure(ProviderError.Network(error.javaClass.simpleName)))
-                    else continuation.resumeWithException(error)
+                    if (error !is IOException) return continuation.resumeWithException(error)
+                    val type = error.javaClass.simpleName
+                    log("读取教务网页 $type ${TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)} 毫秒")
+                    continuation.resume(ProviderResult.Failure(ProviderError.Network(type)))
                 }
             })
         }
