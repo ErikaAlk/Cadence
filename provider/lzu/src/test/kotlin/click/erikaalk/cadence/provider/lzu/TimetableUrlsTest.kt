@@ -32,6 +32,19 @@ class TimetableUrlsTest {
     }
 
     @Test
+    fun `首页框架先访问本学期入口且入口失效时仍能查找菜单`() {
+        val links = LzuProvider().ScheduleLinks()
+        val home = checkNotNull(links.next())
+        assertEquals(LzuEndpoints.HOME, home)
+        val html = """<frameset><frame src="/top"><frame src="/menu"></frameset>"""
+        links.follow(LzuHttp.Page(home, html), org.jsoup.Jsoup.parse(html, home))
+        assertEquals(LzuEndpoints.SCHEDULE_CANDIDATES.single(), links.next())
+        assertEquals(LzuEndpoints.BASE + "/top", links.next(ProviderError.Server(404)))
+        assertEquals(LzuEndpoints.BASE + "/menu", links.next())
+        assertEquals(null, links.next())
+    }
+
+    @Test
     fun `多层菜单仍为本学期入口留出请求且总页数不超过限制`() {
         val links = LzuProvider().ScheduleLinks()
         val home = checkNotNull(links.next())

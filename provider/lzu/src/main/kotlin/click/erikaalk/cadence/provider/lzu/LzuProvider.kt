@@ -104,8 +104,7 @@ class LzuProvider(
     /**
      * 找到课表页。
      *
-     * 首页是 frameset，菜单在子 frame 里，课表还要再点一层
-     * （「本学期课表」→「个人课表」），所以是顺着链接找过去的。
+     * 首页是 frameset。先检查直接链接和本学期入口，再逐个读取子框架里的菜单。
      *
      * **不按层走，按可能性走**：一旦在某页上看到 `showTimetable.do`，下一个请求就是它。
      * 按层走会出事——实测「本学期课表」页在第 4 层才出现，那两个课表地址是在第 4 层
@@ -146,7 +145,7 @@ class LzuProvider(
         private var requested = 0
         private val timetable = ArrayDeque<String>()
         private val menu = ArrayDeque<String>()
-        private val structure = ArrayDeque<String>(listOf(LzuEndpoints.HOME))
+        private val structure = ArrayDeque<String>()
         private val terms = ArrayDeque(LzuEndpoints.SCHEDULE_CANDIDATES)
 
         fun next(error: ProviderError? = null): String? {
@@ -156,11 +155,11 @@ class LzuProvider(
             while (requested < MAX_PAGES) {
                 // 菜单层级过多时，给本学期入口和它指向的个人课表留出请求次数。
                 val reserve = MAX_PAGES - requested <= terms.size + 1
-                val url = timetable.removeFirstOrNull()
+                val url = if (requested == 0) LzuEndpoints.HOME else timetable.removeFirstOrNull()
                     ?: (if (reserve) terms.removeFirstOrNull() else null)
                     ?: menu.removeFirstOrNull()
-                    ?: structure.removeFirstOrNull()
                     ?: terms.removeFirstOrNull()
+                    ?: structure.removeFirstOrNull()
                     ?: return null
                 if (visited.add(url)) {
                     requested++
