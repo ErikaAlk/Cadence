@@ -475,7 +475,12 @@ object LzuScheduleParser {
         fun flush() {
             val n = name?.let { cleanName(it) }
             if (n != null) {
-                entries += Entry(n, teacher, location, weeks ?: WeekSet.range(1, DEFAULT_TOTAL_WEEKS))
+                entries += Entry(
+                    n,
+                    teacher?.takeUnless { it.equals("null", ignoreCase = true) },
+                    location?.takeUnless { it.equals("null", ignoreCase = true) },
+                    weeks ?: WeekSet.range(1, DEFAULT_TOTAL_WEEKS),
+                )
             }
             name = null
             teacher = null
@@ -496,6 +501,17 @@ object LzuScheduleParser {
             // 它会被当成同格下一门课的课名，真正的第二门课就跟着错位了。
             if (isNoise(line)) continue
             // 这一行能不能填进当前这门课还空着的位置
+            // 占位文字也占用一个字段，避免把同格下一门课的短标题当成教师。
+            if (name != null && line.equals("null", ignoreCase = true)) {
+                if (teacher == null && weeks == null) {
+                    teacher = line
+                    continue
+                }
+                if (location == null) {
+                    location = line
+                    continue
+                }
+            }
             val next = lines.getOrNull(index)
             val paired = next != null && (
                 line in WEEK_MODIFIERS && isWeekRange(next) ||

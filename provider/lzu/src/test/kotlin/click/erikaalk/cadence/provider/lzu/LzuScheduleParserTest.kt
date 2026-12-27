@@ -242,6 +242,25 @@ class LzuScheduleParserTest {
         }
     }
 
+    @Test fun `网页教师教室中的空值占位文字不进入课表`() {
+        fun session(teacher: String, room: String) = parsed(
+            gridHtml.replace("赵六", teacher).replace("齐云楼302", room),
+        ).single { it.officialName == "工程制图" }.sessions.single()
+        val teacherMissing = session("NULL", "齐云楼302")
+        assertEquals(null, teacherMissing.teacher)
+        assertEquals("齐云楼302", teacherMissing.location)
+        val roomMissing = session("赵六", "null")
+        assertEquals("赵六", roomMissing.teacher)
+        assertEquals(null, roomMissing.location)
+        val bothMissing = session("null", "NULL")
+        assertEquals(null, bothMissing.teacher)
+        assertEquals(null, bothMissing.location)
+        val shared = gridHtml.replace("赵六<br>1-8周<br>齐云楼302", "null<br>1-8周<br>null<br>英语<br>王老师<br>9-16周<br>A101")
+        val courses = parsed(shared).associateBy { it.officialName }
+        assertEquals(WeekSet.range(1, 8), courses.getValue("工程制图").sessions.single().weeks)
+        assertEquals("王老师", courses.getValue("英语").sessions.single().teacher)
+    }
+
     @Test fun `网页课程名为空或只有占位文字时保留原课表`() {
         for (title in listOf("null", " NULL ", "《null》；2", "《 》；2", "；3")) {
             val result = LzuScheduleParser.parse(gridHtml.replace("工程制图", title))
