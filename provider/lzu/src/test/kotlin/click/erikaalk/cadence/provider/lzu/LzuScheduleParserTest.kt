@@ -314,7 +314,10 @@ class LzuScheduleParserTest {
     }
 
     @Test fun `缺损节次不能按行号补齐或只保留末尾数字`() {
-        for (label in listOf("第3--4节", "第三至节", "第3-4-5节", "第X节", "第-4节", "3～", "第３－节", "第１３节")) {
+        for (label in listOf(
+            "第3--4节", "第三至节", "第3-4-5节", "第X节", "第-4节", "3～", "第３－节", "第１３节",
+            "第3节、第X节", "第X节、第4节", "第3、、4节", "第3节、第", "第3节、4", "3、X、4节",
+        )) {
             assertTrue(label, LzuScheduleParser.parse(gridHtml.replace("第3-4节", label)) is LzuScheduleParser.Outcome.NotASchedule)
         }
         val labels = listOf(
@@ -333,6 +336,7 @@ class LzuScheduleParserTest {
             "第1，3，5节" to listOf(1..1, 3..3, 5..5),
             "第三至五、七、八节" to listOf(3..5, 7..8),
             "第3节至第5节" to listOf(3..5),
+            "第3节、第5节" to listOf(3..3, 5..5),
             "第1-3、3-4节" to listOf(1..4),
             "第1-4、2、6节" to listOf(1..4, 6..6),
         )) {

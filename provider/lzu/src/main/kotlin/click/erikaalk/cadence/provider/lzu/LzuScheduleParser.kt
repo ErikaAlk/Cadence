@@ -470,9 +470,14 @@ object LzuScheduleParser {
             return listOf(IntRange.EMPTY)
         }
 
-        val explicit = PERIOD_TOKEN.findAll(t).joinToString("、") { it.value }
+        if ('节' in t) {
+            val outside = PERIOD_TOKEN.replace(t, "")
+            if ('第' in outside || '节' in outside || PERIOD_NUMBER.containsMatchIn(outside)) {
+                return listOf(IntRange.EMPTY)
+            }
+        }
         fun number(value: String) = value.toIntOrNull() ?: CN_DIGITS[value] ?: 0
-        val ranges = PERIOD_RANGE.findAll(explicit.ifEmpty { t }).map { match ->
+        val ranges = PERIOD_RANGE.findAll(t).map { match ->
             val start = number(match.groupValues[1])
             val end = match.groups[2]?.value?.let(::number) ?: start
             start..end
