@@ -973,7 +973,7 @@ object LzuScheduleParser {
     // 「1,3,5周」共用一个标记，只有完整周次之后才开始下一组。
     private val WEEK_PREFIX = Regex("""([,，、;；]\s*[单双全]周)\s+(?=第?\s*$DIGIT)""")
     private val WEEK_SEPARATOR = Regex("""(?<=[周单双）)])(?:\s*[,，、;；]\s*(?=(?:[单双全]周(?:\s*[(（]\s*)?)?第?\s*$DIGIT)|\s+(?=第?\s*$DIGIT))""")
-    private val CLOCK = Regex("""$DIGIT{1,2}\s*[:：]\s*$DIGIT{2}""")
+    private val CLOCK = Regex("""$DIGIT{1,2}(?:\s*[:：]\s*$DIGIT{2}){1,2}""")
     private const val CHINESE_PERIOD = "[一二三四五六七八九十]+"
     private val PERIOD_NUMBER = Regex("""$CHINESE_PERIOD|$NUMBER""")
     private val PERIOD_TOKEN = Regex("""第?\s*(?:$PERIOD_NUMBER)(?:\s*节?\s*[-–—－~～至、,，]\s*第?\s*(?:$PERIOD_NUMBER))*\s*节""")
