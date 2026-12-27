@@ -102,8 +102,9 @@ class LzuHttp(client: OkHttpClient = defaultClient()) {
      *
      * cookie 罐由调用方持有并跨请求复用——**一次抓取要走好几页**，
      * 每页都从原始会话重新开始的话，中途换发的会话下一页就丢了。
+     * 同一轮查找中若另一条路径已经请求过目标页面，返回 null 继续检查其他入口。
      */
-    suspend fun get(url: String, jar: SessionJar): ProviderResult<Page> {
+    suspend fun get(url: String, jar: SessionJar): ProviderResult<Page>? {
         var current = url.toHttpUrlOrNull()
             ?: return ProviderResult.Failure(ProviderError.ParseFailed("教务页面地址无效"))
         var hops = 0
@@ -120,7 +121,7 @@ class LzuHttp(client: OkHttpClient = defaultClient()) {
             if (!visits.enter(current, cookies)) {
                 return ProviderResult.Failure(ProviderError.ParseFailed("教务页面循环跳转"))
             }
-            if (hops > 0) jar.recordRedirectTarget(current)
+            if (!jar.recordRequest(current)) return null
             val request = Request.Builder()
                 .url(current)
                 .header("User-Agent", USER_AGENT)
@@ -209,14 +210,13 @@ class SessionJar(session: ProviderSession) {
     private val extras = session.extras
     private val cookies = session.cookies.toMutableMap()
     private val initial = session.cookies
-    private val redirects = mutableSetOf<String>()
+    private val requested = mutableSetOf<String>()
     private var cachedHeader: String? = null
 
-    internal fun recordRedirectTarget(url: HttpUrl) {
-        redirects.add(url.newBuilder().fragment(null).build().toString())
-    }
+    internal fun recordRequest(url: HttpUrl): Boolean =
+        requested.add(if (url.fragment == null) url.toString() else url.newBuilder().fragment(null).build().toString())
 
-    internal fun requestedByRedirect(url: String) = url in redirects
+    internal fun alreadyRequested(url: String) = url in requested
 
     fun header(): String = cachedHeader ?: cookies.entries.joinToString("; ") { it.key + "=" + it.value }
         .also { cachedHeader = it }
@@ -229,7 +229,7 @@ class SessionJar(session: ProviderSession) {
             } else cookies.put(cookie.name, cookie.value) != cookie.value
             if (changed) {
                 cachedHeader = null
-                redirects.clear()
+                requested.clear()
             }
         }
     }

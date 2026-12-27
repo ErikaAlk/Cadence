@@ -119,7 +119,7 @@ class LzuProvider(
         while (true) {
             val url = links.next(lastFailure?.error) ?: break
 
-            when (val page = web.get(url, jar)) {
+            when (val page = web.get(url, jar) ?: continue) {
                 is ProviderResult.Failure -> lastFailure = page
 
                 is ProviderResult.Success -> {
@@ -168,7 +168,7 @@ class LzuProvider(
                     ?: structure.removeFirstOrNull()
                     ?: return null
                 // 菜单也可能列出刚刚经跳转访问的中间页或失败页。
-                if (jar?.requestedByRedirect(url) != true && visited.add(url)) {
+                if (jar?.alreadyRequested(url) != true && visited.add(url)) {
                     requested++
                     readingCurrent = priority != null || url in LzuEndpoints.SCHEDULE_CANDIDATES
                     return url

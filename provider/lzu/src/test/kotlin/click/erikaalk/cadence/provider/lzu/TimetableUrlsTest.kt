@@ -98,6 +98,18 @@ class TimetableUrlsTest {
 
 
     @Test
+    fun `不同菜单跳向同一页面时只请求一次并保留学期和会话差异`() {
+        val jar = SessionJar(ProviderSession(mapOf("SESSION" to "initial")))
+        val target = LzuEndpoints.BASE + "/academic/menu.do"
+        val accepted = listOf("?term=1", "?term=1#top", "?term=2").map {
+            jar.recordRequest((target + it).toHttpUrl())
+        }
+        assertEquals(listOf(true, false, true), accepted)
+        jar.absorb(listOf("SESSION=renewed; Path=/academic"))
+        assertTrue(jar.recordRequest("$target?term=1".toHttpUrl()))
+    }
+
+    @Test
     fun `菜单跳转后已经请求过的失效入口只在会话改变时再次访问`() {
         for (renew in listOf(false, true)) {
             val jar = SessionJar(ProviderSession(mapOf("SESSION" to "initial")))
@@ -108,7 +120,7 @@ class TimetableUrlsTest {
             val html = """<a href="$first">本学期课表</a><a href="$target">个人课表</a>"""
             links.follow(LzuHttp.Page(home, html), Jsoup.parse(html, home))
             assertEquals(first, links.next())
-            jar.recordRedirectTarget("$target#course".toHttpUrl())
+            jar.recordRequest("$target#course".toHttpUrl())
             val value = if (renew) "renewed" else "initial"
             jar.absorb(listOf("SESSION=$value; Path=/academic"))
             assertEquals(if (renew) target else LzuEndpoints.SCHEDULE_CANDIDATES.single(), links.next(ProviderError.Server(404)))

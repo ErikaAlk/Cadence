@@ -13,6 +13,14 @@ import kotlin.test.assertTrue
 
 class AuthRedirectTest {
     @Test
+    fun `已经请求过的入口在发送网络请求前结束`() = kotlinx.coroutines.runBlocking {
+        val jar = SessionJar(ProviderSession(emptyMap()))
+        val home = LzuEndpoints.HOME.toHttpUrl()
+        assertTrue(jar.recordRequest(home))
+        assertEquals(null, LzuHttp().get(requireNotNull(home.resolve("#top")).toString(), jar))
+    }
+
+    @Test
     fun `无效的课表入口会给手动同步提供具体原因`() = kotlinx.coroutines.runBlocking {
         val failure = LzuHttp().get("课表入口", SessionJar(ProviderSession(emptyMap())))
         assertEquals(ProviderResult.Failure(ProviderError.ParseFailed("教务页面地址无效")), failure)
