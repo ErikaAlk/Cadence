@@ -198,8 +198,16 @@ object LzuScheduleParser {
         return blocks
     }
 
+    private data class Slot(
+        val day: DayOfWeek,
+        val start: Int,
+        val end: Int,
+        val teacher: String?,
+        val location: String?,
+    )
+
     private fun mergeSameSlot(sessions: List<NormalizedSession>): List<NormalizedSession> {
-        val bySlot = sessions.groupBy { listOf(it.dayOfWeek, it.startPeriod, it.endPeriod, it.teacher, it.location) }
+        val bySlot = sessions.groupBy { Slot(it.dayOfWeek, it.startPeriod, it.endPeriod, it.teacher, it.location) }
         return bySlot.values.map { group ->
             val first = group.first()
             if (group.size == 1) return@map first
