@@ -518,6 +518,10 @@ object LzuScheduleParser {
                     next in WEEK_MODIFIERS && isWeekRange(line)
                 )
             val weekLine = paired || isWeeks(line) || CANCELLATION.containsMatchIn(line)
+            // 前一门缺少教师时，短课名也像人名。后一组同时给出周次和教室才划分新课。
+            if (!weekLine && name != null && weeks != null && location != null && teacher == null &&
+                isTeacher(line) && followedBySchedule(lines, index)
+            ) flush()
             val fillsSlot = weekLine ||
                 name == null ||
                 (location == null && isLocation(line)) ||
@@ -540,6 +544,17 @@ object LzuScheduleParser {
         }
         flush()
         return entries
+    }
+
+    private fun followedBySchedule(lines: List<String>, index: Int): Boolean {
+        val next = lines.getOrNull(index) ?: return false
+        val roomIndex = when {
+            COURSE_TITLE.matches(next) -> return false
+            isWeeks(next) -> index + 1
+            isTeacher(next) && lines.getOrNull(index + 1)?.let(::isWeeks) == true -> index + 2
+            else -> return false
+        }
+        return lines.getOrNull(roomIndex)?.let(::isLocation) == true
     }
 
     private val WEEK_MODIFIERS = setOf("单周", "双周", "全周")

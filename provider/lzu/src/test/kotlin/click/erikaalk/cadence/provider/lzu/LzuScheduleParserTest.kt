@@ -441,6 +441,28 @@ class LzuScheduleParserTest {
         assertTrue(LzuScheduleParser.parse(noCourse) is LzuScheduleParser.Outcome.NotASchedule)
     }
 
+    @Test fun `前一门课未列教师时按后续完整排课区分短课名`() {
+        for (second in listOf("英语<br>1-16周(双)", "英语<br>钱七<br>1-16周(双)")) {
+            val html = gridHtml.replace(
+                "工程制图<br>赵六<br>1-8周<br>齐云楼302",
+                "制图<br>1-16周(单)<br>齐云楼302<br>$second<br>天山堂A110",
+            )
+            val courses = parsed(html).associateBy { it.officialName }
+            val drawing = courses.getValue("制图").sessions.single()
+            val english = courses.getValue("英语").sessions.single()
+            assertEquals(null, drawing.teacher)
+            assertEquals(WeekSet.odd(1, 16), drawing.weeks)
+            assertEquals(WeekSet.even(1, 16), english.weeks)
+            assertEquals("天山堂A110", english.location)
+            assertEquals(if ("钱七" in second) "钱七" else null, english.teacher)
+        }
+        val labeled = gridHtml.replace(
+            "工程制图<br>赵六<br>1-8周<br>齐云楼302",
+            "制图<br>1-8周<br>齐云楼302<br>赵六<br>《英语》<br>9-16周<br>天山堂A110",
+        )
+        assertEquals("赵六", parsed(labeled).single { it.officialName == "制图" }.sessions.single().teacher)
+    }
+
     @Test fun `分隔线后的短课名不被当作上一门课的教师`() {
         val html = gridHtml.replace(
             "高等数学（同济版）A（2）<br>李四<br>1-16周<br>天山堂C102",
