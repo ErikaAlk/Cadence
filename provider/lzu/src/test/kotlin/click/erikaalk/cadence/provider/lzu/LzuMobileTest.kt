@@ -588,9 +588,15 @@ class LzuMobileTest {
     }
 
     @Test fun `校历使用学校实际返回的zzs字段`() {
-        val root = Json.parseToJsonElement("""{"code":1,"data":{"zzs":"20"}}""").jsonObject
-        val result = assertIs<click.erikaalk.cadence.provider.ProviderResult.Success<Int>>(LzuMobile.calendarResponse(root))
-        assertEquals(20, result.value)
+        fun calendar(value: String) = LzuMobile.calendarResponse(
+            Json.parseToJsonElement("""{"code":1,"data":{"zzs":$value}}""").jsonObject,
+        )
+        for (value in listOf("20", "\"20\"", "\"　２０ \"", "\" 20 \"")) {
+            assertEquals(20, assertIs<ProviderResult.Success<Int>>(calendar(value)).value)
+        }
+        for (value in listOf("\"2 0\"", "\"+20\"", "\"２０周\"", "20.5", "0", "61", "true", "null")) {
+            assertIs<ProviderError.ParseFailed>(assertIs<ProviderResult.Failure>(calendar(value)).error)
+        }
     }
 
     @Test fun `登录与课表的空数据不会造成未处理异常`() {

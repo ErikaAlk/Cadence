@@ -157,7 +157,7 @@ class LzuMobile : AccountAdapter {
             val code = root.intOrNull("code") ?: return mobileParseFailure("校历响应缺少状态码")
             if (code != 1) return ProviderResult.Failure(ProviderError.AuthExpired)
             val data = root["data"] as? JsonObject ?: return mobileParseFailure("校历响应缺少学期信息")
-            val weeks = data.intOrNull("zzs") ?: return mobileParseFailure("校历响应的总周数无效")
+            val weeks = data.scheduleNumber("zzs") ?: return mobileParseFailure("校历响应的总周数无效")
             if (weeks !in 1..WeekSet.MAX_WEEK) return mobileParseFailure("校历响应的总周数超出支持范围")
             return ProviderResult.Success(weeks)
         }
@@ -232,7 +232,7 @@ class LzuMobile : AccountAdapter {
                     }
                     weeks
                 }
-                val day = row.nonBlankText("skxql")?.trim()?.takeIf { it.all(Char::isDigit) }?.toIntOrNull()
+                val day = row.scheduleNumber("skxql")
                     ?: return invalid("课程星期为空或格式无效")
                 if (day !in 1..7) return invalid("课程星期超出支持范围")
                 val sessions = byName.getOrPut(name) { linkedSetOf() }
@@ -259,6 +259,8 @@ internal fun String.isUsableToken() =
 internal fun JsonObject.requiredText(key: String) =
     (get(key) as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() && it != "null" }
 internal fun JsonObject.nonBlankText(key: String): String? = (get(key) as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+private fun JsonObject.scheduleNumber(key: String) =
+    nonBlankText(key)?.trim()?.takeIf { it.all(Char::isDigit) }?.toIntOrNull()
 internal fun JsonObject.intOrNull(key: String): Int? = (get(key) as? JsonPrimitive)?.intOrNull
 internal fun mobileParseFailure(detail: String) = ProviderResult.Failure(ProviderError.ParseFailed(detail))
 
