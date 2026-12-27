@@ -44,7 +44,6 @@ class LoginActivity : ComponentActivity() {
             return
         }
 
-        if (intent.getBooleanExtra(EXTRA_FRESH, false)) clearCookies()
         webView = WebView(this).apply {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
@@ -85,7 +84,14 @@ class LoginActivity : ComponentActivity() {
             }
         }
         setContentView(webView)
-        webView.loadUrl(provider.metadata.loginUrl)
+        val loginUrl = provider.metadata.loginUrl
+        if (intent.getBooleanExtra(EXTRA_FRESH, false)) {
+            CookieManager.getInstance().removeAllCookies {
+                if (!isFinishing && !isDestroyed) webView.loadUrl(loginUrl)
+            }
+        } else {
+            webView.loadUrl(loginUrl)
+        }
     }
 
     /** 只升级默认端口的主框架导航：自定义端口的 http 服务多半没有同端口的 https。 */
@@ -109,11 +115,6 @@ class LoginActivity : ComponentActivity() {
             }
         }
         return out
-    }
-
-    private fun clearCookies() {
-        CookieManager.getInstance().removeAllCookies(null)
-        CookieManager.getInstance().flush()
     }
 
     override fun onDestroy() {
