@@ -192,6 +192,24 @@ class TimetableUrlsTest {
     }
 
     @Test
+    fun `不带类型参数的教师和教室入口也不能排在个人课表前面`() {
+        val links = LzuProvider().ScheduleLinks()
+        val home = checkNotNull(links.next())
+        val path = LzuEndpoints.TIMETABLE_PATH
+        val html = """
+            <a href="$path?id=1">教师个人课表</a>
+            <a href="/academic/room.do"><img alt="教 室 课 表"></a>
+            <input type="button" value="班级课表" onclick="window.open('$path?id=2')">
+            <iframe title="教师课表" src="$path?id=1"></iframe>
+            <a href="$path?id=3">个人课表</a>
+        """.trimIndent()
+        links.follow(LzuHttp.Page(home, html), org.jsoup.Jsoup.parse(html, home))
+        assertEquals(LzuEndpoints.BASE + path + "?id=3", links.next())
+        assertEquals(LzuEndpoints.SCHEDULE_CANDIDATES.single(), links.next())
+        assertEquals(null, links.next())
+    }
+
+    @Test
     fun `页面目录指向校外时跳过相对链接并保留校内绝对地址`() {
         val links = LzuProvider().ScheduleLinks()
         val home = checkNotNull(links.next())

@@ -189,24 +189,33 @@ class LzuProvider(
     private fun followables(page: LzuHttp.Page, doc: Document, visited: Set<String>): Followables {
         // 同一地址可能同时出现在个人课表按钮、菜单和框架中，保留优先级最高的入口。
         val seen = visited.toMutableSet()
-        val anchors = doc.select("a[href], area[href]")
-        val personal = anchors.filter { TIMETABLE_TARGET.containsMatchIn(it.attr("href")) }
-            .map { it.absUrl("href") }
+        val personal = mutableListOf<String>()
+        val menu = mutableListOf<String>()
+        val frames = mutableListOf<String>()
+        for (link in doc.select("a[href], area[href], frame[src], iframe[src], [onclick]")) {
+            val labels = sequenceOf(link.text(), link.attr("title"), link.attr("aria-label"), link.attr("alt"), link.attr("value")) +
+                link.getElementsByTag("img").asSequence().map { it.attr("alt") }
+            val names = labels.filter { it.isNotBlank() }.map { it.filterNot(Char::isWhitespace) }.toList()
+            val frame = link.normalName() == "frame" || link.normalName() == "iframe"
+            val attribute = if (frame) "src" else "href"
+            if (names.any { otherSchedule.containsMatchIn(it) }) {
+                // 页面源码也会列出这些地址，先排除明确属于其他类型的入口。
+                link.absUrl(attribute).academicRequestUrl()?.let(seen::add)
+                for (key in listOf(attribute, "onclick")) {
+                    for (url in timetableUrlsIn(link.attr(key), doc.baseUri())) url.academicRequestUrl()?.let(seen::add)
+                }
+                continue
+            }
+            if (frame) frames += link.absUrl("src")
+            else if (link.hasAttr("href")) {
+                if (TIMETABLE_TARGET.containsMatchIn(link.attr("href"))) personal += link.absUrl("href")
+                else if (names.any { "课表" in it }) menu += link.absUrl("href")
+            }
+        }
         val found = Followables(
             timetable = (personal + timetableUrlsIn(page.html, doc.baseUri())).sameSite(seen),
-            menu = anchors
-                .filter { link ->
-                    timetableLabel.containsMatchIn(link.text()) ||
-                        timetableLabel.containsMatchIn(link.attr("title")) ||
-                        timetableLabel.containsMatchIn(link.attr("aria-label")) ||
-                        timetableLabel.containsMatchIn(link.attr("alt")) ||
-                        link.getElementsByTag("img").any { timetableLabel.containsMatchIn(it.attr("alt")) }
-                }
-                .map { it.absUrl("href") }
-                .sameSite(seen),
-            structure = doc.select("frame[src], iframe[src]")
-                .map { it.absUrl("src") }
-                .sameSite(seen),
+            menu = menu.sameSite(seen),
+            structure = frames.sameSite(seen),
         )
         val total = found.timetable.size + found.menu.size + found.structure.size
         if (total > 0) {
@@ -228,7 +237,7 @@ class LzuProvider(
 
         private const val MAX_PAGES = 24
         private const val LOG_LINKS = 6
-        private val timetableLabel = Regex("""课[\s\p{Z}]*表""")
+        private val otherSchedule = Regex("""(?:教师|教室|班级)(?:个人)?课(?:程)?表""")
 
     }
 }
