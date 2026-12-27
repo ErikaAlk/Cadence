@@ -318,6 +318,19 @@ class RemoteScheduleWriterTest {
     }
 
     @Test
+    fun `同一学期旧面板不能覆盖已校准的日期或已修改的名称`() = runTest {
+        val initial = Semester("term", "school", null, "秋季", LocalDate.of(2026, 9, 7), 16, true)
+        repo.setActiveSemester(initial)
+        val latest = initial.copy(name = "秋季学期", startDate = initial.firstMonday.minusWeeks(1))
+        repo.setActiveSemester(latest)
+        assertEquals(false, repo.saveSemester(initial, initial.name, initial.firstMonday.plusWeeks(1), 20))
+        assertEquals(false, repo.saveSemester(initial, "新名称", initial.firstMonday, 20))
+        assertEquals(latest, repo.activeSemester())
+        assertEquals(true, repo.saveSemester(initial, latest.name, latest.firstMonday, 20))
+        assertEquals(latest.copy(totalWeeks = 20), repo.activeSemester())
+    }
+
+    @Test
     fun `旧面板填写的周数不能截短同步刚扩展的学期`() = runTest {
         val initial = Semester("term", "school", null, "秋季", LocalDate.of(2026, 9, 7), 16, true)
         repo.setActiveSemester(initial)

@@ -439,7 +439,12 @@ class ScheduleRepository(
         if (original == null) {
             Semester(UUID.randomUUID().toString(), "local", null, name, startDate, totalWeeks, true)
         } else {
-            checkNotNull(latest).copy(
+            checkNotNull(latest)
+            if (name != original.name && latest.name != original.name && name != latest.name) return@editSemester null
+            if (startDate != original.firstMonday && latest.firstMonday != original.firstMonday &&
+                TeachingWeeks.mondayOf(startDate) != latest.firstMonday
+            ) return@editSemester null
+            latest.copy(
                 name = if (name == original.name) latest.name else name,
                 // 面板显示第一周的周一，数据库里的原始日期也可能是这周的其他日期。
                 startDate = if (startDate == original.firstMonday) latest.startDate else startDate,
