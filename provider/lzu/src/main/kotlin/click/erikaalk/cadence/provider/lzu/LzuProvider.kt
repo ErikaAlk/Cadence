@@ -112,19 +112,11 @@ class LzuProvider(
      * 总请求数有上限（[MAX_PAGES]）：找不到就算了，别把学校刷一遍。
      */
     private suspend fun locateSchedulePage(jar: SessionJar): ProviderResult<SchedulePage> {
-        val visited = mutableSetOf<String>()
-        // 三档，越像课表越先请求：课表地址 → 菜单里含「课表」的链接 → frame 之类的结构页
-        val timetable = ArrayDeque<String>()
-        val menu = ArrayDeque<String>()
-        val structure = ArrayDeque<String>(listOf(LzuEndpoints.HOME))
+        val links = ScheduleLinks()
         var lastFailure: ProviderResult.Failure? = null
 
-        while (visited.size < MAX_PAGES) {
-            val url = timetable.removeFirstOrNull()
-                ?: menu.removeFirstOrNull()
-                ?: structure.removeFirstOrNull()
-                ?: break
-            if (!visited.add(url)) continue
+        while (true) {
+            val url = links.next() ?: break
 
             when (val page = http.get(url, jar)) {
                 // 登录态没了就直接往上报，别继续试一堆路径把学校请求量刷上去
@@ -139,32 +131,43 @@ class LzuProvider(
                     if (outcome !is LzuScheduleParser.Outcome.NotASchedule || outcome.tableFound) {
                         return ProviderResult.Success(SchedulePage(page.value, outcome))
                     }
-                    val found = followables(page.value, doc)
-                    timetable += found.timetable
-                    menu += found.menu
-                    structure += found.structure
+                    links.follow(page.value, doc)
                 }
             }
         }
 
-        for (url in LzuEndpoints.SCHEDULE_CANDIDATES) {
-            if (!visited.add(url)) continue
-            when (val page = http.get(url, jar)) {
-                is ProviderResult.Success -> {
-                    val outcome = LzuScheduleParser.parse(page.value.html)
-                    if (outcome !is LzuScheduleParser.Outcome.NotASchedule || outcome.tableFound) {
-                        return ProviderResult.Success(SchedulePage(page.value, outcome))
-                    }
-                }
-
-                is ProviderResult.Failure -> {
-                    if (page.error is ProviderError.AuthExpired) return page
-                    lastFailure = page
-                }
-            }
-        }
         return lastFailure
             ?: ProviderResult.Failure(ProviderError.ParseFailed("没有找到课表页面入口"))
+    }
+
+    internal inner class ScheduleLinks {
+        private val visited = mutableSetOf<String>()
+        private val timetable = ArrayDeque<String>()
+        private val menu = ArrayDeque<String>()
+        private val structure = ArrayDeque<String>(listOf(LzuEndpoints.HOME))
+        private val terms = ArrayDeque(LzuEndpoints.SCHEDULE_CANDIDATES)
+
+        fun next(): String? {
+            while (visited.size < MAX_PAGES) {
+                // 菜单层级过多时，给本学期入口和它指向的个人课表留出请求次数。
+                val reserve = MAX_PAGES - visited.size <= terms.size + 1
+                val url = timetable.removeFirstOrNull()
+                    ?: (if (reserve) terms.removeFirstOrNull() else null)
+                    ?: menu.removeFirstOrNull()
+                    ?: structure.removeFirstOrNull()
+                    ?: terms.removeFirstOrNull()
+                    ?: return null
+                if (visited.add(url)) return url
+            }
+            return null
+        }
+
+        fun follow(page: LzuHttp.Page, doc: Document) {
+            val found = followables(page, doc)
+            timetable += found.timetable
+            menu += found.menu
+            structure += found.structure
+        }
     }
 
     private data class Followables(

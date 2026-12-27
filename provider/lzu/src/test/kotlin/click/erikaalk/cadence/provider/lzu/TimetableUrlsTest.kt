@@ -6,6 +6,29 @@ import kotlin.test.assertTrue
 
 class TimetableUrlsTest {
 
+    @Test
+    fun `多层菜单仍为本学期入口留出请求且总页数不超过限制`() {
+        val links = LzuProvider().ScheduleLinks()
+        val home = checkNotNull(links.next())
+        val html = (1..40).joinToString("") { """<a href="/menu/$it">课表</a>""" }
+        links.follow(LzuHttp.Page(home, html), org.jsoup.Jsoup.parse(html, home))
+        val requests = generateSequence { links.next() }.toList()
+        assertEquals(23, requests.size)
+        assertEquals(LzuEndpoints.SCHEDULE_CANDIDATES.single(), requests[21])
+    }
+
+    @Test
+    fun `菜单没有课表时从本学期课表入口继续读取个人课表`() {
+        val links = LzuProvider().ScheduleLinks()
+        assertEquals(LzuEndpoints.HOME, links.next())
+        val term = LzuEndpoints.SCHEDULE_CANDIDATES.single()
+        assertEquals(term, links.next())
+        val html = """<button onclick="window.open('/academic/manager/coursearrange/showTimetable.do?id=1&amp;termid=2')">个人课表</button>"""
+        links.follow(LzuHttp.Page(term, html), org.jsoup.Jsoup.parse(html, term))
+        assertEquals(LzuEndpoints.BASE + LzuEndpoints.TIMETABLE_PATH + "?id=1&termid=2", links.next())
+        assertEquals(null, links.next())
+    }
+
     private val base = "https://jwk.lzu.edu.cn/academic/manager/coursearrange/courseArrange.do"
 
     /** 「个人课表」是个 JS 按钮，地址只出现在 onclick 里，选择器抓不到。 */
