@@ -393,7 +393,7 @@ class DiffEngineTest {
     fun `手动同步完整列出每门课和发生改变的时段`() {
         val previous = listOf(
             local("c1", "制图", sessions = listOf(localSession("s1", "c1"))),
-            local("c2", "写作"),
+            local("c2", "写作", sessions = listOf(localSession("s2", "c2"))),
         )
         val next = remote(
             NormalizedCourse("c1", "制图", listOf(remoteSession(remoteId = "s1", location = "B201"))),
@@ -403,6 +403,8 @@ class DiffEngineTest {
         val updates = DiffEngine.diff(previous, next).updates()
         assertEquals(listOf("新增 英语", "新增 代数", "移除 写作", "制图"), updates.map { it.title })
         assertTrue(updates.first().lines.single().contains("周五 第 1-2 节"))
+        assertTrue(updates[2].lines.single().contains("周一 第 1-2 节"))
+        assertTrue(updates[2].lines.single().contains("天山堂 C102"))
         assertTrue(updates.last().lines.single().contains("周一 第 1-2 节"))
         assertTrue(updates.last().lines.single().contains("教室 天山堂 C102 → B201"))
     }

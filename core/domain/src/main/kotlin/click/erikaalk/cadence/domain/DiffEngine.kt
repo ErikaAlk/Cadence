@@ -59,12 +59,14 @@ data class CourseDiff(
 data class ScheduleDiff(
     val sourceId: String,
     val addedCourses: List<NormalizedCourse>,
-    val removedCourses: List<Course>,
+    private val removed: List<CourseWithSessions>,
     val changedCourses: List<CourseDiff>,
     val unchangedCourseCount: Int,
     /** 只补录编号的课程不计入面向用户的调课提示。 */
     val identityUpdates: List<CourseDiff> = emptyList(),
 ) {
+    val removedCourses = removed.map { it.course }
+
     val hasChanges: Boolean
         get() = addedCourses.isNotEmpty() || removedCourses.isNotEmpty() || changedCourses.isNotEmpty()
 
@@ -101,18 +103,21 @@ data class ScheduleDiff(
         for (course in addedCourses) {
             add(CourseUpdate("新增 ${course.officialName}") { course.sessions.map { it.scheduleDescription() } })
         }
-        for (course in removedCourses) add(CourseUpdate("移除 ${course.shownName}") { emptyList() })
+        for (entry in removed) {
+            add(CourseUpdate("移除 ${entry.course.shownName}") { entry.sessions.map { it.previousSlot() } })
+        }
         for (course in changedCourses) {
             add(CourseUpdate(course.local.shownName) { course.detailLines() })
         }
     }
 
+    private fun CourseSession.previousSlot() =
+        listOfNotNull(slot(dayOfWeek, startPeriod, endPeriod, weeks), location, teacher).joinToString(" · ")
+
     private fun CourseDiff.detailLines(): List<String> = buildList {
         nameChange?.let { add("课程名 ${it.from} → ${it.to}") }
         for (session in addedSessions) add("新增 ${session.scheduleDescription()}")
-        for (session in removedSessions) with(session) {
-            add("移除 " + listOfNotNull(slot(dayOfWeek, startPeriod, endPeriod, weeks), location, teacher).joinToString(" · "))
-        }
+        for (session in removedSessions) add("移除 ${session.previousSlot()}")
         for (change in changedSessions) with(change.local) {
             val fields = change.changes.joinToString("，") { "${it.field} ${it.from} → ${it.to}" }
             add(slot(dayOfWeek, startPeriod, endPeriod, weeks) + "\n" + fields)
@@ -165,9 +170,7 @@ object DiffEngine {
             }
         }
 
-        val removed = localOfSource
-            .filterIndexed { index, _ -> !usedLocal[index] }
-            .map { it.course }
+        val removed = localOfSource.filterIndexed { index, _ -> !usedLocal[index] }
 
         return ScheduleDiff(sourceId, added, removed, changed, unchanged, identityUpdates)
     }
