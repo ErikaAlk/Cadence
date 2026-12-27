@@ -50,9 +50,13 @@ class LzuHttp(client: OkHttpClient = defaultClient()) {
             ) = if (type == ByteArray::class.java) Converter<ResponseBody, ByteArray> { it.bytes() } else null
         }).build().create(Endpoint::class.java)
 
-    data class Page(val url: String, val html: String)
+    data class Page(val url: String, val html: String) {
+        override fun toString() = "Page(redacted)"
+    }
 
     internal data class WebResponse(val raw: okhttp3.Response, val bytes: ByteArray?) {
+        override fun toString() = "WebResponse(code=${raw.code})"
+
         val redirect = if (raw.isRedirect) raw.header("Location")?.let(raw.request.url::resolve) else null
         val error: ProviderError?
             get() = when {
