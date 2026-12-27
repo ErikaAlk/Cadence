@@ -288,13 +288,14 @@ fun DiagnosticsDialog(report: String, onDismiss: () -> Unit) {
         title = "解析诊断",
         buttons = listOf(CoDialogButton("关闭") {}),
     ) {
-        Column(
-            Modifier
-                .heightIn(max = REPORT_MAX_HEIGHT)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = CoTokens.Dialog.paddingH),
+        val lines = remember(report) { report.lines() }
+        LazyColumn(
+            modifier = Modifier.fillMaxWidth().heightIn(max = REPORT_MAX_HEIGHT),
+            contentPadding = PaddingValues(horizontal = CoTokens.Dialog.paddingH),
         ) {
-            CadenceText(report, style = CadenceType.mono, color = cadenceColors.textPrimary, maxLines = Int.MAX_VALUE)
+            items(lines) { line ->
+                CadenceText(line, style = CadenceType.mono, color = cadenceColors.textPrimary, maxLines = Int.MAX_VALUE)
+            }
         }
     }
 }
