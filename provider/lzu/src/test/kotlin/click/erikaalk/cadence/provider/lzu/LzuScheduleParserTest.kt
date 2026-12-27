@@ -65,6 +65,18 @@ class LzuScheduleParserTest {
         assertEquals(WeekSet.parse("9,11"), math.weeks)
     }
 
+    @Test fun `同一行各段周次分别应用单双周`() {
+        for ((text, expected) in listOf(
+            "1-5周单周，6-10周双周" to "1,3,5,6,8,10",
+            "第2周、3-7周（单）" to "2,3,5,7",
+            "1-4周(双), 5-7周全周" to "2,4,5,6,7",
+        )) {
+            val math = parsed(gridHtml.replaceFirst("1-16周", text))
+                .single { it.officialName.startsWith("高等数学") }.sessions.single()
+            assertEquals(text, WeekSet.parse(expected), math.weeks)
+        }
+    }
+
     private val gridHtml = page(
         """
         <table border="1">

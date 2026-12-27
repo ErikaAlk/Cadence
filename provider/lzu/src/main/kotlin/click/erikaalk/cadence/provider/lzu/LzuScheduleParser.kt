@@ -416,6 +416,16 @@ object LzuScheduleParser {
      * 「第9周」这几种写法。
      */
     fun parseWeeks(text: String): WeekSet {
+        var result = WeekSet.EMPTY
+        for (part in text.trim().split(WEEK_SEPARATOR)) {
+            val weeks = parseWeekGroup(part)
+            if (weeks.isEmpty) return WeekSet.EMPTY
+            result += weeks
+        }
+        return result
+    }
+
+    private fun parseWeekGroup(text: String): WeekSet {
         val odd = text.contains('单')
         val even = text.contains('双')
         // 只把数字和范围挑出来。别走"逐个删修饰词"那条路：「4-19周全周」删完剩
@@ -423,11 +433,13 @@ object LzuScheduleParser {
         val tokens = WEEK_TOKEN.findAll(text.replace(PAREN_GROUP, ""))
             .map { it.value }
             .toList()
-        var set = if (tokens.isEmpty() && (odd || even)) WeekSet.range(1, DEFAULT_TOTAL_WEEKS)
+        val set = if (tokens.isEmpty() && (odd || even)) WeekSet.range(1, DEFAULT_TOTAL_WEEKS)
             else WeekSet.parseInput(tokens.joinToString(","))
-        if (odd && !even) set = WeekSet.of(set.toList().filter { it % 2 == 1 })
-        if (even && !odd) set = WeekSet.of(set.toList().filter { it % 2 == 0 })
-        return set
+        return when {
+            odd && !even -> set intersect WeekSet.odd(1, WeekSet.MAX_WEEK)
+            even && !odd -> set intersect WeekSet.even(1, WeekSet.MAX_WEEK)
+            else -> set
+        }
     }
 
     private const val MIN_DAY_COLUMNS = 5
@@ -442,6 +454,8 @@ object LzuScheduleParser {
     private val HR = Regex("(?i)<hr\\s*/?>")
     private val BLOCK_END = Regex("(?i)</(p|div|li)>")
     private val NUMBER = Regex("\\d+")
+    // 「1,3,5周」共用一个标记，只有完整周次之后才开始下一组。
+    private val WEEK_SEPARATOR = Regex("""(?<=[周单双）)])\s*[,，、;；]\s*(?=第?\s*\d)""")
     private val CLOCK = Regex("\\d{1,2}\\s*[:：]\\s*\\d{2}")
     private val PERIOD_RANGE = Regex("(\\d+)\\s*[-–~]\\s*(\\d+)\\s*节")
     private val PERIOD_TOKEN = Regex("第?([一二三四五六七八九十]|\\d{1,2})\\s*节")
