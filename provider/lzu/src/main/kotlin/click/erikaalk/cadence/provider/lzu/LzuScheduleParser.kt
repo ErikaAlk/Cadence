@@ -548,23 +548,24 @@ object LzuScheduleParser {
         if (t.contains("中午")) return null
 
         if (DECIMAL_NUMBER.containsMatchIn(t)) return listOf(IntRange.EMPTY)
-        if (LIST_SIGN_REGEX.containsMatchIn(t)) {
-            val labeled = '节' in t
+        val labeled = '节' in t
+        val listed = LIST_SIGN_REGEX.containsMatchIn(t)
+        if (listed) {
             for (item in t.split(LIST_SIGN_REGEX)) {
                 val valid = if (labeled) PERIOD_NUMBER.containsMatchIn(item)
                     else PERIOD_RANGE.matches(item.trim().removePrefix("第").trimStart())
                 if (!valid) return listOf(IntRange.EMPTY)
             }
-        } else if ('节' !in t && '第' in t && !PERIOD_RANGE.matches(t.substringAfter('第').trim())) {
+        } else if (!labeled && '第' in t && !PERIOD_RANGE.matches(t.substringAfter('第').trim())) {
             return listOf(IntRange.EMPTY)
         }
 
         val remainder = PERIOD_RANGE.replace(t, "")
-        if (RANGE_SIGN.containsMatchIn(remainder) || ('节' in t && !PERIOD_NUMBER.containsMatchIn(t))) {
+        if (RANGE_SIGN.containsMatchIn(remainder) || (labeled && !PERIOD_NUMBER.containsMatchIn(t))) {
             return listOf(IntRange.EMPTY)
         }
 
-        if ('节' in t) {
+        if (labeled) {
             val outside = PERIOD_TOKEN.replace(t, "")
             if ('第' in outside || '节' in outside || PERIOD_NUMBER.containsMatchIn(outside)) {
                 return listOf(IntRange.EMPTY)
@@ -580,6 +581,8 @@ object LzuScheduleParser {
         for (range in ranges) {
             if (range.isEmpty()) return listOf(IntRange.EMPTY)
             val previous = merged.lastOrNull()
+            // 无“节”字时，多段编号必须由列表标点分开，避免把 3X4 当成两节课。
+            if (previous != null && !labeled && !listed) return listOf(IntRange.EMPTY)
             if (previous != null && range.first <= previous.last) {
                 merged[merged.lastIndex] = previous.first..maxOf(previous.last, range.last)
             } else {
