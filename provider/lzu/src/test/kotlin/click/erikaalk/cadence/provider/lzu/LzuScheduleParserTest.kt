@@ -159,6 +159,23 @@ class LzuScheduleParserTest {
         }
     }
 
+    @Test fun `同页明确标注本学期和历史课表时只读取本学期`() {
+        val grid = gridHtml.substringAfter("<body>").substringBefore("</body>")
+        for (table in listOf(grid, grid.replaceFirst("<table ", "<table id='timetable' "))) {
+            val current = table.replaceFirst("<tr>", "<caption>本学期个人课表</caption><tr>")
+            val old = table.replaceFirst("<tr>", "<caption>上学期个人课表</caption><tr>")
+                .replace("工程制图", "历史排课")
+            assertEquals(parsed(gridHtml), parsed(page(old + current)))
+            assertEquals(parsed(gridHtml), parsed(page(current + old)))
+            val unspecified = LzuScheduleParser.parse(page(old + table))
+            assertTrue(unspecified is LzuScheduleParser.Outcome.NotASchedule && unspecified.tableFound)
+            for (other in listOf(table, current)) {
+                val result = LzuScheduleParser.parse(page(old + current + other))
+                assertTrue(result is LzuScheduleParser.Outcome.NotASchedule && result.tableFound)
+            }
+        }
+    }
+
     @Test fun `课表内的周次错误保留具体星期和节次`() {
         val result = LzuScheduleParser.parse(gridHtml.replaceFirst("1-16周", "第61周"))
         assertTrue(result is LzuScheduleParser.Outcome.NotASchedule)

@@ -54,21 +54,25 @@ object LzuScheduleParser {
         }
 
         val personal = doc.select("table#timetable")
-        if (personal.size > 1) return Outcome.NotASchedule("页面包含多张个人课表", tableFound = true)
-        val table = personal.singleOrNull()?.let(::ScheduleTable) ?: run {
-            val candidates = doc.select("table").asSequence()
-                .map(::ScheduleTable)
-                .filter { it.dayColumns.size >= MIN_DAY_COLUMNS && it.hasPeriodColumn() }
-                .take(2).toList()
-            if (candidates.isEmpty()) return Outcome.NotASchedule("页面里没有找到含星期和节次的课表表格")
-            if (candidates.size > 1) return Outcome.NotASchedule("页面包含多张课表，无法确定个人课表", tableFound = true)
-            candidates.single()
+        val candidates = if (personal.isNotEmpty()) personal.asSequence().map(::ScheduleTable)
+        else doc.select("table").asSequence().map(::ScheduleTable).filter {
+            it.dayColumns.size >= MIN_DAY_COLUMNS && it.hasPeriodColumn()
         }
-
-        for (child in table.element.children()) {
-            if (child.normalName() == "caption" && LzuProvider.ScheduleLabels.isOtherSchedule(child.text().filterNot(Char::isWhitespace))) {
-                return Outcome.NotASchedule("表格标题指向其他课表")
+        var excluded = false
+        var selected: ScheduleTable? = null
+        for (candidate in candidates) {
+            if (candidate.captions.any(LzuProvider.ScheduleLabels::isOtherSchedule)) {
+                excluded = true
+                continue
             }
+            if (selected != null) return Outcome.NotASchedule("页面包含多张课表，无法确定个人课表", tableFound = true)
+            selected = candidate
+        }
+        val table = selected ?: return Outcome.NotASchedule(
+            if (excluded) "表格标题指向其他课表" else "页面里没有找到含星期和节次的课表表格",
+        )
+        if (excluded && table.captions.none(LzuProvider.ScheduleLabels::isCurrentSchedule)) {
+            return Outcome.NotASchedule("页面包含多张课表，无法确定本学期课表", tableFound = true)
         }
 
         val headers = table.headers
@@ -337,7 +341,9 @@ object LzuScheduleParser {
         return Outcome.NotASchedule("落到了登录页，会话可能已失效", loginRequired = confirmed)
     }
 
-    private class ScheduleTable(val element: Element) {
+    private class ScheduleTable(private val element: Element) {
+        val captions get() = element.children().asSequence().filter { it.normalName() == "caption" }
+            .map { it.text().filterNot(Char::isWhitespace) }
         private val allRows = directRows(element)
         val headers = allRows.firstOrNull()?.let(::directCells).orEmpty()
         val dayColumns = readDayColumns(headers)
