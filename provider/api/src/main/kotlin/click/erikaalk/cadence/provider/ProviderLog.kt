@@ -30,15 +30,14 @@ object ProviderLog {
         val trace = active.get()
         if (trace == null && sink == null) return {}
         return { message ->
-            val elapsed = elapsedMillis?.invoke()
-            val line = if (elapsed == null) message else "$message $elapsed 毫秒"
-            write(tag, line, warning = false, trace, elapsed)
+            write(tag, message, warning = false, trace, elapsedMillis?.invoke())
         }
     }
 
     private fun write(tag: String, message: String, warning: Boolean, trace: Trace?, elapsed: Long? = null) {
         if (trace == null && sink == null) return
-        val clean = sanitize(message)
+        val sanitized = sanitize(message)
+        val clean = if (elapsed == null) sanitized else "$sanitized $elapsed 毫秒"
         trace?.record(if (warning) "$tag  警告 · $clean" else "$tag  $clean", elapsed)
         sink?.log(tag, clean, warning)
     }

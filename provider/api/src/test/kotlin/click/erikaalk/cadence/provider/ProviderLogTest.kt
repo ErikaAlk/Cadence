@@ -28,7 +28,7 @@ class ProviderLogTest {
         assertEquals(1, report.omitted)
         assertEquals(61, report.timedRequests)
         assertEquals("教务  第 1 周 20 毫秒", report.lines.first())
-        assertEquals("教务  读取校历 Cookie=<redacted>", report.slowest)
+        assertEquals("教务  读取校历 Cookie=<redacted> 100 毫秒", report.slowest)
         val next = ProviderLog.captureReport { ProviderLog.d("教务", "开始") }
         assertEquals(null, next.slowest)
         assertEquals(0, next.omitted)
