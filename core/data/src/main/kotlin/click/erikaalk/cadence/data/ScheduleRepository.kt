@@ -443,7 +443,14 @@ class ScheduleRepository(
 
     suspend fun activeSemester(): Semester? = db.semesters().activeNow()?.toModel()
 
-    /** 首次启动或旧备份缺少学期时共用，已有的开学日期不变。 */
+    /** 启动时在同一事务中完成旧活动合并和学期初始化，返回是否合并了活动。 */
+    suspend fun initializeSchedule(): Boolean = db.withTransaction {
+        val merged = processLegacyEvents(LegacyAction.MERGE)
+        growTotalWeeks(0)
+        merged
+    }
+
+    /** 旧备份缺少学期时补足排课所需周数，已有的开学日期不变。 */
     suspend fun ensureSemester(minimumWeeks: Int = 0) = db.withTransaction<Unit> {
         growTotalWeeks(minimumWeeks)
     }

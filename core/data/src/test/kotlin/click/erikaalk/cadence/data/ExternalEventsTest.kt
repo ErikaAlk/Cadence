@@ -258,12 +258,14 @@ class ExternalEventsTest {
         db.sessions().insert((conflicted + other).map {
             CourseSession(it.id, it.id, null, DayOfWeek.THURSDAY, 9, 11, WeekSet.of(7)).toEntity()
         })
-        assertTrue(repo.mergeExternalEvents())
+        assertTrue(repo.initializeSchedule())
+        val semester = checkNotNull(repo.activeSemester())
         assertEquals(school, course(group))
         assertTrue(sessionsOf(group).isEmpty())
         assertEquals(other.id, sessionsOf(externalCourseId("z.app", "讲座")).single().id)
         assertEquals(130, db.sessions().getAll().count { it.id == it.courseId })
-        assertFalse(repo.mergeExternalEvents())
+        assertFalse(repo.initializeSchedule())
+        assertEquals(semester, repo.activeSemester())
     }
 
     @Test

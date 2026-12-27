@@ -164,13 +164,11 @@ class CadenceGraph(private val app: Application) {
     private suspend fun initializeSchedule(): Boolean {
         awaitSources()
 
-        // v0.2.3 之前别的应用加的活动一次一门课，并成一门（同一个应用、同一个名字）
-        val merged = repository.mergeExternalEvents()
+        val merged = repository.initializeSchedule()
 
         // 上次拉到的 TA 的课表先读回来，别等这次同步成功才有得看
         couple.restore()
 
-        repository.ensureSemester()
         return merged
     }
 
