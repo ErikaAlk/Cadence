@@ -257,9 +257,10 @@ class LzuProvider(
         private const val CURRENT_TERM = "(?:本学期|当前学期)"
         private fun suffix(label: String) = """课(?:程)?表[（(【:：-]?$label[）)】]?$"""
         private val otherSchedule = Regex("""$OTHER_TYPE$CURRENT_TERM?(?:个人)?课(?:程)?表|${suffix(OTHER_TYPE)}""")
-        private const val OTHER_TERM = "(?:[上下]一?学期|历年|历史|往期)"
-        private val otherTerm = Regex("""^(?:查看|查询)?$OTHER_TERM(?:个人)?课(?:程)?表|${suffix(OTHER_TERM)}""")
-        private val currentSchedule = Regex("""$CURRENT_TERM(?:个人)?课(?:程)?表(?!格)|${suffix(CURRENT_TERM)}""")
+        private const val OTHER_TERM = "(?:[上下]一?学期|历年|历史(?:学期)?|往期)"
+        private const val STUDENT = "(?:学生(?:个人)?|个人|我的)"
+        private val otherTerm = Regex("""^(?:查看|查询)?$STUDENT?$OTHER_TERM$STUDENT?课(?:程)?表|${suffix(OTHER_TERM)}""")
+        private val currentSchedule = Regex("""$CURRENT_TERM$STUDENT?课(?:程)?表(?!格)|${suffix(CURRENT_TERM)}""")
         private val scheduleLabel = Regex("""课(?:程)?表(?!格)""")
 
     }

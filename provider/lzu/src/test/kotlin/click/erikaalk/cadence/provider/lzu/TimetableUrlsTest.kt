@@ -272,6 +272,24 @@ class TimetableUrlsTest {
     }
 
     @Test
+    fun `学生课表按明确标注的学期选择入口`() {
+        val links = LzuProvider().ScheduleLinks()
+        val home = checkNotNull(links.next())
+        val path = LzuEndpoints.TIMETABLE_PATH
+        val html = """
+            <a href="$path?id=1">上学期学生课表</a>
+            <a href="$path?id=2">我的上学期课表</a>
+            <a href="$path?id=3">学生课表（历史学期）</a>
+            <a href="$path?id=4">学生课表</a>
+            <a href="$path?id=5">本学期学生个人课程表</a>
+        """.trimIndent()
+        links.follow(LzuHttp.Page(home, html), org.jsoup.Jsoup.parse(html, home))
+        assertEquals(LzuEndpoints.BASE + path + "?id=5", links.next())
+        assertEquals(LzuEndpoints.BASE + path + "?id=4", links.next())
+        assertEquals(LzuEndpoints.SCHEDULE_CANDIDATES.single(), links.next())
+    }
+
+    @Test
     fun `本学期直达链接和按钮优先于未标明学期的个人课表`() {
         val links = LzuProvider().ScheduleLinks()
         val home = checkNotNull(links.next())
