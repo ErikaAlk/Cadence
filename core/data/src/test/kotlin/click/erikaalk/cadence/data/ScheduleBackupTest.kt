@@ -296,6 +296,14 @@ class ScheduleBackupTest {
     }
 
     @Test
+    fun `课表文件中的来源或正式课名为空时保留原课表`() = runTest {
+        for (blank in listOf("", "　 ")) {
+            assertRejectedAndUntouched<JSONException>(file().replace("manual", blank))
+            assertRejectedAndUntouched<JSONException>(file().replace("线性代数", blank))
+        }
+    }
+
+    @Test
     fun `单条异常长文本在准备阶段被拒绝`() = runTest {
         val prefix = """{"courses":[{"id":"c2","officialName":" """
         val data = prefix + "x".repeat(16 * 1024 * 1024) + """"}],"sessions":[],"overrides":[],"version":1}"""

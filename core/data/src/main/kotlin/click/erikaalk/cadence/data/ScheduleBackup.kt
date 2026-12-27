@@ -185,7 +185,12 @@ class ScheduleBackup(
                             while (input.hasNext()) {
                                 checkInterrupted()
                                 source.beginRecord()
-                                ELEMENT.write(out, input.record(key))
+                                val row = input.record(key)
+                                if (key == "courses") {
+                                    if (row.text("sourceId").isBlank()) throw JSONException("备份中的课程来源为空")
+                                    if (row.text("officialName").isBlank()) throw JSONException("备份中的课程名称为空")
+                                }
+                                ELEMENT.write(out, row)
                             }
                             out.endArray().flush()
                             channel.position(0)
