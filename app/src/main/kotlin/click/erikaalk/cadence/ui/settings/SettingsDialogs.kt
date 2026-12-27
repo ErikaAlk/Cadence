@@ -206,7 +206,9 @@ fun CurrentWeekDialog(onDismiss: () -> Unit, onPickDate: () -> Unit) {
         return
     }
 
-    var week by rememberSaveable(semester.id, semester.totalWeeks, shownWeek) { mutableIntStateOf(shownWeek) }
+    // 教务同步可能扩展可选范围，保留用户正在校准的周次。
+    var selected by rememberSaveable(semester.id, shownWeek) { mutableIntStateOf(shownWeek) }
+    val week = if (selected in 1..semester.totalWeeks) selected else shownWeek
     CoAlertDialog(
         onDismissRequest = onDismiss,
         title = "本周是第几周",
@@ -227,7 +229,7 @@ fun CurrentWeekDialog(onDismiss: () -> Unit, onPickDate: () -> Unit) {
         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
             CoNumberPicker(
                 value = week,
-                onValueChange = { week = it },
+                onValueChange = { selected = it },
                 range = 1..semester.totalWeeks,
                 format = { "第 $it 周" },
                 modifier = Modifier.width(WEEK_PICKER_WIDTH),
