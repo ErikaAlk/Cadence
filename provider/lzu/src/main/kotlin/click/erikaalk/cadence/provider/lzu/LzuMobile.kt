@@ -8,6 +8,7 @@ import click.erikaalk.cadence.provider.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
 import okhttp3.MediaType.Companion.toMediaType
@@ -100,23 +101,31 @@ class LzuMobile : AccountAdapter {
             require(totalWeeks in 1..WeekSet.MAX_WEEK)
             val semester = SemesterRows()
             onProgress?.invoke(0, totalWeeks)
-            // 同批请求并行，按周序合并。整批校验通过后再读取下一批。
+            // 按返回顺序校验，避免较慢的请求阻塞同批错误。合并仍按周次排序。
             for (batch in (1..totalWeeks).chunked(WEEKS_PER_BATCH)) {
-                val pending = batch.map { week -> async { load(week) } }
-                for ((index, task) in pending.withIndex()) {
-                    val parsed = when (val response = task.await()) {
+                val pending = batch.associateWith { week -> async { load(week) } }.toMutableMap()
+                val validated = sortedMapOf<Int, SemesterRows>()
+                while (pending.isNotEmpty()) {
+                    val (week, response) = select<Pair<Int, ProviderResult<JsonObject>>> {
+                        for ((number, task) in pending) task.onAwait { number to it }
+                    }
+                    pending.remove(week)
+                    val current = SemesterRows()
+                    val parsed = when (response) {
                         is ProviderResult.Failure -> response
                         is ProviderResult.Success -> when (val rows = scheduleResponse(response.value)) {
                             is ProviderResult.Failure -> rows
-                            is ProviderResult.Success -> semester.append(rows.value)
+                            is ProviderResult.Success -> current.append(rows.value)
                         }
                     }
                     if (parsed is ProviderResult.Failure) {
-                        pending.forEach { it.cancel() }
+                        pending.values.forEach { it.cancel() }
                         return@coroutineScope parsed
                     }
-                    onProgress?.invoke(batch[index], totalWeeks)
+                    validated[week] = current
+                    onProgress?.invoke(batch.last() - pending.size, totalWeeks)
                 }
+                validated.values.forEach(semester::merge)
             }
             semester.finish()
         }
@@ -152,6 +161,10 @@ class LzuMobile : AccountAdapter {
 
     internal class SemesterRows {
         private val byName = linkedMapOf<String, MutableSet<NormalizedSession>>()
+
+        fun merge(other: SemesterRows) {
+            for ((name, sessions) in other.byName) byName.getOrPut(name) { linkedSetOf() }.addAll(sessions)
+        }
 
         fun append(rows: List<JsonObject>): ProviderResult<Unit> {
             for (row in rows) {

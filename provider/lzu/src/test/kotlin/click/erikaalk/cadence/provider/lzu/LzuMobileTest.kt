@@ -63,8 +63,10 @@ class LzuMobileTest {
             var peak = 0
             val requested = mutableListOf<Int>()
             val progress = mutableListOf<Pair<Int, Int>>()
-            suspend fun readWeeks() = LzuMobile.readSemester(20, { done, total -> progress += done to total }) { week ->
+            suspend fun readWeeks(first: kotlinx.coroutines.CompletableDeferred<Unit>? = null) =
+                LzuMobile.readSemester(20, { done, total -> progress += done to total }) { week ->
                 requested += week
+                if (week == 1) first?.await()
                 peak = maxOf(peak, ++active)
                 val response = mobile.execute(request)
                 active--
@@ -87,6 +89,10 @@ class LzuMobileTest {
             assertIs<ProviderError.ParseFailed>(failure.error)
             assertTrue(requested.isNotEmpty() && requested.all { it <= 3 })
             assertEquals(listOf(0 to 20), progress)
+            // 第一周仍在等待时，其他周的无效响应应立即结束本批。
+            val waiting = kotlinx.coroutines.CompletableDeferred<Unit>()
+            val failed = kotlinx.coroutines.withTimeoutOrNull(2_000) { readWeeks(waiting) }
+            assertTrue(failed is ProviderResult.Failure)
         } finally {
             server.stop(0)
             Files.delete(input)
