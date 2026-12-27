@@ -302,7 +302,8 @@ object LzuScheduleParser {
         if (t.contains("中午")) return null
 
         val explicit = PERIOD_TOKEN.findAll(t)
-            .map { it.groupValues[1].toIntOrNull() ?: CN_DIGITS[it.groupValues[1]] ?: 0 }
+            .flatMap { PERIOD_NUMBER.findAll(it.value) }
+            .map { it.value.toIntOrNull() ?: CN_DIGITS[it.value] ?: 0 }
             .toList()
         if (explicit.isNotEmpty()) return explicit.min()..explicit.max()
 
@@ -473,7 +474,8 @@ object LzuScheduleParser {
     private val WEEK_SEPARATOR = Regex("""(?<=[周单双）)])\s*[,，、;；]\s*(?=第?\s*\d)""")
     private val CLOCK = Regex("\\d{1,2}\\s*[:：]\\s*\\d{2}")
     private const val CHINESE_PERIOD = "[一二三四五六七八九十]+"
-    private val PERIOD_TOKEN = Regex("""第?($CHINESE_PERIOD|\d+)\s*(?=节|[-–~至、,，]\s*第?(?:$CHINESE_PERIOD|\d+)\s*节)""")
+    private val PERIOD_NUMBER = Regex("""$CHINESE_PERIOD|\d+""")
+    private val PERIOD_TOKEN = Regex("""第?(?:$PERIOD_NUMBER)(?:\s*[-–—~～至、,，]\s*第?(?:$PERIOD_NUMBER))*\s*节""")
     private val WEEK_TOKEN = Regex("\\d+\\s*[-–~至]\\s*\\d+|\\d+")
     private val NOISE = Regex("^\\S{0,6}学时$")
     private val CN_PERIOD = Regex(CHINESE_PERIOD)
