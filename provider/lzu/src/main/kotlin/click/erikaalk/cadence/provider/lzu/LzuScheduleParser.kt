@@ -763,9 +763,10 @@ object LzuScheduleParser {
     private val CLOCK_SPAN = Regex("""$CLOCK(?:\s*(?:[-–—－]{2}|$RANGE_SIGN_PATTERN)\s*$CLOCK)?""")
     private val RANGE_SIGN = Regex(RANGE_SIGN_PATTERN)
     private val WEEK_RANGE_SEPARATOR = Regex("""(?<=$DIGIT)\s*周?\s*$RANGE_SIGN_PATTERN\s*第?\s*(?=$DIGIT)""")
-    private val WEEK_MARKER = Regex("""$DIGIT\s*(?:$RANGE_SIGN_PATTERN\s*)?周|[）)]\s*周|周次|周\s*[:：]?\s*第?\s*$DIGIT|全周""")
+    private const val LIST_SIGN = "[,，、;；]"
+    private val WEEK_MARKER = Regex("""$DIGIT\s*(?:(?:$RANGE_SIGN_PATTERN|$LIST_SIGN)\s*)?周|[）)]\s*周|周次|周\s*[:：]?\s*第?\s*$DIGIT|全周""")
     private val WEEK_TOKEN = Regex("""$NUMBER(?:-$NUMBER)?""")
-    private val EMPTY_WEEK_ITEM = Regex("""[,，、;；]\s*[,，、;；]""")
+    private val EMPTY_WEEK_ITEM = Regex("""(?:^|[（(：:])\s*$LIST_SIGN|$LIST_SIGN\s*(?:$LIST_SIGN|周|[）)]|$)""")
     private val DECIMAL_WEEK = Regex("""$DIGIT\s*[.．]\s*$DIGIT""")
     private val WEEK_EXPRESSION = Regex("""[0-9０-９\s第周单双全至,，、;；.．–—－~～-]+""")
     private val CANCELLATION = Regex("停课|除外")

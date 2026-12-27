@@ -141,7 +141,11 @@ class LzuScheduleParserTest {
     }
 
     @Test fun `有空项或小数的周次列表不能拆成有效周次`() {
-        for (weeks in listOf("1,,3周", "第1周、 ，第3周", "1.5周", "单周（１．５）", "双周（2、、6）")) {
+        val invalid = listOf(
+            "1,3,周", "，１、３周", "第1周、", "双周（2、4、）", "单周（、3、5）",
+            "1,,3周", "第1周、 ，第3周", "1.5周", "单周（１．５）", "双周（2、、6）",
+        )
+        for (weeks in invalid) {
             val outcome = LzuScheduleParser.parse(gridHtml.replaceFirst("1-16周", weeks))
             assertTrue(weeks, outcome is LzuScheduleParser.Outcome.NotASchedule && outcome.tableFound)
         }
