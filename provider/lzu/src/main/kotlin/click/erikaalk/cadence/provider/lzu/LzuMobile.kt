@@ -225,7 +225,7 @@ class LzuMobile : AccountAdapter {
                 val weekSet = weekSets.getOrPut(weekText) {
                     var weeks = WeekSet.EMPTY
                     for (part in weekText.split(',', '，', '、')) {
-                        val week = part.trim().toIntOrNull() ?: return invalid("课程周次格式无效")
+                        val week = part.scheduleNumber() ?: return invalid("课程周次格式无效")
                         if (week !in 1..WeekSet.MAX_WEEK) return invalid("课程周次超出支持范围")
                         if (week > totalWeeks) return invalid("第 ${week} 周超出学校校历的 ${totalWeeks} 周")
                         weeks = weeks.withWeek(week, true)
@@ -259,8 +259,8 @@ internal fun String.isUsableToken() =
 internal fun JsonObject.requiredText(key: String) =
     (get(key) as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() && it != "null" }
 internal fun JsonObject.nonBlankText(key: String): String? = (get(key) as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
-private fun JsonObject.scheduleNumber(key: String) =
-    nonBlankText(key)?.trim()?.takeIf { it.all(Char::isDigit) }?.toIntOrNull()
+private fun JsonObject.scheduleNumber(key: String) = nonBlankText(key)?.scheduleNumber()
+private fun String.scheduleNumber() = trim().takeIf { it.all(Char::isDigit) }?.toIntOrNull()
 internal fun JsonObject.intOrNull(key: String): Int? = (get(key) as? JsonPrimitive)?.intOrNull
 internal fun mobileParseFailure(detail: String) = ProviderResult.Failure(ProviderError.ParseFailed(detail))
 

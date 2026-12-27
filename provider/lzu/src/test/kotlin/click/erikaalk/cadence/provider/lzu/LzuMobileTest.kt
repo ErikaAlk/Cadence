@@ -512,7 +512,7 @@ class LzuMobileTest {
         val semester = LzuMobile.SemesterRows()
         assertIs<ProviderResult.Success<Unit>>(semester.append(listOf(row("１， ３、5,７"))))
         assertEquals(WeekSet.odd(1, 7), semester.finish().value.courses.single().sessions.single().weeks)
-        for (weeks in listOf("1,2,", "１，２，", "1、 ，3", "，2", "１、６１")) {
+        for (weeks in listOf("1,2,", "１，２，", "1、 ，3", "，2", "１、６１", "+2", "1,+3")) {
             val result = assertIs<ProviderResult.Failure>(LzuMobile.SemesterRows().append(listOf(row(weeks))))
             assertIs<ProviderError.ParseFailed>(result.error)
         }
