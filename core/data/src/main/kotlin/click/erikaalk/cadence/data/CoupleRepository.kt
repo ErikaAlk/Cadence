@@ -6,6 +6,7 @@ import click.erikaalk.cadence.model.PartnerSchedule
 import click.erikaalk.cadence.model.Schedule
 import click.erikaalk.cadence.provider.ProviderLog
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.NonCancellable
@@ -194,19 +195,26 @@ class CoupleRepository(
     // ── 同步 ────────────────────────────────────────────────
 
     /** 把我的课表写进我的槽位，让对方的轻屿课表能拉到。 */
-    suspend fun push(readSchedule: suspend () -> Schedule?): String? {
+    internal suspend fun push(restored: Deferred<Unit>?, readSchedule: suspend () -> Schedule?): String? {
+        if (restored == null || restored.isCompleted) return SCHEDULE_RESTORED
         val expected = cacheMutex.withLock { connectionRevision }
         // 轮到本次上传才读取课表，避免慢请求最后写回旧内容。网络传输不占用缓存锁。
-        return uploadMutex.withLock { pushLocked(expected, readSchedule) }
+        return uploadMutex.withLock { pushLocked(expected, restored, readSchedule) }
     }
 
-    private suspend fun pushLocked(expected: Long, readSchedule: suspend () -> Schedule?): String? = withContext(Dispatchers.IO) {
+    private suspend fun pushLocked(
+        expected: Long,
+        restored: Deferred<Unit>,
+        readSchedule: suspend () -> Schedule?,
+    ): String? = withContext(Dispatchers.IO) {
         cacheMutex.withLock {
+            if (restored.isCompleted) return@withContext SCHEDULE_RESTORED
             if (expected != connectionRevision) return@withContext CONNECTION_CHANGED
             if (!settings.current().couple.connected) return@withContext NOT_CONNECTED
         }
-        val schedule = readSchedule() ?: return@withContext "课表已恢复，本次上传已取消"
+        val schedule = readSchedule() ?: return@withContext SCHEDULE_RESTORED
         val (config, auth) = cacheMutex.withLock {
+            if (restored.isCompleted) return@withContext SCHEDULE_RESTORED
             if (expected != connectionRevision) return@withContext CONNECTION_CHANGED
             val current = settings.current().couple
             current to (auth(current) ?: return@withContext NOT_CONNECTED)
@@ -216,6 +224,7 @@ class CoupleRepository(
             ensureFolder(auth)
         }.getOrElse { return@withContext networkMessage(it) }
         if (cacheMutex.withLock { expected != connectionRevision }) return@withContext CONNECTION_CHANGED
+        if (restored.isCompleted) return@withContext SCHEDULE_RESTORED
         runCatching {
             http.newCall(
                 Request.Builder()
@@ -312,6 +321,7 @@ class CoupleRepository(
     companion object {
         const val NOT_CONNECTED = "还没连接坚果云"
         private const val CONNECTION_CHANGED = "网盘连接已更改，本次上传已取消"
+        private const val SCHEDULE_RESTORED = "课表已恢复，本次上传已取消"
         const val PARTNER_MISSING = "TA 还没上传课表"
 
         /** 坚果云的 WebDAV 入口。轻屿课表的默认值，两边必须一致。 */

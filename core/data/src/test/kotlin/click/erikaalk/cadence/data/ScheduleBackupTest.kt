@@ -429,7 +429,7 @@ class ScheduleBackupTest {
         val started = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
         val first = async {
-            couple.push {
+            couple.push(repo.restoreSignal(repo.restoreRevision)) {
                 started.complete(Unit)
                 release.await()
                 repo.currentSchedule()
@@ -438,7 +438,7 @@ class ScheduleBackupTest {
         started.await()
         var reads = 0
         val second = async(start = CoroutineStart.UNDISPATCHED) {
-            couple.push { reads++; repo.currentSchedule() }
+            couple.push(repo.restoreSignal(repo.restoreRevision)) { reads++; repo.currentSchedule() }
         }
         couple.disconnect()
         release.complete(Unit)
@@ -448,13 +448,28 @@ class ScheduleBackupTest {
     }
 
     @Test
+    fun `读取课表后恢复备份时手动上传在读取凭据前取消`() = runTest {
+        seedLocal()
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val settings = SettingsStore(context)
+        val couple = CoupleRepository(context, settings, AuthStore(context))
+        settings.setCoupleAccount("本机验收", 1, "课表")
+        val result = couple.push(repo.restoreSignal(repo.restoreRevision)) {
+            val schedule = repo.currentSchedule()
+            repo.markRestored()
+            schedule
+        }
+        assertEquals("课表已恢复，本次上传已取消", result)
+    }
+
+    @Test
     fun `等待教务同步期间断开网盘后取消原上传`() = runTest {
         seedLocal()
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         val settings = SettingsStore(context)
         val couple = CoupleRepository(context, settings, AuthStore(context))
         settings.setCoupleAccount("本机验收", 1, "课表")
-        val result = couple.push {
+        val result = couple.push(repo.restoreSignal(repo.restoreRevision)) {
             couple.disconnect()
             repo.currentSchedule()
         }

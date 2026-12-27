@@ -205,8 +205,10 @@ class SyncCoordinator(
         return repo.currentSchedule()
     }
 
-    suspend fun scheduleForForegroundSharing(openedAt: Long): Schedule? =
-        requests.forForegroundSharing(repo, openedAt, accounts::revision)
+    suspend fun uploadTo(couple: CoupleRepository, openedAt: Long = repo.restoreRevision): String? =
+        couple.push(repo.restoreSignal(openedAt)) {
+            requests.forForegroundSharing(repo, openedAt, accounts::revision)
+        }
 
     suspend fun syncOnOpen(source: ScheduleSource, openedAt: Long = repo.restoreRevision): SyncOutcome {
         if (!source.shouldSyncOnOpen()) return SyncOutcome.NoChanges
