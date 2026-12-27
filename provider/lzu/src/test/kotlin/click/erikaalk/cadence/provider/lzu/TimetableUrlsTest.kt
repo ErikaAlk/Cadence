@@ -216,6 +216,8 @@ class TimetableUrlsTest {
     fun `课表菜单可由图片说明或无障碍名称标明`() {
         for (element in listOf(
             """<a href="/academic/term.do"><img alt="本学期课表"></a>""",
+            """<a href="/academic/term.do"><img title="本学期个人课表"></a>""",
+            """<a href="/academic/term.do"><img aria-label="个人课程表"></a>""",
             """<a href="/academic/term.do" aria-label="个人课表"></a>""",
             """<a href="/academic/term.do" title="查看课表"></a>""",
             """<map><area href="/academic/term.do" alt="本学期课表"></map>""",
@@ -412,6 +414,8 @@ class TimetableUrlsTest {
             <button data-target="$path?id=8">课程表 - 教室</button>
             <a href="$path?id=9">课表（班级）</a>
             <a href="$path?id=10">教师本学期个人课表</a>
+            <a href="$path?id=11"><img title="班级课表"></a>
+            <a href="$path?id=12"><img aria-label="教室课表"></a>
             <iframe title="教师课表" src="$path?id=1"></iframe>
             <a href="$path?id=3">个人课表</a>
         """.trimIndent()

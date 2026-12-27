@@ -219,7 +219,9 @@ class LzuProvider(
             // 页面加载脚本只使用所在元素的属性，整页正文和菜单图片属于各自的入口。
             val attributes = sequenceOf(link.attr("title"), link.attr("aria-label"), link.attr("alt"), link.attr("value"))
             val labels = if (link.normalName() == "body" || link.normalName() == "html") attributes
-                else attributes + link.text() + link.getElementsByTag("img").asSequence().map { it.attr("alt") }
+                else attributes + link.text() + link.getElementsByTag("img").asSequence().flatMap { image ->
+                    sequenceOf(image.attr("alt"), image.attr("title"), image.attr("aria-label"))
+                }
             val names = labels.filter { it.isNotBlank() }.map { it.filterNot(Char::isWhitespace) }.toList()
             val attribute = if (frame) "src" else "href"
             if (names.any(ScheduleLabels::isOtherSchedule)) {
