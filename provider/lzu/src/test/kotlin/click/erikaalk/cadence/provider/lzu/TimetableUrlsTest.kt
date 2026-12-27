@@ -144,6 +144,21 @@ class TimetableUrlsTest {
     }
 
     @Test
+    fun `带路径参数的个人课表按钮优先于其他菜单且保留学期`() {
+        val links = LzuProvider().ScheduleLinks()
+        val home = checkNotNull(links.next())
+        val path = LzuEndpoints.TIMETABLE_PATH + ";jsessionid=abc"
+        val html = """
+            <a href="/academic/other.do">课表</a>
+            <button onclick="open('$path?timetableType=ROOM')">教室课表</button>
+            <button onclick="open('$path?timetableType=STUDENT&amp;termid=2')">个人课表</button>
+        """.trimIndent()
+        links.follow(LzuHttp.Page(home, html), org.jsoup.Jsoup.parse(html, home))
+        assertEquals(LzuEndpoints.BASE + path + "?timetableType=STUDENT&termid=2", links.next())
+        assertEquals(LzuEndpoints.BASE + "/academic/other.do", links.next())
+    }
+
+    @Test
     fun `个人课表查找跳过明确指定其他类型的课表`() {
         val links = LzuProvider().ScheduleLinks()
         val home = checkNotNull(links.next())

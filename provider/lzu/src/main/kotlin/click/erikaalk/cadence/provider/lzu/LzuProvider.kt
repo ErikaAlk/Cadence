@@ -188,7 +188,7 @@ class LzuProvider(
     /** 这一页上值得继续跟的地址，按「像不像课表」分三档。 */
     private fun followables(page: LzuHttp.Page, doc: Document): Followables {
         val anchors = doc.select("a[href], area[href]")
-        val personal = anchors.filter { it.attr("href").contains("showTimetable.do?") }
+        val personal = anchors.filter { TIMETABLE_TARGET.containsMatchIn(it.attr("href")) }
             .map { it.absUrl("href") }
         val found = Followables(
             timetable = (personal + timetableUrlsIn(page.html, doc.baseUri())).sameSite(),
@@ -236,7 +236,7 @@ class LzuProvider(
  * `<a href>` 选不出来，只能从源码里捞。
  */
 internal fun timetableUrlsIn(html: String, baseUrl: String): List<String> {
-    if ("showTimetable.do?" !in html) return emptyList()
+    if ("showTimetable.do" !in html) return emptyList()
     val base = baseUrl.toHttpUrlOrNull() ?: return emptyList()
     return TIMETABLE_RE.findAll(html)
         .map { Parser.unescapeEntities(it.groupValues[1], true) }
@@ -253,4 +253,5 @@ private fun String.academicRequestUrl(): String? {
 }
 
 // 只从页面开头或分隔符后尝试匹配，避免在长脚本中逐字符重复扫描其余内容。
-private val TIMETABLE_RE = Regex("""(?:^|["'\s<>()])([^"'\s<>()=?#]*showTimetable\.do\?[^"'\s<>()]+)""")
+private val TIMETABLE_TARGET = Regex("""showTimetable\.do(?:;[^"'\s<>()/?#]*)?\?""")
+private val TIMETABLE_RE = Regex("""(?:^|["'\s<>()])([^"'\s<>()=?#]*$TIMETABLE_TARGET[^"'\s<>()]+)""")
