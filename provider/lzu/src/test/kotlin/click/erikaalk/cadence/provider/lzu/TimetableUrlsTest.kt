@@ -8,6 +8,19 @@ import kotlin.test.assertTrue
 
 class TimetableUrlsTest {
     @Test
+    fun `菜单诊断去除每段路径参数且保留原始请求地址`() = kotlinx.coroutines.runBlocking {
+        val links = LzuProvider().ScheduleLinks()
+        val home = checkNotNull(links.next())
+        val url = LzuEndpoints.BASE + "/academic;user=private/menu.do%3Bsid=secret?id=student"
+        val html = """<a href="$url">课表</a>"""
+        val (_, trace) = click.erikaalk.cadence.provider.ProviderLog.capture {
+            links.follow(LzuHttp.Page(home, html), org.jsoup.Jsoup.parse(html, home))
+        }
+        assertEquals(url, links.next())
+        assertTrue(trace.last().endsWith("/academic/menu.do"))
+    }
+
+    @Test
     fun `网络中断或学校限制访问后停止查找其他课表入口`() {
         for (error in listOf(ProviderError.Network("SocketTimeoutException"), ProviderError.AuthExpired,
             ProviderError.Server(408), ProviderError.Server(429), ProviderError.Server(502),

@@ -150,8 +150,7 @@ class LzuHttp(client: OkHttpClient = defaultClient()) {
         return ProviderResult.Failure(ProviderError.Unknown("跳转次数过多"))
     }
 
-    /** 只记 host + path：query 里可能带 ticket 之类，日志不留。 */
-    private fun brief(url: HttpUrl): String = url.host + url.encodedPath
+    private fun brief(url: HttpUrl): String = url.host + url.diagnosticPath()
 
     /** 未声明编码的教务页面使用学校默认的 GBK。 */
     internal fun charsetOf(contentType: String?): Charset =
@@ -233,6 +232,12 @@ internal fun okhttp3.Headers.serverError(code: Int): ProviderError.Server {
     }
     return ProviderError.Server(code, retryAfterSeconds = seconds?.takeIf { it in 1..Int.MAX_VALUE.toLong() }?.toInt())
 }
+
+/** 路径中的会话参数也可能出现在目录名后，逐段去除并保留原有转义。 */
+internal fun HttpUrl.diagnosticPath(): String =
+    encodedPathSegments.joinToString("/", prefix = "/") {
+        it.substringBefore(';').substringBefore("%3B").substringBefore("%3b")
+    }
 
 internal fun HttpUrl.allowsStudentSchedule(): Boolean =
     pathSegments.last().substringBefore(';') != "showTimetable.do" ||

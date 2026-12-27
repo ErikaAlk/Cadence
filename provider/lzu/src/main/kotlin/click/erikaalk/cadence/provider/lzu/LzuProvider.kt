@@ -216,8 +216,7 @@ class LzuProvider(
         return found
     }
 
-    /** 日志只留 path：query 里有学号之类的东西。 */
-    private fun pathOf(url: String): String = url.toHttpUrlOrNull()?.encodedPath ?: "?"
+    private fun pathOf(url: String): String = url.toHttpUrlOrNull()?.diagnosticPath() ?: "?"
 
     private data class SchedulePage(val page: LzuHttp.Page, val outcome: LzuScheduleParser.Outcome)
 
