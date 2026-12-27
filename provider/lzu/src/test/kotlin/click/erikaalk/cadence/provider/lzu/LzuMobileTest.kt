@@ -142,6 +142,8 @@ class LzuMobileTest {
             val waiting = kotlinx.coroutines.CompletableDeferred<Unit>()
             val failed = kotlinx.coroutines.withTimeoutOrNull(2_000) { readWeeks(waiting) }
             assertTrue(failed is ProviderResult.Failure)
+            val detail = assertIs<ProviderError.ParseFailed>(failed.error).detail
+            assertTrue(detail in listOf("读取第 2 周时，课程名称为空或格式无效", "读取第 3 周时，课程名称为空或格式无效"), detail)
             Files.writeString(input, """{"code":1,"data":[{"kcmc":"通信原理","jc":"11000000000000","skxql":"2","week":"1,21"}]}""")
             val outside = assertIs<ProviderResult.Failure>(readWeeks())
             assertIs<ProviderError.ParseFailed>(outside.error)
