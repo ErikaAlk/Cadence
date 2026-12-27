@@ -223,10 +223,13 @@ internal fun syncStatus(progress: ScheduleProgress): String = when (progress) {
     ScheduleProgress.Waiting -> "等待同步…"
     ScheduleProgress.Authenticating -> "正在验证登录…"
     ScheduleProgress.Reading -> "正在读取课表…"
-    is ScheduleProgress.Weeks -> "已读取 ${progress.completed}/${progress.total} 周"
+    is ScheduleProgress.Weeks -> weekReadStatus(progress.completed, progress.total)
     ScheduleProgress.Updating -> "正在更新课表…"
     ScheduleProgress.Refreshing -> "正在刷新提醒和小组件…"
 }
+
+internal fun weekReadStatus(completed: Int, total: Int) =
+    if (completed == total) "正在汇总课表…" else "已读取 $completed/$total 周"
 
 internal fun showKeepAlive(accountLogin: Boolean, enabled: Boolean) = enabled || !accountLogin
 

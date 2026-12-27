@@ -17,10 +17,17 @@ import click.erikaalk.cadence.NavigationViewModel
 import click.erikaalk.cadence.ui.SubPage
 import click.erikaalk.cadence.ui.login.loginMessage
 import click.erikaalk.cadence.data.SyncOutcome
+import click.erikaalk.cadence.data.ScheduleProgress
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 
 class DiagnosticPageTest {
+    @Test fun `分周读取完成后进入汇总且尚未更新本地课表`() {
+        assertEquals("已读取 19/20 周", syncStatus(ScheduleProgress.Weeks(19, 20)))
+        assertEquals("正在汇总课表…", syncStatus(ScheduleProgress.Weeks(20, 20)))
+        assertEquals("正在更新课表…", syncStatus(ScheduleProgress.Updating))
+    }
+
     @Test fun `自动同步成功后清除上次手动同步失败提示`() {
         val school = SubPage.Source("school")
         val failure = SyncOutcome.Failed(ProviderError.Network(java.net.ConnectException()))

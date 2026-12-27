@@ -337,12 +337,13 @@ internal suspend fun buildReport(
             onWeekProgress = { completed, total ->
                 if (completed == 0) weeksStarted = requested.elapsedNow()
                 if (completed == total) weeksFinished = requested.elapsedNow()
-                onProgress(if (completed == total) "正在生成诊断报告…" else "已读取 $completed/$total 周")
+                onProgress(weekReadStatus(completed, total))
             },
         )
     }
     val queued = waiting ?: return describeSchedule(result)
     val elapsed = requested.elapsedNow()
+    onProgress("正在生成诊断报告…")
     val reading = readStarted
     val authentication = (reading ?: elapsed) - queued
     val timing = buildString {
