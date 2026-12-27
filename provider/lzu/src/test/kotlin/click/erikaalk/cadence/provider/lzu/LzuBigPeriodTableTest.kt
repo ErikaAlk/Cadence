@@ -64,6 +64,16 @@ class LzuBigPeriodTableTest {
         outcome.courses
     }
 
+    @Test
+    fun `教室在教师之前且未填写时保留教师姓名`() {
+        val result = LzuScheduleParser.parse(html.replace("天山堂C301厅", "null"))
+        assertTrue(result is LzuScheduleParser.Outcome.Parsed)
+        val course = result.courses.single { it.officialName.startsWith("计算物理") }
+        val session = course.sessions.single { it.dayOfWeek == DayOfWeek.TUESDAY }
+        assertEquals("赵继泽", session.teacher)
+        assertEquals(null, session.location)
+    }
+
     private fun course(name: String) =
         parsed.firstOrNull { it.officialName == name }.also { assertNotNull(it, "没有解析出「$name」，实际有：" + parsed.map { c -> c.officialName }) }!!
 
@@ -163,6 +173,9 @@ class LzuBigPeriodTableTest {
         val sessions = course("形势与政策(1)").sessions
         assertEquals(1, sessions.size, "实际：" + sessions.map { it.startPeriod to it.weeks.toList() })
         assertEquals(listOf(9, 11), sessions[0].weeks.toList())
+        val parts = sessions.single().beforeWeekMerge
+        assertEquals(listOf(9, 11), parts.map { it.weeks.toList().single() })
+        assertTrue(parts.all { it.startPeriod == 3 && it.endPeriod == 4 })
         assertEquals(3, sessions[0].startPeriod)
         assertEquals(4, sessions[0].endPeriod)
     }

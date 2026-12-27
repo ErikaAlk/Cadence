@@ -23,12 +23,16 @@ data class OverrideConflict(
     val sessionId: String,
     val field: OverrideField,
     val courseName: String,
-    /** 这节课现在排在哪（按覆盖后的值），「周一 第 3-4 节」。一门课有好几次上课时靠它分开。 */
+    /** 按个人修改后的星期、节次和周次区分同一门课的多次安排。 */
     val slot: String,
     /** 用户的覆盖值，写成界面上的字。 */
     val mine: String,
     /** 教务现在的值。 */
     val remote: String,
+    val sourceId: String,
+    val courseId: String,
+    val sourceCourseId: String?,
+    val sourceSessionId: String?,
 )
 
 /**
@@ -46,13 +50,25 @@ object OverrideConflicts {
      * 课表里全部待用户拿主意的冲突，按这节课排在哪（覆盖后的星期、节次）、课名排，同一节课里按 [OverrideField] 的顺序。
      * 隐藏的课不算：它不出现在课表、小组件和提醒里，用哪个值都不影响什么；恢复之后冲突照样在。
      */
-    fun pending(sessions: List<EffectiveSession>): List<OverrideConflict> =
-        sessions.filter { it.override != null && !it.course.hidden }
-            .sortedWith(compareBy({ it.dayOfWeek }, { it.startPeriod }, { it.course.shownName }, { it.id }))
-            .flatMap { s -> OverrideField.entries.mapNotNull { conflict(s, it) } }
+    fun pending(sessions: List<EffectiveSession>): List<OverrideConflict> {
+        val pending = mutableListOf<Pair<EffectiveSession, OverrideConflict>>()
+        for (session in sessions) {
+            if (session.override == null || session.course.hidden) continue
+            var formattedSlot: String? = null
+            for (field in OverrideField.entries) {
+                val change = conflict(session, field, formattedSlot) ?: continue
+                formattedSlot = change.slot
+                pending += session to change
+            }
+        }
+        if (pending.isEmpty()) return emptyList()
+        // 稳定排序保留同一节课的字段顺序。
+        pending.sortWith(compareBy({ it.first.dayOfWeek }, { it.first.startPeriod }, { it.second.courseName }, { it.second.sessionId }))
+        return pending.map { it.second }
+    }
 
     /**
-     * 用户改了覆盖（详情面板、导入的文件）之后要存的样子：覆盖值变了的项记下教务现在的值，
+     * 保存覆盖时，覆盖值变了的项记下用户看到的教务值，
      * 没变的项留着原来记下的（那一项要是有冲突，用户还没拿主意），不覆盖的项清空。
      */
     fun stamp(previous: SessionOverride?, next: SessionOverride, remote: CourseSession): SessionOverride =
@@ -101,16 +117,25 @@ object OverrideConflicts {
         }
     }
 
-    private fun conflict(s: EffectiveSession, field: OverrideField): OverrideConflict? {
+    /** 确认时只核对选中的一项，与列表使用相同的隐藏规则和展示内容。 */
+    fun isPending(session: EffectiveSession, expected: OverrideConflict): Boolean =
+        !session.course.hidden && session.id == expected.sessionId && session.course.sourceId == expected.sourceId &&
+            conflict(session, expected.field) == expected
+
+    private fun conflict(s: EffectiveSession, field: OverrideField, formattedSlot: String? = null): OverrideConflict? {
         val sides = sides(s, field) ?: return null
         if (!sides.conflicting) return null
         return OverrideConflict(
             sessionId = s.id,
             field = field,
             courseName = s.course.shownName,
-            slot = dayText(s.dayOfWeek) + " " + periodsText(s.startPeriod to s.endPeriod),
+            slot = formattedSlot ?: slot(s.dayOfWeek, s.startPeriod, s.endPeriod, s.weeks),
             mine = sides.mineText(),
             remote = sides.remoteText(),
+            sourceId = s.course.sourceId,
+            courseId = s.course.id,
+            sourceCourseId = s.course.sourceCourseId,
+            sourceSessionId = s.session.sourceSessionId,
         )
     }
 
@@ -125,7 +150,7 @@ object OverrideConflicts {
                 s.startPeriod to s.endPeriod,
                 o.seen.startPeriod.required(field) to o.seen.endPeriod.required(field),
                 remote.startPeriod to remote.endPeriod,
-                ::periodsText,
+                { periodRangeText(it.first, it.second) },
             )
             OverrideField.WEEKS -> o.weeks?.let { Sides(it, o.seen.weeks.required(field), remote.weeks, WeekSetText::describe) }
             OverrideField.LOCATION -> o.location?.let { Sides(clean(it), clean(o.seen.location), clean(remote.location), ::textOrUnset) }
@@ -155,8 +180,8 @@ object OverrideConflicts {
         OverrideField.DAY -> o.dayOfWeek
         OverrideField.PERIODS -> o.startPeriod to o.endPeriod
         OverrideField.WEEKS -> o.weeks
-        OverrideField.LOCATION -> o.location
-        OverrideField.TEACHER -> o.teacher
+        OverrideField.LOCATION -> clean(o.location)
+        OverrideField.TEACHER -> clean(o.teacher)
     }
 
     /** 把 [source] 里这一项的值抄进 [SessionOverride.seen]，别的项不动。 */
@@ -181,9 +206,6 @@ object OverrideConflicts {
     private fun textOrUnset(text: String?): String = text ?: "未填"
 
     private fun dayText(day: DayOfWeek): String = DAY_NAMES[day.value - 1]
-
-    private fun periodsText(periods: Pair<Int, Int>): String =
-        if (periods.first == periods.second) "第 ${periods.first} 节" else "第 ${periods.first}-${periods.second} 节"
 
     private val DAY_NAMES = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
 }

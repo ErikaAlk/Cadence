@@ -9,7 +9,6 @@ import click.erikaalk.cadence.model.Semester
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalDateTime
-import java.time.LocalTime
 import java.time.ZoneOffset
 import java.time.ZonedDateTime
 import java.time.temporal.ChronoUnit
@@ -77,7 +76,9 @@ data class PartnerCover(
 fun partnerCover(mine: List<WeekGridEntry>, theirs: List<PartnerGridEntry>): List<PartnerCover> {
     fun clash(t: PartnerGridEntry, m: WeekGridEntry) =
         t.startPeriod <= m.session.endPeriod && m.session.startPeriod <= t.endPeriod
-    return theirs.map { t -> PartnerCover(t, mine.filter { clash(t, it) }) }
+    if (theirs.isEmpty()) return emptyList()
+    val ordered = mine.sortedByDescending { it.activeThisWeek }
+    return theirs.map { t -> PartnerCover(t, ordered.filter { clash(t, it) }) }
 }
 
 /**
@@ -113,6 +114,7 @@ class ActiveSessionResolver(val schedule: Schedule) {
     /** 隐藏的课程不参与任何计算，连网格都不画。 */
     private val visibleSessions: List<EffectiveSession> =
         schedule.sessions.filter { !it.course.hidden }
+    val allCoursesHidden: Boolean get() = schedule.sessions.isNotEmpty() && visibleSessions.isEmpty()
     private val byDay = visibleSessions.groupBy { it.dayOfWeek }
 
     private val adjustments: Map<LocalDate, DayAdjustment> = schedule.adjustments.associateBy { it.date }
@@ -203,8 +205,8 @@ class ActiveSessionResolver(val schedule: Schedule) {
             val source = if (adjustment == null) date else adjustment.classesOf ?: return@flatMap emptyList()
             val theirWeek = weekOn(theirMonday, source, weekOffset, partner.totalWeeks)
                 ?: return@flatMap emptyList()
-            partner.sessions.mapNotNull { s ->
-                if (s.dayOfWeek != source.dayOfWeek || theirWeek !in s.weeks) return@mapNotNull null
+            partner.sessionsOn(source.dayOfWeek).mapNotNull { s ->
+                if (theirWeek !in s.weeks) return@mapNotNull null
                 val range = periods.periodsCovering(s.startTime, s.endTime) ?: return@mapNotNull null
                 PartnerGridEntry(s, date.dayOfWeek, range.first, range.last)
             }
@@ -225,6 +227,16 @@ class ActiveSessionResolver(val schedule: Schedule) {
 
     /** 校历对这天的改动（放假或调休）；平常日子是 null。 */
     fun adjustmentOn(date: LocalDate): DayAdjustment? = adjustments[date]
+
+    /** 从原定日期查看时，只列出校历中这门课实际安排的补课。 */
+    fun sessionAdjustments(date: LocalDate, sessionId: String): List<DayAdjustment> {
+        val change = adjustmentOn(date) ?: return emptyList()
+        fun heldOn(day: LocalDate) = lessonsOn(day).any { it.session.id == sessionId }
+        if (change.classesOf != null && heldOn(date)) return listOf(change)
+        return adjustments.values.filter { it.classesOf == date && heldOn(it.date) }
+            .sortedBy { it.date }
+            .ifEmpty { if (change.classesOf == null) listOf(change) else emptyList() }
+    }
 
     /** 一次性活动只能写入恰好在指定日期出现一次的教学日。 */
     internal fun uniqueTeachingDate(date: LocalDate): LocalDate? {
@@ -250,17 +262,20 @@ class ActiveSessionResolver(val schedule: Schedule) {
      * 这一天真正要上的课，按开始时间排序。本周不上的、隐藏的、放假的都不在内；
      * 调休那天上的是被换过来那天的课，周次也按那天算。
      */
-    fun classesOn(date: LocalDate): List<ScheduledClass> {
+    fun classesOn(date: LocalDate): List<ScheduledClass> =
+        lessonsOn(date).toMutableList().apply { sortWith(compareBy({ it.start }, { it.end })) }
+
+    /** 调用方按本地钟点或实际时刻排序，跨时区查询无需先按钟点排一次。 */
+    internal fun lessonsOn(date: LocalDate): Sequence<ScheduledClass> {
         val adjustment = adjustments[date]
-        if (adjustment != null && !isWithinSemester(date)) return emptyList()
-        val source = if (adjustment == null) date else adjustment.classesOf ?: return emptyList()
-        val week = teachingWeekOf(source) ?: return emptyList()
-        return byDay[source.dayOfWeek].orEmpty()
+        if (adjustment != null && !isWithinSemester(date)) return emptySequence()
+        val source = if (adjustment == null) date else adjustment.classesOf ?: return emptySequence()
+        val sessions = byDay[source.dayOfWeek] ?: return emptySequence()
+        val week = teachingWeekOf(source) ?: return emptySequence()
+        return sessions
             .asSequence()
             .filter { week in it.weeks }
             .mapNotNull { toScheduledClass(it, date, week) }
-            .sortedWith(compareBy({ it.start }, { it.end }))
-            .toList()
     }
 
     /**
@@ -303,18 +318,15 @@ class ActiveSessionResolver(val schedule: Schedule) {
         val end = periods.endOf(session.endPeriod)
             ?: schedule.defaultPeriods.endOf(session.endPeriod)
             ?: return null
+        val startAt = date.atTime(start)
         return ScheduledClass(
             session = session,
             date = date,
             week = week,
-            start = LocalDateTime.of(date, start),
-            end = LocalDateTime.of(date, endOrLater(start, end)),
+            start = startAt,
+            end = if (end.isAfter(start)) date.atTime(end) else startAt.plusMinutes(1),
         )
     }
-
-    /** 防御脏作息数据：结束时间早于开始时间时至少给一分钟，不要产生负长度的课。 */
-    private fun endOrLater(start: LocalTime, end: LocalTime): LocalTime =
-        if (end.isAfter(start)) end else start.plusMinutes(1)
 
     // ── 此刻 ────────────────────────────────────────────────
 
@@ -344,7 +356,9 @@ class ActiveSessionResolver(val schedule: Schedule) {
         if (first > end || (horizonDays != null && horizonDays < 0)) return emptySequence()
         val last = horizonDays?.let { minOf(end, today.plusDays(it.toLong())) } ?: end
         if (first > last) return emptySequence()
+        // 调休日可能借用其他星期的课，交给 classesOn 按校历处理。
         return generateSequence(first) { if (it < last) it.plusDays(1) else null }
+            .filter { it.dayOfWeek in byDay || it in adjustments }
     }
 
     /** [from] 之后的所有课，按时间排序。 */

@@ -28,6 +28,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -70,7 +71,6 @@ import click.erikaalk.cadence.designsystem.component.CadencePage
 import click.erikaalk.cadence.designsystem.component.CadenceText
 import click.erikaalk.cadence.domain.ActiveSessionResolver
 import click.erikaalk.cadence.domain.CourseAbbrev
-import click.erikaalk.cadence.domain.OverrideConflicts
 import click.erikaalk.cadence.domain.PartnerCover
 import click.erikaalk.cadence.domain.PartnerGridEntry
 import click.erikaalk.cadence.domain.PlanGridEntry
@@ -79,21 +79,27 @@ import click.erikaalk.cadence.domain.WeekGridEntry
 import click.erikaalk.cadence.domain.partnerCover
 import click.erikaalk.cadence.domain.planWeek
 import click.erikaalk.cadence.graph
+import click.erikaalk.cadence.data.ScheduleProgress
+import click.erikaalk.cadence.model.AuthState
+import click.erikaalk.cadence.model.ScheduleSource
+import click.erikaalk.cadence.model.SourceType
 import click.erikaalk.cadence.model.EffectiveSession
 import click.erikaalk.cadence.model.PartnerSchedule
 import click.erikaalk.cadence.model.PlanItem
-import click.erikaalk.cadence.model.Schedule
 import click.erikaalk.cadence.ui.Format
 import click.erikaalk.cadence.ui.LocalToday
 import click.erikaalk.cadence.ui.detail.CourseDetailSheet
 import click.erikaalk.cadence.ui.detail.OverrideConflictSheet
 import click.erikaalk.cadence.ui.plan.PlanSheetState
 import click.erikaalk.cadence.ui.plan.PlanSheets
+import click.erikaalk.cadence.ui.settings.syncStatus
 import click.erikaalk.coloroskit.components.CoBarAction
 import click.erikaalk.coloroskit.components.CoButton
 import click.erikaalk.coloroskit.components.CoButtonSize
 import click.erikaalk.coloroskit.components.CoButtonType
 import click.erikaalk.coloroskit.components.CoEmptyState
+import click.erikaalk.coloroskit.components.CoMenuItem
+import click.erikaalk.coloroskit.components.CoPopupMenu
 import click.erikaalk.coloroskit.tokens.CoTokens
 import java.time.DayOfWeek
 import java.time.LocalDate
@@ -151,6 +157,7 @@ fun TimetableScreen(
     /** 底下给悬浮底栏让出的高度。 */
     bottomExtra: Dp,
     onOpenSettings: () -> Unit,
+    onOpenHiddenCourses: () -> Unit,
     /** 「去核对」开的那个弹窗住在根布局：设置页也要开它。 */
     onCheckCurrentWeek: () -> Unit,
     onOpenPlan: () -> Unit,
@@ -159,7 +166,7 @@ fun TimetableScreen(
     val scope = rememberCoroutineScope()
     val colors = cadenceColors
 
-    val schedule by graph.uiSchedule.collectAsStateWithLifecycle()
+    val timetable by graph.uiTimetable.collectAsStateWithLifecycle()
     val settings by graph.settings.settings
         .collectAsStateWithLifecycle(initialValue = CadenceSettings())
     val partner by graph.couple.partner.collectAsStateWithLifecycle()
@@ -167,24 +174,25 @@ fun TimetableScreen(
     val plans by graph.uiPlans.collectAsStateWithLifecycle()
 
     // 翻到第几周由分页器说了算，但顶栏要显示它，所以状态提到这一层。
-    // 提上来的只有三个数，不提 lambda——把回调塞进 state 才是真的绕。
     var week by remember { mutableStateOf<Int?>(null) }
-    var todayWeek by remember { mutableStateOf<Int?>(null) }
     var jumpTo by remember { mutableStateOf<Int?>(null) }
     var showConflicts by remember { mutableStateOf(false) }
 
-    val current = schedule
+    val snapshot = timetable
+    val resolver = snapshot?.resolver
+    val current = resolver?.schedule
     val currentPlans = plans
     // 打开 App 时的同步在后台跑，用户正看着这一页：教务改了覆盖过的值，得在这里看得到
-    val conflicts = remember(current) { current?.let { OverrideConflicts.pending(it.sessions) }.orEmpty() }
+    val conflicts = snapshot?.conflicts.orEmpty()
     val couple = settings.couple
     val coupleOn = couple.showOnTimetable
     val shownPartner = partner?.takeIf { coupleOn }
+    val hasPartnerCourses = shownPartner?.firstMonday != null && shownPartner.sessions.isNotEmpty()
     val hasContent = current != null && currentPlans != null &&
-        (current.sessions.isNotEmpty() || currentPlans.isNotEmpty() ||
-            (shownPartner?.firstMonday != null && shownPartner.sessions.isNotEmpty()))
+        (current.sessions.isNotEmpty() || currentPlans.isNotEmpty() || hasPartnerCourses)
     val shown = week.takeIf { hasContent }
-    val today = todayWeek
+    val today = LocalToday.current
+    val target = resolver?.displayWeekFor(today)
 
     val actions = buildList {
         // 没连情侣课表就不长这个心，多一个永远关着的开关只会让人以为坏了。
@@ -204,8 +212,9 @@ fun TimetableScreen(
             )
         }
         // 文字不用图标：「回到本周」没有约定俗成的字形，画个日历带勾谁也认不出来
-        if (shown != null && today != null && shown != today) {
-            add(CoBarAction(contentDescription = "回到本周", text = "回到本周", onClick = { jumpTo = today }))
+        if (shown != null && target != null && shown != target) {
+            val label = if (resolver.isWithinSemester(today)) "回到本周" else "回到第 $target 周"
+            add(CoBarAction(contentDescription = label, text = label, onClick = { jumpTo = target }))
         }
         add(CoBarAction(contentDescription = "计划", text = "计划", onClick = onOpenPlan))
     }
@@ -229,21 +238,18 @@ fun TimetableScreen(
                 // 不说清显示的是谁的，用户会照着旧教室去上课
                 ContextTip("教务改了 ${conflicts.size} 处覆盖过的值，课表仍显示你的", "查看") { showConflicts = true }
             }
+            if (resolver?.allCoursesHidden == true && currentPlans?.isEmpty() == true && !hasPartnerCourses) {
+                ContextTip("课程已全部隐藏", "管理隐藏课程", onOpenHiddenCourses)
+            }
             val bottomInset = padding.calculateBottomPadding()
             when {
                 // Loading：先把结构撑起来，数据到了不跳位、不闪。计划也要等到：只有计划没有课的人，不该先闪一下“暂无课程”
-                current == null || currentPlans == null -> TimetableSkeleton(bottomInset)
+                resolver == null || currentPlans == null -> TimetableSkeleton(bottomInset)
 
-                !hasContent -> CoEmptyState(
-                    title = "暂无课程",
-                    subtitle = "登录教务系统同步课表，或者手动添加",
-                    actionText = "去设置",
-                    onAction = onOpenSettings,
-                    modifier = Modifier.fillMaxSize().padding(bottom = bottomInset),
-                )
+                !hasContent -> EmptyTimetable(bottomInset, onOpenSettings)
 
                 else -> TimetableContent(
-                    schedule = current,
+                    resolver = resolver,
                     plans = currentPlans,
                     offWeekMode = settings.offWeekMode,
                     partner = shownPartner,
@@ -252,13 +258,47 @@ fun TimetableScreen(
                     bottomInset = bottomInset,
                     jumpTo = jumpTo,
                     onJumped = { jumpTo = null },
-                    onWeekChange = { s, t -> week = s; todayWeek = t },
+                    onWeekChange = { week = it },
                 )
             }
         }
     }
 
     if (showConflicts) OverrideConflictSheet(conflicts, onDismiss = { showConflicts = false })
+}
+
+@Composable
+private fun EmptyTimetable(bottomInset: Dp, onOpenSettings: () -> Unit) {
+    val graph = LocalContext.current.graph
+    val sources by graph.uiSources.collectAsStateWithLifecycle()
+    val running by graph.sync.running.collectAsStateWithLifecycle()
+    if (sources.isEmpty()) return TimetableSkeleton(bottomInset)
+    val message = emptyTimetableMessage(sources, running)
+    CoEmptyState(
+        title = message.title,
+        subtitle = message.subtitle,
+        actionText = "去设置",
+        onAction = onOpenSettings,
+        modifier = Modifier.fillMaxSize().padding(bottom = bottomInset),
+    )
+}
+
+internal data class EmptyTimetableMessage(val title: String, val subtitle: String)
+
+internal fun emptyTimetableMessage(
+    sources: List<ScheduleSource>,
+    running: Map<String, ScheduleProgress>,
+): EmptyTimetableMessage {
+    val schools = sources.filter { it.sourceType == SourceType.SCHOOL && it.enabled }
+    val connected = schools.filter { it.authState == AuthState.CONNECTED }
+    val progress = connected.firstNotNullOfOrNull { running[it.id] }
+    if (progress != null) return EmptyTimetableMessage("正在同步课表", syncStatus(progress))
+    val subtitle = when {
+        connected.isNotEmpty() -> "在设置中选择学校，点击“立即同步”或手动添加课程"
+        schools.any { it.authState == AuthState.AUTH_EXPIRED } -> "学校登录已失效，请在设置中重新登录"
+        else -> "登录教务系统同步课表，或者手动添加"
+    }
+    return EmptyTimetableMessage("暂无课程", subtitle)
 }
 
 /** 列表顶部的上下文提示条（全局 DESIGN.md 11.3）：一句话 + 一个动作。 */
@@ -284,7 +324,7 @@ private fun ContextTip(text: String, action: String, onAction: () -> Unit) {
 
 @Composable
 private fun TimetableContent(
-    schedule: Schedule,
+    resolver: ActiveSessionResolver,
     plans: List<PlanItem>,
     offWeekMode: OffWeekMode,
     partner: PartnerSchedule?,
@@ -293,9 +333,9 @@ private fun TimetableContent(
     bottomInset: Dp,
     jumpTo: Int?,
     onJumped: () -> Unit,
-    onWeekChange: (shown: Int, today: Int) -> Unit,
+    onWeekChange: (shown: Int) -> Unit,
 ) {
-    val resolver = remember(schedule) { ActiveSessionResolver(schedule) }
+    val schedule = resolver.schedule
     val today = LocalToday.current
     val totalWeeks = resolver.totalWeeks.coerceAtLeast(1)
     val todayWeek = resolver.displayWeekFor(today)
@@ -312,7 +352,8 @@ private fun TimetableContent(
     // 只记住点的是哪节课，内容每次从最新的课表里取：面板开着时改的显示名、颜色、隐藏都要立刻反映在面板上，
     // 记住点下去那一刻的对象的话，刚隐藏的课开关还显示关着，再拨一次也恢复不回来。
     // 隐藏的课照样在 schedule.sessions 里（只是 resolver 不让它出现在网格上），所以面板不会因为隐藏而关掉
-    var detailSessionId by remember { mutableStateOf<String?>(null) }
+    var detailSessionId by rememberSaveable { mutableStateOf<String?>(null) }
+    var detailDate by rememberSaveable { mutableStateOf<LocalDate?>(null) }
     val detailSession = detailSessionId?.let { id -> schedule.sessions.firstOrNull { it.id == id } }
     val planSheets = viewModel<PlanSheetState>(key = "timetable")
 
@@ -327,7 +368,7 @@ private fun TimetableContent(
         snapshotFlow {
             pager.currentPage.takeIf { !pager.isScrollInProgress && pager.currentPageOffsetFraction == 0f }
         }.filterNotNull().collect {
-            onWeekChange(it + 1, todayWeek)
+            onWeekChange(it + 1)
             if (restingPage == null) delay(CadenceMotion.SHORT.toLong())
             restingPage = it
         }
@@ -371,7 +412,10 @@ private fun TimetableContent(
                 coupleColors = coupleColors,
                 weekOffset = weekOffset,
                 bottomInset = bottomInset,
-                onSessionClick = { detailSessionId = it.id },
+                onSessionClick = { session, date ->
+                    detailSessionId = session.id
+                    detailDate = date
+                },
                 onPlanClick = { planSheets.detail = it },
                 onDayPlansClick = { planSheets.day = it },
             )
@@ -381,9 +425,13 @@ private fun TimetableContent(
     }
 
     detailSession?.let { session ->
+        val adjustments = remember(resolver, detailDate, session.id) {
+            detailDate?.let { resolver.sessionAdjustments(it, session.id) }.orEmpty()
+        }
         CourseDetailSheet(
             session = session,
             schedule = schedule,
+            adjustments = adjustments,
             onDismiss = { detailSessionId = null },
         )
     }
@@ -401,13 +449,16 @@ private fun TimetableSkeleton(bottomInset: Dp) {
     val line = cadenceColors.divider
     DayHeaderRow(dates = emptyList(), today = LocalToday.current, scale = scale, labels = emptyList())
     Box(Modifier.fillMaxWidth().height(GRID_LINE).background(line))
-    Column(Modifier.fillMaxSize().padding(bottom = bottomInset)) {
-        repeat(SKELETON_PERIODS) {
-            Box(Modifier.fillMaxWidth().height(CELL_HEIGHT * scale)) {
-                Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(GRID_LINE).background(line))
-            }
+    Box(Modifier.fillMaxSize().padding(bottom = bottomInset).drawBehind {
+        val step = (CELL_HEIGHT * scale).roundToPx()
+        val divider = Size(size.width, GRID_LINE.roundToPx().toFloat())
+        for (period in 1..SKELETON_PERIODS) {
+            val bottom = minOf(size.height, (step * period).toFloat())
+            if (bottom < divider.height) break
+            drawRect(line, topLeft = Offset(0f, bottom - divider.height), size = divider)
+            if (bottom == size.height) break
         }
-    }
+    })
 }
 
 /** [labels] 与 [dates] 一一对应：校历改过的那天（放假、调休）用它替代日期。 */
@@ -462,20 +513,24 @@ private fun WeekPage(
     coupleColors: CoupleColors?,
     weekOffset: Int,
     bottomInset: Dp,
-    onSessionClick: (EffectiveSession) -> Unit,
+    onSessionClick: (EffectiveSession, LocalDate?) -> Unit,
     onPlanClick: (PlanItem) -> Unit,
     onDayPlansClick: (LocalDate) -> Unit,
 ) {
     val colors = cadenceColors
     val schedule = resolver.schedule
-    val dates = resolver.datesOfWeek(week)
-    val entries = remember(week, schedule) { resolver.weekGrid(week) }
-    val visible = entries.filter { it.activeThisWeek || offWeekMode == OffWeekMode.DIM }
+    val dates = remember(week, resolver) { resolver.datesOfWeek(week) }
+    val labels = remember(week, resolver) { dates.map { resolver.adjustmentOn(it)?.label } }
+    val entries = remember(week, resolver) { resolver.weekGrid(week) }
+    val mineByDay = remember(entries, offWeekMode) {
+        entries.asSequence().filter { it.activeThisWeek || offWeekMode == OffWeekMode.DIM }.groupBy { it.day }
+    }
     // 周次对齐在 resolver 里做，这里只管画。对方没填开学日期时它返回空。
-    val partnerEntries = remember(week, partner, weekOffset, resolver) {
-        partner?.let { resolver.partnerGrid(it, week, weekOffset) }.orEmpty()
+    val partnerByDay = remember(week, partner, weekOffset, resolver) {
+        partner?.let { resolver.partnerGrid(it, week, weekOffset) }?.groupBy { it.day }.orEmpty()
     }
     val planWeek = remember(week, plansByDate, resolver) { resolver.planWeek(week, plansByDate) }
+    val plansByDay = remember(planWeek.grid) { planWeek.grid.groupBy { it.day } }
     val maxPeriod = schedule.maxPeriod.coerceAtLeast(1)
     val scroll = rememberScrollState()
     val scale = gridScale()
@@ -485,7 +540,7 @@ private fun WeekPage(
             dates = dates,
             today = today,
             scale = scale,
-            labels = dates.map { resolver.adjustmentOn(it)?.label },
+            labels = labels,
         )
 
         Box(Modifier.fillMaxWidth().height(GRID_LINE).background(colors.divider))
@@ -504,20 +559,20 @@ private fun WeekPage(
                     val day = DayOfWeek.of(index + 1)
                     DayColumn(
                         modifier = Modifier.weight(1f),
-                        mine = visible.filter { it.day == day },
-                        theirs = partnerEntries.filter { it.day == day },
-                        plans = planWeek.grid.filter { it.day == day },
+                        mine = mineByDay[day].orEmpty(),
+                        theirs = partnerByDay[day].orEmpty(),
+                        plans = plansByDay[day].orEmpty(),
                         coupleColors = coupleColors,
                         maxPeriod = maxPeriod,
                         scale = scale,
-                        onSessionClick = onSessionClick,
+                        onSessionClick = { session -> onSessionClick(session, dates.getOrNull(index)) },
                         onPlanClick = onPlanClick,
                     )
                 }
             }
             // 这一周确实没课。网格照画，位置不跳，只在上面写一句。
             // TA 有课就不算空——底下画着粉块却写"本周无课程"，那是自相矛盾。计划块也一样。
-            if (visible.isEmpty() && partnerEntries.isEmpty() && planWeek.grid.isEmpty()) {
+            if (mineByDay.isEmpty() && partnerByDay.isEmpty() && plansByDay.isEmpty()) {
                 CadenceText(
                     "本周无课程",
                     style = CadenceType.secondary,
@@ -672,6 +727,7 @@ private fun DayColumn(
             busy = mine.filter { it.activeThisWeek }.map { Span(it.session.id, it.session.startPeriod, it.session.endPeriod) } +
                 cover.map { Span(it.entry.session.id, it.entry.startPeriod, it.entry.endPeriod) },
             plans = plans.map { Span(it.plan.id, it.startPeriod, it.endPeriod) },
+            dimmed = mine.filterNot { it.activeThisWeek }.map { Span(it.session.id, it.session.startPeriod, it.session.endPeriod) },
         )
     }
     val cell = CELL_HEIGHT * scale
@@ -690,13 +746,11 @@ private fun DayColumn(
     ) {
         mine.forEach { entry ->
             CourseBlock(
-                session = entry.session,
-                active = entry.activeThisWeek,
+                entry = entry,
                 colorIndex = coupleColors?.mine ?: entry.session.course.colorIndex,
                 lane = myLanes[entry.session.id] ?: LanePosition(0, 1),
                 cell = cell,
-                // 非本周的空心块不用让位：那节课这周不上，计划直接盖上去
-                squeezed = entry.activeThisWeek && planLayout.squeezes(entry.session.startPeriod, entry.session.endPeriod),
+                squeezed = planLayout.squeezes(entry.session.startPeriod, entry.session.endPeriod),
                 onClick = { onSessionClick(entry.session) },
             )
         }
@@ -715,7 +769,7 @@ private fun DayColumn(
                     lane = theirLanes[block.entry.session.id] ?: LanePosition(0, 1),
                     cell = cell,
                     squeezed = planLayout.squeezes(block.entry.startPeriod, block.entry.endPeriod),
-                    onClick = block.covered.firstOrNull()?.let { under -> { onSessionClick(under.session) } },
+                    onSessionClick = onSessionClick,
                 )
             }
         }
@@ -735,16 +789,8 @@ private fun DayColumn(
 internal data class LanePosition(val index: Int, val total: Int)
 
 internal fun assignLanes(spans: List<Span>): Map<String, LanePosition> {
-    val sorted = spans.sortedWith(compareBy({ it.startPeriod }, { it.key }))
     val result = mutableMapOf<String, LanePosition>()
-    val groups = mutableListOf<MutableList<Span>>()
-    for (b in sorted) {
-        val group = groups.firstOrNull { g ->
-            g.any { it.startPeriod <= b.endPeriod && b.startPeriod <= it.endPeriod }
-        }
-        if (group == null) groups += mutableListOf(b) else group += b
-    }
-    for (group in groups) {
+    for (group in overlapGroups(spans)) {
         group.forEachIndexed { i, b -> result[b.key] = LanePosition(i, group.size) }
     }
     return result
@@ -754,7 +800,7 @@ internal fun assignLanes(spans: List<Span>): Map<String, LanePosition> {
  * TA 的一节课，整格宽，**画在我的课上面**。
  *
  * 撞车时它把我的那节完全盖住，颜色换成「一起上课」那个。被盖住的课并没有丢：
- * 点这一块打开的就是底下我自己那节课的详情（[onClick]）。
+ * 点这一块可以查看被覆盖的每门课程。
  * TA 的课本身没有可改的东西，所以它自己不做成可点。
  */
 @Composable
@@ -764,22 +810,25 @@ private fun BoxScope.PartnerBlock(
     lane: LanePosition,
     cell: Dp,
     squeezed: Boolean,
-    onClick: (() -> Unit)?,
+    onSessionClick: (EffectiveSession) -> Unit,
 ) {
     val colors = cadenceColors
     val entry = cover.entry
+    var choosing by remember(cover) { mutableStateOf(false) }
+    val click = when (cover.covered.size) {
+        0 -> Modifier
+        1 -> Modifier.cadenceClickable({ onSessionClick(cover.covered.single().session) })
+        else -> Modifier.cadenceClickable({ choosing = true })
+    }
     val session = entry.session
     val onBackground = colors.onCourseColor(colorIndex)
 
     val label = buildString {
         append("TA 的课，").append(session.name)
+        append("，").append(DAY_NAMES[entry.day.value - 1])
         append("，").append(session.startTime).append(" 到 ").append(session.endTime)
         session.location?.let { append("，").append(it) }
-        // 盖住了什么必须念出来：屏幕上那节课这时是看不见的
-        cover.covered.firstOrNull()?.let {
-            append("，盖住了我的").append(it.session.course.shownName)
-            append("，点一下看我的这节课")
-        }
+        append(coveredCourseDescription(cover.covered))
     }
 
     Box(
@@ -792,10 +841,17 @@ private fun BoxScope.PartnerBlock(
             .padding(CadenceGap.grid / 2)
             .clip(CadenceShape.block)
             .background(colors.courseColor(colorIndex))
-            .then(if (onClick != null) Modifier.cadenceClickable(onClick) else Modifier)
+            .then(click)
             .padding(horizontal = BLOCK_PADDING_H, vertical = BLOCK_PADDING_V)
             .clearAndSetSemantics { contentDescription = label },
     ) {
+        if (cover.covered.size > 1) {
+            CoPopupMenu(
+                expanded = choosing,
+                onDismissRequest = { choosing = false },
+                items = coveredCourseItems(cover.covered, onSessionClick),
+            )
+        }
         Column {
             // 课名占满格子里所有能用的行。**不设 maxLines**：格子有 2-4 节高时
             // 下面空着一大片、课名却截成「高等⋯」，那一格就白画了。
@@ -820,10 +876,27 @@ private fun BoxScope.PartnerBlock(
     }
 }
 
+private fun WeekGridEntry.coveredLabel() = buildString {
+    append("第").append(session.startPeriod)
+    if (session.endPeriod != session.startPeriod) append("-").append(session.endPeriod)
+    append("节 ").append(session.course.shownName)
+    if (!activeThisWeek) append("（非本周）")
+}
+
+internal fun coveredCourseItems(covered: List<WeekGridEntry>, onSessionClick: (EffectiveSession) -> Unit) =
+    covered.map { entry -> CoMenuItem(entry.coveredLabel()) { onSessionClick(entry.session) } }
+
+internal fun coveredCourseDescription(covered: List<WeekGridEntry>) = buildString {
+    if (covered.isNotEmpty()) {
+        append("，盖住了我的")
+        covered.joinTo(this, "、") { it.coveredLabel() }
+        append(if (covered.size == 1) "，点按查看课程" else "，点按选择课程")
+    }
+}
+
 @Composable
 private fun BoxScope.CourseBlock(
-    session: EffectiveSession,
-    active: Boolean,
+    entry: WeekGridEntry,
     /** 平时是课程自己的颜色；情侣课表开着时是"我的课"那一个，见 [CoupleColors]。 */
     colorIndex: Int,
     lane: LanePosition,
@@ -834,6 +907,8 @@ private fun BoxScope.CourseBlock(
     val colors = cadenceColors
     val shape = CadenceShape.block
 
+    val session = entry.session
+    val active = entry.activeThisWeek
     // 本周实心、非本周空心。只靠颜色深浅区分不够——真机上淡色实心块照样像"这周有课"。
     // 空心块上的字用正文色：次要色压在浅色的褐上只有 4.46:1（CourseColorContrastTest 钉着）
     val background = if (active) colors.courseColor(colorIndex) else colors.dimmedCourseFill(colorIndex)
@@ -842,6 +917,7 @@ private fun BoxScope.CourseBlock(
     val label = buildString {
         if (!active) append("非本周，")
         append(session.course.shownName)
+        append("，").append(DAY_NAMES[entry.day.value - 1])
         append("，第 ").append(session.startPeriod).append("-").append(session.endPeriod).append(" 节")
         session.location?.takeIf { it.isNotBlank() }?.let { append("，").append(it) }
         session.teacher?.takeIf { it.isNotBlank() }?.let { append("，").append(it) }
@@ -915,7 +991,7 @@ private fun BoxScope.PlanBlock(entry: PlanGridEntry, lane: PlanLane, cell: Dp, o
             .cadenceClickable(onClick)
             .padding(horizontal = BLOCK_PADDING_H, vertical = BLOCK_PADDING_V)
             .clearAndSetSemantics {
-                contentDescription = listOfNotNull("计划", plan.title, time, "已完成".takeIf { plan.done }).joinToString("，")
+                contentDescription = listOfNotNull("计划", plan.title, DAY_NAMES[entry.day.value - 1], time, "已完成".takeIf { plan.done }).joinToString("，")
             },
     ) {
         PlanBlockLines(

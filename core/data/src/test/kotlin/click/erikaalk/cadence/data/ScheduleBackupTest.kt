@@ -32,6 +32,15 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.async
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.json.JSONArray
 import org.json.JSONException
@@ -290,6 +299,14 @@ class ScheduleBackupTest {
     }
 
     @Test
+    fun `课表文件中的来源或正式课名为空时保留原课表`() = runTest {
+        for (blank in listOf("", "　 ")) {
+            assertRejectedAndUntouched<JSONException>(file().replace("manual", blank))
+            assertRejectedAndUntouched<JSONException>(file().replace("线性代数", blank))
+        }
+    }
+
+    @Test
     fun `单条异常长文本在准备阶段被拒绝`() = runTest {
         val prefix = """{"courses":[{"id":"c2","officialName":" """
         val data = prefix + "x".repeat(16 * 1024 * 1024) + """"}],"sessions":[],"overrides":[],"version":1}"""
@@ -344,6 +361,32 @@ class ScheduleBackupTest {
             assertFailsWith<Exception> { backup.import(invalid) }
             assertEquals(before, dir.listFiles()!!.toSet())
             assertEquals("数据结构", db.courses().byId("c1")?.officialName)
+        }
+    }
+
+    @Test
+    fun `同次恢复复用课程来源且下次恢复重新核对作息`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val lookups = java.util.concurrent.atomic.AtomicInteger()
+        val database = Room.inMemoryDatabaseBuilder(context, CadenceDatabase::class.java)
+            .setQueryCallback({ sql, _ ->
+                if (sql.startsWith("SELECT sourceId FROM course", ignoreCase = true)) lookups.incrementAndGet()
+            }, java.util.concurrent.Executor { it.run() })
+            .build()
+        try {
+            val periods = PeriodSchedule("p", "作息", listOf(PeriodDefinition(1, LocalTime.NOON, LocalTime.of(12, 45))))
+            val importer = ScheduleBackup(database, ScheduleRepository(database, periods, emptyMap()), context.cacheDir)
+            val root = JSONObject(file())
+            val rows = root.getJSONArray("sessions")
+            rows.put(JSONObject(rows.getJSONObject(0).toString()).put("id", "s3").put("dayOfWeek", 4))
+            importer.import(root.toString())
+            assertEquals(0, lookups.get())
+            root.getJSONArray("courses").getJSONObject(0).put("sourceId", "school")
+            assertFailsWith<org.json.JSONException> { importer.import(root.toString()) }
+            assertEquals("manual", database.courses().sourceIdOf("c2"))
+            assertEquals(1, lookups.get())
+        } finally {
+            database.close()
         }
     }
 
@@ -414,6 +457,182 @@ class ScheduleBackupTest {
         val content = "课".repeat(4 * 1024 * 1024)
         assertEquals(content, content.reader().use { it.readPartnerText() })
         assertFailsWith<java.io.IOException> { (content + "表").reader().use { it.readPartnerText() } }
+    }
+
+    @Test
+    fun `目录响应返回时任务已经取消则禁止发送课表`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val couple = CoupleRepository(context, SettingsStore(context), AuthStore(context))
+        val restored = CompletableDeferred<Unit>()
+        launch {
+            cancel()
+            assertFailsWith<CancellationException> { couple.uploadInterruption(0L, restored) }
+        }.join()
+    }
+
+    @Test
+    fun `网盘验证仅接受成功响应且区分账号错误`() {
+        for (status in listOf(200, 207)) assertEquals(null, CoupleRepository.connectionFailure(status))
+        for (status in listOf(401, 403)) assertEquals("账号或应用密码不对", CoupleRepository.connectionFailure(status))
+        for (status in listOf(301, 302, 304, 307, 308, 429, 503)) {
+            assertEquals("坚果云返回 $status", CoupleRepository.connectionFailure(status))
+        }
+    }
+
+    @Test
+    fun `网盘目录创建仅接受成功和目录已存在`() {
+        for (status in listOf(200, 201, 204, 405)) {
+            assertEquals(null, CoupleRepository.folderFailure(status))
+        }
+        for (status in listOf(301, 401, 403, 409, 429, 500, 507)) {
+            assertEquals("无法准备课表目录，坚果云返回 $status", CoupleRepository.folderFailure(status))
+        }
+    }
+
+    @Test
+    fun `网盘槽位无效时保留原账号和槽位`() = runTest {
+        val settings = SettingsStore(ApplicationProvider.getApplicationContext())
+        settings.setCoupleAccount("原账号", 2, "原课表")
+        val original = settings.current().couple
+        for (slot in listOf(0, 3)) {
+            assertFailsWith<IllegalArgumentException> {
+                settings.setCoupleAccount("新账号", slot, "新课表")
+            }
+            assertEquals(original, settings.current().couple)
+        }
+    }
+
+    @Test
+    fun `情侣课表可以保存界面允许的全部周次偏移`() = runTest {
+        val settings = SettingsStore(ApplicationProvider.getApplicationContext())
+        for (offset in listOf(11, -11, 20, -20, 21, -21, 0)) {
+            settings.setCoupleWeekOffset(offset)
+            assertEquals(offset.coerceIn(-20, 20), settings.current().couple.weekOffset)
+        }
+    }
+
+    @Test
+    fun `断开网盘后迟到的验证不能恢复旧连接`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val settings = SettingsStore(context)
+        val couple = CoupleRepository(context, settings, AuthStore(context))
+        settings.setCoupleAccount("原账号", 2, "课表")
+        val expected = couple.connectionRevision
+        couple.disconnect()
+        val disconnected = couple.connectionRevision
+        assertEquals("网盘连接已更改，本次验证已取消",
+            couple.saveConnection(expected, "原账号", java.util.UUID.randomUUID().toString(), 1, "课表"))
+        assertEquals(disconnected, couple.connectionRevision)
+        assertEquals(false, settings.current().couple.connected)
+    }
+
+    @Test
+    fun `确认断开后离开页面也会清除网盘连接设置`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val settings = SettingsStore(context)
+        val couple = CoupleRepository(context, settings, AuthStore(context))
+        settings.setCoupleAccount("本机验收", 1, "课表")
+        val disconnect = launch(start = CoroutineStart.UNDISPATCHED) { couple.disconnect() }
+        disconnect.cancel()
+        disconnect.join()
+        assertEquals(false, settings.current().couple.connected)
+    }
+
+    @Test
+    fun `手动和自动上传依次读取教务课表且排队时断开连接不会继续读取`() = runTest {
+        seedLocal()
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val settings = SettingsStore(context)
+        val couple = CoupleRepository(context, settings, AuthStore(context))
+        settings.setCoupleAccount("本机验收", 1, "课表")
+        val started = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val first = async {
+            couple.push(repo.restoreSignal(repo.restoreRevision)) {
+                started.complete(Unit)
+                release.await()
+                repo.currentSchedule()
+            }
+        }
+        started.await()
+        var reads = 0
+        val second = async(start = CoroutineStart.UNDISPATCHED) {
+            couple.push(repo.restoreSignal(repo.restoreRevision)) { reads++; repo.currentSchedule() }
+        }
+        couple.disconnect()
+        val stopped = withContext(Dispatchers.Default) {
+            withTimeoutOrNull(5_000) {
+                first.join()
+                second.join()
+                true
+            }
+        }
+        release.complete(Unit)
+        assertEquals(true, stopped)
+        assertEquals("网盘连接已更改，本次上传已取消", first.await())
+        assertEquals("网盘连接已更改，本次上传已取消", second.await())
+        assertEquals(0, reads)
+    }
+
+    @Test
+    fun `读取课表后恢复备份时手动上传在读取凭据前取消`() = runTest {
+        seedLocal()
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val settings = SettingsStore(context)
+        val couple = CoupleRepository(context, settings, AuthStore(context))
+        settings.setCoupleAccount("本机验收", 1, "课表")
+        val result = couple.push(repo.restoreSignal(repo.restoreRevision)) {
+            val schedule = repo.currentSchedule()
+            repo.markRestored()
+            schedule
+        }
+        assertEquals("课表已恢复，本次上传已取消", result)
+    }
+
+    @Test
+    fun `前台教务完成前断开网盘时旧任务取消传输`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val settings = SettingsStore(context)
+        val couple = CoupleRepository(context, settings, AuthStore(context))
+        settings.setCoupleAccount("本机验收", 1, "课表")
+        val openedAt = repo.restoreRevision
+        val connection = couple.connectionRevision
+        val partner = couple.partnerRevision
+        couple.disconnect()
+        val upload = couple.push(repo.restoreSignal(openedAt), connection) { repo.currentSchedule() }
+        assertEquals("网盘连接已更改，本次上传已取消", upload)
+        assertEquals(null, couple.pull(partner, automatic = true))
+    }
+
+    @Test
+    fun `等待教务同步期间断开网盘后取消原上传`() = runTest {
+        seedLocal()
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val settings = SettingsStore(context)
+        val couple = CoupleRepository(context, settings, AuthStore(context))
+        settings.setCoupleAccount("本机验收", 1, "课表")
+        val result = couple.push(repo.restoreSignal(repo.restoreRevision)) {
+            couple.disconnect()
+            repo.currentSchedule()
+        }
+        assertEquals("网盘连接已更改，本次上传已取消", result)
+    }
+
+    @Test
+    fun `等待教务期间导入对方课表后跳过首次连接和自动拉取`() = runTest {
+        seedLocal()
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val settings = SettingsStore(context)
+        val couple = CoupleRepository(context, settings, AuthStore(context))
+        settings.setCoupleAccount("本机验收", 1, "课表")
+        val connection = couple.connectionRevision
+        val partner = couple.partnerRevision
+        val text = couple.exportForPartner(repo.currentSchedule())
+        assertEquals(null, couple.importFromText(text))
+        assertEquals(true, settings.current().couple.autoPull)
+        assertEquals(connection, couple.connectionRevision)
+        assertEquals(null, couple.pull(partner, automatic = true))
+        assertEquals("绑定或课表已更改，本次更新已取消", couple.pull(partner))
     }
 
     @Test

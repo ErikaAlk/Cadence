@@ -239,9 +239,9 @@ BroadcastReceiver 都能直接 `applicationContext.graph` 拿到，够用且没�
   表头行被读成课名。解析器只用直接子行 / 直接子单元格（`directRows` / `directCells`），
   别改回 `select`。
 - **作息是 12 节**，第 11 节（20:50）真的会排课。另外页面上「中午1节」12:20 和
-  「中午2节」13:25 不在 1-12 编号里，解析器遇到那两行会跳过。
-- 调页面相关的东西不用猜：**debug 构建每次「解析诊断」都会把课表页存一份**到
-  `filesDir/last-schedule.html`（`ProviderDebug`，release 不记）。取法：
+  「中午2节」13:25 不在 1-12 编号里。跳过空白和午间说明，检测到中午课程时停止导入并保留原课表。
+- 调试版「解析诊断」先清除旧副本，仅通过本次请求的 `onDiagnosticPage` 保存当前账号的网页到
+  `filesDir/last-schedule.html`。正式版和常规同步不保存网页。取法：
   `adb exec-out run-as click.erikaalk.cadence cat files/last-schedule.html > x.html`
   （`run-as` 降权后写不了 `/sdcard`，别用重定向 + pull）。
 - **教务按"排课记录"逐条列**：同一格里可能出现同一门课的两段，只有周次不同

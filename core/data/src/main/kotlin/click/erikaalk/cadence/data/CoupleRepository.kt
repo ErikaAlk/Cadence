@@ -6,6 +6,11 @@ import click.erikaalk.cadence.model.PartnerSchedule
 import click.erikaalk.cadence.model.Schedule
 import click.erikaalk.cadence.provider.ProviderLog
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.NonCancellable
@@ -49,13 +54,31 @@ class CoupleRepository(
 
     private val cacheFile = File(context.filesDir, PARTNER_FILE)
     private val cacheMutex = Mutex()
+    private val uploadMutex = Mutex()
+    @Volatile
     private var revision = 0L
+    val partnerRevision: Long get() = revision
+    // 拉取对方课表也会更新缓存版本，只有网盘连接变更才会使待上传的课表失效。
+    @Volatile
+    var connectionRevision = 0L
+        private set
+    private var connectionChanged = CompletableDeferred<Unit>()
 
-    private val http = OkHttpClient.Builder()
-        .connectTimeout(Duration.ofSeconds(15))
-        .readTimeout(Duration.ofSeconds(30))
-        .writeTimeout(Duration.ofSeconds(30))
-        .build()
+    /** 持有缓存锁时调用。仅结束旧上传的等待，教务同步仍可继续。 */
+    private fun advanceConnection() {
+        revision++
+        connectionRevision++
+        connectionChanged.complete(Unit)
+        connectionChanged = CompletableDeferred()
+    }
+
+    private val http by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(Duration.ofSeconds(15))
+            .readTimeout(Duration.ofSeconds(30))
+            .writeTimeout(Duration.ofSeconds(30))
+            .build()
+    }
 
     private val _partner = MutableStateFlow<PartnerSchedule?>(null)
 
@@ -77,12 +100,14 @@ class CoupleRepository(
      * 试一次再存。存了才发现密码不对的话，用户看到的是"已连接"却永远同步失败。
      * 返回 null 表示成功，否则是给用户看的那句话。
      */
-    suspend fun connect(user: String, password: String, slot: Int, myName: String): String? =
-        withContext(Dispatchers.IO) {
+    suspend fun connect(user: String, password: String, slot: Int, myName: String): String? {
+        require(slot in 1..2) { "请选择 1 号或 2 号槽位" }
+        val expected = connectionRevision
+        return withContext(Dispatchers.IO) {
             val auth = Credentials.basic(user.trim(), password)
             val probe = runCatching {
                 // PROPFIND 而不是 GET：网盘根目录多半不给 GET，但一定给 PROPFIND
-                http.newCall(
+                http.newBuilder().followRedirects(false).build().newCall(
                     Request.Builder()
                         .url(BASE_URL)
                         .header("Authorization", auth)
@@ -92,24 +117,32 @@ class CoupleRepository(
                 ).execute().use { it.code }
             }.getOrElse { return@withContext networkMessage(it) }
 
-            when {
-                probe == 401 || probe == 403 -> return@withContext "账号或应用密码不对"
-                probe >= 400 -> return@withContext "坚果云返回 $probe"
-            }
+            connectionFailure(probe)?.let { return@withContext it }
 
-            cacheMutex.withLock {
-                revision++
-                authStore.putSecret(SECRET_KEY, password)
-                settings.setCoupleAccount(user.trim(), slot, myName.trim())
-            }
-            null
+            saveConnection(expected, user, password, slot, myName)
         }
+    }
+
+    internal suspend fun saveConnection(
+        expected: Long, user: String, password: String, slot: Int, myName: String,
+    ): String? = cacheMutex.withLock {
+        currentCoroutineContext().ensureActive()
+        if (expected != connectionRevision) return@withLock "网盘连接已更改，本次验证已取消"
+        withContext(NonCancellable) {
+            advanceConnection()
+            authStore.putSecret(SECRET_KEY, password)
+            settings.setCoupleAccount(user.trim(), slot, myName.trim())
+        }
+        null
+    }
 
     /** 只断网盘。TA 的课表留着——课表页上那些块不该因为换个网盘账号就消失。 */
-    suspend fun disconnect() = cacheMutex.withLock {
-        revision++
-        authStore.clearSecret(SECRET_KEY)
-        settings.clearCouple()
+    suspend fun disconnect() = withContext(Dispatchers.IO + NonCancellable) {
+        cacheMutex.withLock {
+            advanceConnection()
+            authStore.clearSecret(SECRET_KEY)
+            settings.clearCouple()
+        }
     }
 
     /** 解除绑定：把 TA 的课表丢掉，网盘连接不动。 */
@@ -151,7 +184,7 @@ class CoupleRepository(
 
     private suspend fun savePartner(text: String, parsed: PartnerSchedule, expected: Long): String? =
         cacheMutex.withLock {
-            if (expected != revision) return@withLock "绑定或课表已更改，本次更新已取消"
+            if (expected != revision) return@withLock PARTNER_CHANGED
             withContext(NonCancellable) {
                 // 临时文件和缓存位于同一目录，写入中断时保留原来的课表。
                 val result = runCatching {
@@ -187,12 +220,47 @@ class CoupleRepository(
     // ── 同步 ────────────────────────────────────────────────
 
     /** 把我的课表写进我的槽位，让对方的轻屿课表能拉到。 */
-    suspend fun push(schedule: Schedule): String? = withContext(Dispatchers.IO) {
-        val config = settings.current().couple
-        val auth = auth(config) ?: return@withContext NOT_CONNECTED
+    internal suspend fun push(
+        restored: Deferred<Unit>?,
+        expected: Long = connectionRevision,
+        readSchedule: suspend () -> Schedule?,
+    ): String? {
+        if (restored == null || restored.isCompleted) return SCHEDULE_RESTORED
+        if (expected != connectionRevision) return CONNECTION_CHANGED
+        // 轮到本次上传才读取课表，避免慢请求最后写回旧内容。网络传输不占用缓存锁。
+        return uploadMutex.withLock { pushLocked(expected, restored, readSchedule) }
+    }
+
+    private suspend fun pushLocked(
+        expected: Long,
+        restored: Deferred<Unit>,
+        readSchedule: suspend () -> Schedule?,
+    ): String? = withContext(Dispatchers.IO) {
+        val changed = cacheMutex.withLock {
+            if (restored.isCompleted) return@withContext SCHEDULE_RESTORED
+            if (expected != connectionRevision) return@withContext CONNECTION_CHANGED
+            if (!settings.current().couple.connected) return@withContext NOT_CONNECTED
+            connectionChanged
+        }
+        val schedule = coroutineScope {
+            val read = async { readSchedule() }
+            select<Schedule?> {
+                changed.onAwait { read.cancel(); null }
+                restored.onAwait { read.cancel(); null }
+                read.onAwait { it }
+            }
+        } ?: return@withContext if (changed.isCompleted) CONNECTION_CHANGED else SCHEDULE_RESTORED
+        currentCoroutineContext().ensureActive()
+        val (config, auth) = cacheMutex.withLock {
+            if (restored.isCompleted) return@withContext SCHEDULE_RESTORED
+            if (expected != connectionRevision) return@withContext CONNECTION_CHANGED
+            val current = settings.current().couple
+            current to (auth(current) ?: return@withContext NOT_CONNECTED)
+        }
         val body = encodeMine(schedule, config)
+        ensureFolder(auth, expected, restored)?.let { return@withContext it }
+        uploadInterruption(expected, restored)?.let { return@withContext it }
         runCatching {
-            ensureFolder(auth)
             http.newCall(
                 Request.Builder()
                     .url(fileUrl(config.slot))
@@ -207,12 +275,19 @@ class CoupleRepository(
         null
     }
 
+    internal suspend fun uploadInterruption(expected: Long, restored: Deferred<Unit>): String? {
+        currentCoroutineContext().ensureActive()
+        if (cacheMutex.withLock { expected != connectionRevision }) return CONNECTION_CHANGED
+        return if (restored.isCompleted) SCHEDULE_RESTORED else null
+    }
+
     /** 拉对方的槽位。成功时刷新 [partner]。 */
-    suspend fun pull(automatic: Boolean = false): String? = withContext(Dispatchers.IO) {
-        val (config, auth, expected) = cacheMutex.withLock {
+    suspend fun pull(expected: Long = partnerRevision, automatic: Boolean = false): String? = withContext(Dispatchers.IO) {
+        val (config, auth) = cacheMutex.withLock {
+            if (expected != revision) return@withContext if (automatic) null else PARTNER_CHANGED
             val current = settings.current().couple
             if (automatic && !current.autoPull) return@withContext null
-            Triple(current, auth(current) ?: return@withContext NOT_CONNECTED, revision)
+            current to (auth(current) ?: return@withContext NOT_CONNECTED)
         }
         val text = runCatching {
             http.newCall(
@@ -250,18 +325,21 @@ class CoupleRepository(
      * 目录不存在时 PUT 会 409，所以逐级 MKCOL。
      * **405 是"已经有了"，不是错误**，不能当失败处理。
      */
-    private fun ensureFolder(auth: String) {
+    private suspend fun ensureFolder(auth: String, expected: Long, restored: Deferred<Unit>): String? {
         var path = ""
         for (segment in REMOTE_FOLDER.trim('/').split('/')) {
+            uploadInterruption(expected, restored)?.let { return it }
             path += "/$segment"
-            http.newCall(
-                Request.Builder()
-                    .url(BASE_URL.trimEnd('/') + path + "/")
-                    .header("Authorization", auth)
-                    .method("MKCOL", null)
-                    .build(),
-            ).execute().close()
+            val request = Request.Builder()
+                .url(BASE_URL.trimEnd('/') + path + "/")
+                .header("Authorization", auth)
+                .method("MKCOL", null)
+                .build()
+            val code = runCatching { http.newCall(request).execute().use { it.code } }
+                .getOrElse { return networkMessage(it) }
+            folderFailure(code)?.let { return it }
         }
+        return null
     }
 
     private fun encodeMine(schedule: Schedule, config: CoupleSettings): String =
@@ -286,7 +364,19 @@ class CoupleRepository(
         }
 
     companion object {
+        internal fun connectionFailure(status: Int): String? = when (status) {
+            401, 403 -> "账号或应用密码不对"
+            in 200..299 -> null
+            else -> "坚果云返回 $status"
+        }
+
+        internal fun folderFailure(status: Int): String? =
+            if (status in 200..299 || status == 405) null else "无法准备课表目录，坚果云返回 $status"
+
         const val NOT_CONNECTED = "还没连接坚果云"
+        private const val PARTNER_CHANGED = "绑定或课表已更改，本次更新已取消"
+        private const val CONNECTION_CHANGED = "网盘连接已更改，本次上传已取消"
+        private const val SCHEDULE_RESTORED = "课表已恢复，本次上传已取消"
         const val PARTNER_MISSING = "TA 还没上传课表"
 
         /** 坚果云的 WebDAV 入口。轻屿课表的默认值，两边必须一致。 */

@@ -118,6 +118,26 @@ internal class ManualCourseDraft(val totalWeeks: Int) {
     val sessions = mutableStateListOf(SessionDraftState(totalWeeks))
     val confirmDiscard = mutableStateOf(false)
     val saving = mutableStateOf(false)
+
+    data class Duplicate(val first: Int, val repeated: Int)
+    var duplicate by mutableStateOf<Duplicate?>(null)
+
+    fun validatedSessions(): List<ManualSessionDraft>? {
+        duplicate = null
+        val drafts = sessions.map { it.toDraftOrNull() }
+        if (drafts.any { it == null }) return null
+        val valid = drafts.filterNotNull()
+        val firstIndex = mutableMapOf<ManualSessionDraft, Int>()
+        valid.forEachIndexed { index, draft ->
+            // 每次生成的标识只用于入库，比较的是实际排课信息。
+            val previous = firstIndex.putIfAbsent(draft.copy(id = ""), index)
+            if (previous != null) {
+                duplicate = Duplicate(previous, index)
+                return null
+            }
+        }
+        return valid
+    }
 }
 
 /**
@@ -157,15 +177,15 @@ fun ManualCourseEditor(page: SubPage.ManualCourse, onDone: () -> Unit) {
     fun save() {
         nameError = "请输入课程名称".takeIf { name.isBlank() }
         // 每一次上课都要校验一遍，错误各自标在自己那里，不在第一个错处就停
-        val drafts = sessions.map { it.toDraftOrNull() }
-        if (nameError != null || drafts.any { it == null } || saving) return
+        val drafts = form.validatedSessions() ?: return
+        if (nameError != null || saving) return
         saving = true
         graph.scope.launch(Dispatchers.Main.immediate) {
             val result = runCatching {
                 graph.repository.addManualCourse(
                     officialName = name.trim(),
                     displayName = displayName.trim().takeIf { it.isNotBlank() },
-                    sessions = drafts.filterNotNull(),
+                    sessions = drafts,
                 )
             }
             if (result.isFailure) {
@@ -218,6 +238,20 @@ fun ManualCourseEditor(page: SubPage.ManualCourse, onDone: () -> Unit) {
         }
     }
 
+    form.duplicate?.let { duplicate ->
+        val repeated = duplicate.repeated + 1
+        CoAlertDialog(
+            onDismissRequest = { form.duplicate = null },
+            title = "上课安排重复",
+            message = "第 $repeated 次上课与第 ${duplicate.first + 1} 次完全相同。",
+            buttons = listOf(
+                CoDialogButton("继续编辑") {},
+                CoDialogButton("删除第 $repeated 次", CoDialogButtonRole.Danger) {
+                    sessions.removeAt(duplicate.repeated)
+                },
+            ),
+        )
+    }
     if (confirmDiscard) {
         CoAlertDialog(
             onDismissRequest = { confirmDiscard = false },

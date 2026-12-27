@@ -25,7 +25,11 @@ data class PartnerSchedule(
     val firstMonday: LocalDate?,
     val totalWeeks: Int,
     val sessions: List<PartnerSession>,
-)
+) {
+    private val byDay by lazy { sessions.groupBy { it.dayOfWeek } }
+
+    fun sessionsOn(day: DayOfWeek): List<PartnerSession> = byDay[day].orEmpty()
+}
 
 /** TA 的一次课。时间是绝对的，节次不是，所以只留时间。 */
 data class PartnerSession(

@@ -1,9 +1,13 @@
 package click.erikaalk.cadence.ui.settings
 
+import android.Manifest
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import androidx.activity.compose.LocalActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -40,6 +44,7 @@ fun RemindersScreen(onBack: () -> Unit) {
     val graph = context.graph
     val settings by graph.settings.settings.collectAsStateWithLifecycle(initialValue = CadenceSettings())
     val access by graph.reminders.notificationAccess.collectAsStateWithLifecycle()
+    val activity = checkNotNull(LocalActivity.current)
 
     // 从系统设置页回来要重查一遍：用户可能刚在那边开了精确闹钟或流体云
     var resumed by remember { mutableIntStateOf(0) }
@@ -50,6 +55,16 @@ fun RemindersScreen(onBack: () -> Unit) {
     val liveSupported = Build.VERSION.SDK_INT >= LiveUpdatePresenter.LIVE_UPDATE_SDK
     val liveAllowed = remember(resumed) { LiveUpdatePresenter(context).isAvailable() }
     val exactOk = remember(resumed) { graph.reminders.canScheduleExact() }
+    val permission = Manifest.permission.POST_NOTIFICATIONS
+    val requestPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        graph.scope.launch {
+            graph.settings.markNotificationPermissionRequested()
+            graph.reminders.refreshAccess()
+        }
+    }
+    val canRequest = access == ReminderAccess.APP_BLOCKED &&
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+        (!settings.notificationPermissionRequested || activity.shouldShowRequestPermissionRationale(permission))
 
     fun update(block: suspend () -> Unit) {
         // 返回上一级时也要完成设置写入、重排和小组件刷新。
@@ -70,7 +85,10 @@ fun RemindersScreen(onBack: () -> Unit) {
                         "上课提醒",
                         p,
                         summary = "上课前 30 分钟通知",
-                        trailing = CoTrailing.Switch(settings.remindersEnabled) { on -> update { graph.settings.setRemindersEnabled(on) } },
+                        trailing = CoTrailing.Switch(settings.remindersEnabled) { on ->
+                            update { graph.settings.setRemindersEnabled(on) }
+                            if (on && canRequest) requestPermission.launch(permission)
+                        },
                     )
                 }
             }
@@ -81,10 +99,18 @@ fun RemindersScreen(onBack: () -> Unit) {
                     val channel = access == ReminderAccess.CHANNEL_BLOCKED
                     row { p ->
                         CoListItem(
-                            if (channel) "上课提醒通知类别" else "系统通知权限",
+                            when {
+                                channel -> "上课提醒通知类别"
+                                canRequest -> "开启通知"
+                                else -> "系统通知权限"
+                            },
                             p,
-                            trailing = CoTrailing.Status("未允许"),
-                            onClick = {
+                            trailing = CoTrailing.Status(if (canRequest) "未允许" else "前往设置"),
+                            onClick = open@{
+                                if (canRequest) {
+                                    requestPermission.launch(permission)
+                                    return@open
+                                }
                                 val action = if (channel) Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS
                                     else Settings.ACTION_APP_NOTIFICATION_SETTINGS
                                 val intent = Intent(action).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)

@@ -20,6 +20,9 @@ interface CourseDao {
     @Query("SELECT * FROM course")
     suspend fun getAll(): List<CourseEntity>
 
+    @Query("SELECT * FROM course WHERE sourceId = :sourceId")
+    suspend fun bySource(sourceId: String): List<CourseEntity>
+
     @Query("SELECT * FROM course WHERE id > :after ORDER BY id LIMIT :limit")
     suspend fun backupPage(after: String, limit: Int): List<CourseEntity>
 
@@ -60,6 +63,9 @@ interface CourseDao {
     @Update
     suspend fun update(course: CourseEntity)
 
+    @Update
+    suspend fun updateAll(courses: List<CourseEntity>)
+
     @Query("DELETE FROM course WHERE id IN (:ids)")
     suspend fun deleteByIds(ids: List<String>)
 }
@@ -71,6 +77,9 @@ interface SessionDao {
 
     @Query("SELECT * FROM session")
     suspend fun getAll(): List<SessionEntity>
+
+    @Query("SELECT * FROM session WHERE courseId IN (SELECT id FROM course WHERE sourceId = :sourceId)")
+    suspend fun bySource(sourceId: String): List<SessionEntity>
 
     @Query("SELECT * FROM session WHERE id > :after ORDER BY id LIMIT :limit")
     suspend fun backupPage(after: String, limit: Int): List<SessionEntity>
@@ -92,6 +101,9 @@ interface SessionDao {
     @Update
     suspend fun update(session: SessionEntity)
 
+    @Update
+    suspend fun updateAll(sessions: List<SessionEntity>)
+
     @Query("UPDATE session SET courseId = :target WHERE courseId IN (:courseIds)")
     suspend fun moveLegacyEvents(courseIds: List<String>, target: String)
 
@@ -107,11 +119,22 @@ interface OverrideDao {
     @Query("SELECT * FROM session_override")
     suspend fun getAll(): List<OverrideEntity>
 
+    @Query("""
+        SELECT o.* FROM session_override o
+        JOIN session s ON s.id = o.sessionId
+        JOIN course c ON c.id = s.courseId
+        WHERE c.sourceId = :sourceId
+    """)
+    suspend fun bySource(sourceId: String): List<OverrideEntity>
+
     @Query("SELECT * FROM session_override WHERE sessionId > :after ORDER BY sessionId LIMIT :limit")
     suspend fun backupPage(after: String, limit: Int): List<OverrideEntity>
 
     @Query("SELECT * FROM session_override WHERE sessionId = :sessionId")
     suspend fun bySession(sessionId: String): OverrideEntity?
+
+    @Query("SELECT * FROM session_override WHERE sessionId IN (:sessionIds)")
+    suspend fun bySessions(sessionIds: List<String>): List<OverrideEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(override: OverrideEntity)
@@ -119,8 +142,11 @@ interface OverrideDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertRestored(override: OverrideEntity): Long
 
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertInherited(overrides: List<OverrideEntity>)
+
     @Query("DELETE FROM session_override WHERE sessionId = :sessionId")
-    suspend fun delete(sessionId: String)
+    suspend fun delete(sessionId: String): Int
 }
 
 @Dao
@@ -130,6 +156,9 @@ interface SemesterDao {
 
     @Query("SELECT * FROM semester WHERE active = 1 LIMIT 1")
     suspend fun activeNow(): SemesterEntity?
+
+    @Query("UPDATE semester SET totalWeeks = :weeks WHERE id = :id AND active = 1 AND totalWeeks < :weeks")
+    suspend fun extendActive(id: String, weeks: Int): Int
 
     @Query("SELECT * FROM semester")
     fun observeAll(): Flow<List<SemesterEntity>>
@@ -155,17 +184,29 @@ interface SourceDao {
     @Query("SELECT * FROM source")
     suspend fun getAll(): List<SourceEntity>
 
+    @Query("SELECT * FROM source WHERE sourceType = :type AND authState = :state")
+    suspend fun byTypeAndAuth(type: String, state: String): List<SourceEntity>
+
+    @Query("SELECT id FROM source")
+    suspend fun ids(): List<String>
+
     @Query("SELECT * FROM source WHERE id = :id")
     suspend fun byId(id: String): SourceEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(source: SourceEntity)
 
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertMissing(sources: List<SourceEntity>)
+
     @Query("UPDATE source SET authState = :state WHERE id = :id")
     suspend fun updateAuthState(id: String, state: String)
 
-    @Query("UPDATE source SET lastSyncTime = :time WHERE id = :id")
-    suspend fun updateLastSync(id: String, time: Long)
+    @Query("UPDATE source SET authState = :state, lastSyncTime = NULL WHERE id = :id")
+    suspend fun recordLogin(id: String, state: String)
+
+    @Query("UPDATE source SET authState = :state, lastSyncTime = :time WHERE id = :id")
+    suspend fun recordSuccessfulSync(id: String, state: String, time: Long)
 
     @Query("UPDATE source SET syncEnabled = :enabled WHERE id = :id")
     suspend fun updateSyncEnabled(id: String, enabled: Boolean)

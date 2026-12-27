@@ -13,14 +13,18 @@ import click.erikaalk.cadence.data.ScheduleRepository
 import click.erikaalk.cadence.data.SettingsStore
 import click.erikaalk.cadence.data.SyncCoordinator
 import click.erikaalk.cadence.data.db.CadenceDatabase
+import click.erikaalk.cadence.domain.ActiveSessionResolver
 import click.erikaalk.cadence.domain.OverrideConflict
+import click.erikaalk.cadence.domain.OverrideConflicts
 import click.erikaalk.cadence.model.AuthState
+import click.erikaalk.cadence.model.Course
+import click.erikaalk.cadence.model.EffectiveSession
 import click.erikaalk.cadence.model.PeriodDefinition
 import click.erikaalk.cadence.model.PeriodSchedule
+import click.erikaalk.cadence.model.Schedule
 import click.erikaalk.cadence.model.ScheduleSource
 import click.erikaalk.cadence.model.SessionOverride
 import click.erikaalk.cadence.model.SourceType
-import click.erikaalk.cadence.provider.ProviderDebug
 import click.erikaalk.cadence.provider.ProviderLog
 import click.erikaalk.cadence.provider.ProviderRegistry
 import click.erikaalk.cadence.provider.lzu.LzuProvider
@@ -32,9 +36,18 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.LocalTime
+
+/** 同一份课表的教学周和冲突一并发布，避免同步后短暂显示上一份课表的提示。 */
+internal class UiTimetable(schedule: Schedule) {
+    val resolver = ActiveSessionResolver(schedule)
+    val conflicts = OverrideConflicts.pending(schedule.sessions)
+    val conflictsBySource = if (conflicts.isEmpty()) emptyMap() else conflicts.groupBy { it.sourceId }
+}
 
 /**
  * 手写依赖容器。不上 Hilt：Widget / Worker / Receiver 直接
@@ -73,7 +86,7 @@ class CadenceGraph(private val app: Application) {
     val postCommit: AppPostCommit by lazy { AppPostCommit(app, this) }
 
     val sync: SyncCoordinator by lazy {
-        SyncCoordinator(database, repository, registry, authStore, postCommit, accounts)
+        SyncCoordinator(database, repository, registry, authStore, postCommit, scope, accounts)
     }
 
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -81,6 +94,9 @@ class CadenceGraph(private val app: Application) {
     // 叠在一起的页面共用一次 Room 订阅。最后一个页面离开后释放课表，后台任务仍直接读库。
     private val whileVisible = SharingStarted.WhileSubscribed(replayExpirationMillis = 0)
     val uiSchedule by lazy { repository.observeSchedule().stateIn(scope, whileVisible, null) }
+    internal val uiTimetable by lazy {
+        uiSchedule.map { it?.let(::UiTimetable) }.stateIn(scope, whileVisible, null)
+    }
     val uiPlans by lazy { plans.observeAll().stateIn(scope, whileVisible, null) }
     val uiSources by lazy { repository.observeSources().stateIn(scope, whileVisible, emptyList()) }
 
@@ -88,20 +104,19 @@ class CadenceGraph(private val app: Application) {
      * 隐藏或恢复一门课。隐藏的课不进小组件和提醒（不变量 6），所以改完要走后处理链（不变量 10）：
      * 恢复之后不重排，这门课接下来的提醒就漏了。
      */
-    fun setCourseHidden(courseId: String, hidden: Boolean) = changeSchedule { repository.setHidden(courseId, hidden) }
+    fun setCourseHidden(course: Course, hidden: Boolean) = changeCourse { repository.setHidden(course, hidden) }
 
     /** 小组件和提醒标题使用课程显示名。 */
-    fun setCourseDisplayName(courseId: String, name: String?) = changeSchedule { repository.setDisplayName(courseId, name) }
+    fun setCourseDisplayName(course: Course, name: String?) = changeCourse { repository.setDisplayName(course, name) }
 
     /** 改本地覆盖（课程详情）。提醒的标题、小组件上都有教室，课表显示的值一变就要走后处理链。 */
-    fun setOverride(sessionId: String, edit: (SessionOverride) -> SessionOverride) =
-        changeSchedule { repository.setOverride(sessionId, edit) }
+    fun setOverride(shown: EffectiveSession, edit: (SessionOverride) -> SessionOverride) =
+        changeCourse { repository.setOverride(shown, edit) }
 
-    fun clearOverride(sessionId: String) = changeSchedule { repository.clearOverride(sessionId) }
+    fun clearOverride(shown: EffectiveSession) = changeCourse { repository.clearOverride(shown) }
 
     /** 覆盖冲突里选“用教务的”：清掉那一项覆盖，课表改按教务的值显示，走后处理链。 */
-    fun useRemoteValue(conflict: OverrideConflict) =
-        changeSchedule { repository.useRemote(conflict) }
+    fun useRemoteValue(conflict: OverrideConflict) = changeCourse { repository.useRemote(conflict) }
 
     /** 覆盖冲突里选“保留我的”：只记下教务现在的值，课表显示的不变，不用重排提醒。 */
     fun keepOverrideValue(conflict: OverrideConflict) {
@@ -112,47 +127,51 @@ class CadenceGraph(private val app: Application) {
      * 改课表里用户自己那部分，改完走后处理链（不变量 10）。放在 App 级的作用域里：
      * 发起改动的面板、页面马上就关，它们的作用域一取消，改到一半或者后处理没跑完。
      */
-    private fun changeSchedule(change: suspend () -> Unit) {
+    private fun changeCourse(change: suspend () -> Boolean) {
         scope.launch {
-            change()
-            postCommit.onScheduleChanged()
+            if (change()) postCommit.onScheduleChanged()
         }
     }
 
+    private val sourceInitialization by lazy { scope.async { initializeSources() } }
     private val initialization by lazy { scope.async { initializeSchedule() } }
 
-    /** 系统广播冷启动进程时与 Application 共用同一次初始化。 */
+    /** 前台和跨应用查询只等待来源就绪，无需等待活动合并和情侣课表读取。 */
+    internal suspend fun awaitSources() = sourceInitialization.await()
+
+    /** 系统广播与 Application 共用初始化，返回是否合并了旧活动。 */
     suspend fun bootstrap() = initialization.await()
 
-    /**
-     * 首次启动：建好来源，并给一个默认学期，让用户打开就能看到课表。
-     * 开学日期默认取本周一——不对的话在设置里改，页头的日期范围一眼能看出来。
-     */
-    private suspend fun initializeSchedule() {
-        registry.all.forEach { provider ->
-            repository.ensureSource(
-                ScheduleSource(
-                    id = provider.metadata.providerId,
-                    providerId = provider.metadata.providerId,
-                    displayName = provider.metadata.displayName,
-                    sourceType = SourceType.SCHOOL,
-                    authState = if (authStore.hasSession(provider.metadata.providerId)) {
-                        AuthState.CONNECTED
-                    } else {
-                        AuthState.NOT_CONNECTED
-                    },
-                ),
+    private suspend fun initializeSources() {
+        // 已有来源的登录状态由数据库维护，只有首次创建时才需要读取本机会话。
+        val existing = repository.sourceIds()
+        val missing = mutableListOf<ScheduleSource>()
+        for (provider in registry.all) {
+            val id = provider.metadata.providerId
+            if (id in existing) continue
+            val hasSession = withContext(Dispatchers.IO) { authStore.hasSession(id) }
+            missing += ScheduleSource(
+                id = id,
+                providerId = id,
+                displayName = provider.metadata.displayName,
+                sourceType = SourceType.SCHOOL,
+                authState = if (hasSession) AuthState.CONNECTED else AuthState.NOT_CONNECTED,
             )
         }
-        repository.ensureSource(ScheduleRepository.manualSource())
+        val manual = ScheduleRepository.manualSource()
+        if (manual.id !in existing) missing += manual
+        repository.ensureSources(missing)
+    }
 
-        // v0.2.3 之前别的应用加的活动一次一门课，并成一门（同一个应用、同一个名字）
-        if (repository.mergeExternalEvents()) postCommit.onScheduleChanged()
+    private suspend fun initializeSchedule(): Boolean {
+        awaitSources()
+
+        val merged = repository.initializeSchedule()
 
         // 上次拉到的 TA 的课表先读回来，别等这次同步成功才有得看
         couple.restore()
 
-        repository.ensureSemester()
+        return merged
     }
 
     companion object {
@@ -194,22 +213,24 @@ class CadenceApp : Application() {
         if (click.erikaalk.backup.CloudBackup.current().isRecoveryProcess) return
         click.erikaalk.backup.CloudBackup.current().start()
 
-        // 日志出口带脱敏，Provider 层不许直接用 Log
-        // 页面副本只在 debug 构建里留，给「解析诊断」导出用（页面里有学号姓名）
-        ProviderDebug.enabled = BuildConfig.DEBUG
-
-        ProviderLog.install { tag, message, error ->
-            if (error != null) Log.w(tag, message, error) else Log.d(tag, message)
+        if (BuildConfig.DEBUG) {
+            ProviderLog.install { tag, message, warning ->
+                if (warning) Log.w(tag, message) else Log.d(tag, message)
+            }
         }
 
         createNotificationChannels()
 
         graph.scope.launch {
-            graph.bootstrap()
-            graph.reminders.reschedule()
+            val merged = graph.bootstrap()
+            val backup = click.erikaalk.backup.CloudBackup.current()
+            if (merged || backup.wasRestored || backup.wasCancelled) {
+                graph.postCommit.onScheduleChanged()
+            } else {
+                graph.reminders.reschedule()
+            }
             ForegroundSync.cancelLegacyDailySync(this@CadenceApp)
-            if (click.erikaalk.backup.CloudBackup.current().let { it.wasRestored || it.wasCancelled }) graph.postCommit.onScheduleChanged()
-            click.erikaalk.backup.CloudBackup.current().finishRestore()
+            backup.finishRestore()
         }
     }
 

@@ -17,6 +17,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import click.erikaalk.cadence.designsystem.CadenceMotion
+import click.erikaalk.cadence.data.SyncOutcome
 import click.erikaalk.cadence.designsystem.LocalReducedMotion
 import click.erikaalk.cadence.ui.manual.ManualCourseDraft
 import click.erikaalk.coloroskit.components.CoSnackBarState
@@ -30,7 +31,48 @@ sealed interface SubPage {
     data object Plan : SubPage
 
     /** 一个教务来源的登录与同步。 */
-    data class Source(val sourceId: String) : SubPage
+    class Source(val sourceId: String) : SubPage {
+        internal var loginRevision by mutableStateOf(0)
+            private set
+        internal var result by mutableStateOf<SyncOutcome?>(null)
+        private var lastSuccess: java.time.Instant? = null
+
+        internal fun observeSuccess(time: java.time.Instant?) {
+            if (time != lastSuccess && result is SyncOutcome.Failed) result = null
+            lastSuccess = time
+        }
+
+        internal var diagnostic by mutableStateOf<Diagnostic?>(null)
+            private set
+
+        internal fun loginSucceeded() {
+            loginRevision++
+            result = null
+            dismissDiagnostic()
+        }
+
+        internal suspend fun sync(request: suspend (String) -> SyncOutcome) {
+            val revision = loginRevision
+            result = null
+            val outcome = request(sourceId)
+            if (revision == loginRevision) result = outcome
+        }
+
+        internal class Diagnostic(scope: CoroutineScope, read: suspend ((String) -> Unit) -> String) {
+            var text by mutableStateOf("正在等待诊断…")
+                private set
+            val job = scope.launch { text = read { text = it } }
+        }
+
+        internal fun startDiagnostic(scope: CoroutineScope, read: suspend ((String) -> Unit) -> String) {
+            if (diagnostic == null) diagnostic = Diagnostic(scope, read)
+        }
+
+        internal fun dismissDiagnostic() {
+            diagnostic?.job?.cancel()
+            diagnostic = null
+        }
+    }
     data class CardTransactions(val sourceId: String) : SubPage
     data object Reminders : SubPage
     data object Couple : SubPage

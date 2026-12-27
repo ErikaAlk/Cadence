@@ -29,7 +29,6 @@ import click.erikaalk.cadence.data.ScheduleRepository.EventSourceConflict
 import click.erikaalk.cadence.designsystem.component.CadencePage
 import click.erikaalk.cadence.designsystem.component.CardGroup
 import click.erikaalk.cadence.designsystem.component.MenuRow
-import click.erikaalk.cadence.domain.ActiveSessionResolver
 import click.erikaalk.cadence.domain.IcsExport
 import click.erikaalk.cadence.graph
 import click.erikaalk.cadence.model.AuthState
@@ -37,6 +36,7 @@ import click.erikaalk.cadence.model.ScheduleSource
 import click.erikaalk.cadence.model.SourceType
 import click.erikaalk.cadence.ui.Format
 import click.erikaalk.cadence.ui.LocalToday
+import click.erikaalk.cadence.ui.rememberTimeAgo
 import click.erikaalk.cadence.ui.LocalSnackBar
 import click.erikaalk.cadence.ui.SnackBar
 import click.erikaalk.cadence.ui.SubPage
@@ -80,6 +80,7 @@ fun SettingsScreen(
 
     val settings by graph.settings.settings.collectAsStateWithLifecycle(initialValue = CadenceSettings())
     val sources by graph.uiSources.collectAsStateWithLifecycle()
+    val running by graph.sync.running.collectAsStateWithLifecycle()
     val schedule by graph.uiSchedule.collectAsStateWithLifecycle()
     val partner by graph.couple.partner.collectAsStateWithLifecycle()
     val access by graph.reminders.notificationAccess.collectAsStateWithLifecycle()
@@ -112,12 +113,14 @@ fun SettingsScreen(
 
     val icsLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/calendar")) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
+        val openedAt = graph.sync.restoreRevision
+        if (graph.sync.awaitingSchedule) snackBar.show("正在同步教务课表，保存后自动导出日历")
         val app = context.applicationContext
         graph.scope.launch(Dispatchers.Main.immediate) {
-            val ok = runCatching {
-                app.contentResolver.exportDocument(uri) { IcsExport.build(graph.repository.currentSchedule()) }
-            }.isSuccess
-            snackBar.show(if (ok) "已导出日历文件" else "导出失败，请稍后重试")
+            val failure = runCatching {
+                app.contentResolver.exportDocument(uri, graph.sync, openedAt) { IcsExport.build(it) }
+            }.getOrDefault("导出失败，请稍后重试")
+            snackBar.show(failure ?: "已导出日历文件")
         }
     }
 
@@ -183,7 +186,8 @@ fun SettingsScreen(
                         CoListItem(
                             source.displayName,
                             p,
-                            summary = sourceSummary(source),
+                            summary = running[source.id]?.takeIf { source.authState == AuthState.CONNECTED }
+                                ?.let(::syncStatus) ?: sourceSummary(source),
                             trailing = CoTrailing.Arrow,
                             onClick = {
                                 // 从没登录过就直接去登录，没有别的可看
@@ -202,8 +206,8 @@ fun SettingsScreen(
             // ── 学期 ──
             val semester = schedule?.semester
             val today = LocalToday.current
-            val currentWeek = remember(schedule, today) {
-                schedule?.let { ActiveSessionResolver(it).teachingWeekOf(today) }
+            val currentWeek = remember(semester, today) {
+                graph.repository.calendarResolver(semester).teachingWeekOf(today)
             }
             CardGroup {
                 row { p ->
@@ -348,14 +352,15 @@ fun SettingsScreen(
     }
 }
 
-private fun sourceSummary(source: ScheduleSource): String {
+@Composable
+internal fun sourceSummary(source: ScheduleSource): String {
     val state = when (source.authState) {
         AuthState.CONNECTED -> "已登录"
         AuthState.AUTH_EXPIRED -> "登录已失效"
         AuthState.NOT_CONNECTED -> "未登录"
         AuthState.NOT_REQUIRED -> "无需登录"
     }
-    val last = source.lastSyncTime?.let { Format.ago(it) + "同步" } ?: return state
+    val last = source.lastSyncTime?.let { rememberTimeAgo(it) + "同步" } ?: return state
     return "$state ｜ $last"
 }
 

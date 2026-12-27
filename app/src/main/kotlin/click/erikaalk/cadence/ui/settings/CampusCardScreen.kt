@@ -24,6 +24,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import click.erikaalk.cadence.connectedCardSourceId
+import click.erikaalk.cadence.model.AuthState
+import click.erikaalk.cadence.ui.login.LoginActivity
 import click.erikaalk.cadence.designsystem.component.*
 import click.erikaalk.cadence.designsystem.CadenceType
 import click.erikaalk.cadence.designsystem.cadenceColors
@@ -32,7 +36,8 @@ import click.erikaalk.cadence.data.SchoolAccounts.RechargeCheck
 import click.erikaalk.cadence.data.SchoolAccounts.RechargeReview
 import click.erikaalk.cadence.data.RechargeHistory
 import click.erikaalk.cadence.provider.*
-import click.erikaalk.cadence.ui.Format
+import click.erikaalk.cadence.ui.rememberTimeAgo
+import click.erikaalk.cadence.ui.schoolServiceMessage
 import click.erikaalk.coloroskit.components.*
 import click.erikaalk.coloroskit.tokens.CoTokens
 import com.google.zxing.BarcodeFormat
@@ -46,9 +51,19 @@ import java.time.Instant
 internal fun shouldOpenPaymentCode(sourceId: String?, enabled: Boolean, started: Boolean, handled: Boolean) =
     sourceId != null && enabled && started && !handled
 
+internal fun CampusWalletSnapshot.isRecent(now: Long) = now - updatedAt in 0L until 60_000L
+
 @Composable
-fun CampusCardScreen(sourceId: String?, bottomExtra: Dp, onLogin: () -> Unit, onTransactions: (String) -> Unit) {
-    val graph = LocalContext.current.graph
+fun CampusCardScreen(
+    bottomExtra: Dp,
+    onTransactions: (String) -> Unit,
+) {
+    val context = LocalContext.current
+    val graph = context.graph
+    val sources by graph.uiSources.collectAsStateWithLifecycle()
+    val cardSource = sources.firstOrNull { graph.registry[it.providerId]?.campusCard != null }
+    val sourceId = connectedCardSourceId(cardSource)
+    val loginExpired = cardSource?.authState == AuthState.AUTH_EXPIRED
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val scroll = rememberScrollState()
     var snapshot by remember(sourceId) { mutableStateOf(sourceId?.let { graph.accounts.cachedWallets(it) }) }
@@ -64,17 +79,19 @@ fun CampusCardScreen(sourceId: String?, bottomExtra: Dp, onLogin: () -> Unit, on
         autoCodeHandled = true
         showCode = false
     }
-    LaunchedEffect(sourceId) {
+    LaunchedEffect(sourceId, loginExpired) {
+        if (loginExpired) rechargeSourceId = null
+        if (sourceId == null) return@LaunchedEffect
         val enabled = graph.settings.current().campusCardAutoCode
         autoCode = enabled
         if (shouldOpenPaymentCode(sourceId, enabled, lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED), autoCodeHandled)) {
             showCode = true
         }
-        if (sourceId != null) autoCodeHandled = true
+        autoCodeHandled = true
     }
     LaunchedEffect(sourceId, refresh) {
         val source = sourceId ?: return@LaunchedEffect
-        if (refresh == 0 && snapshot?.let { System.currentTimeMillis() - it.updatedAt < 60_000 } == true) return@LaunchedEffect
+        if (refresh == 0 && snapshot?.isRecent(System.currentTimeMillis()) == true) return@LaunchedEffect
         walletBusy = true
         walletError = null
         when (val result = graph.accounts.wallets(source)) {
@@ -86,14 +103,22 @@ fun CampusCardScreen(sourceId: String?, bottomExtra: Dp, onLogin: () -> Unit, on
 
     CadencePage(title = "校园卡", bottomExtra = bottomExtra, scrolledPx = { scroll.value.toFloat() }, snap = scroll) { padding ->
         Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(padding)) {
+            if (cardSource == null) return@Column
             if (sourceId == null) {
                 CardGroup {
-                    row { p -> CoListItem("登录学校账号", p, trailing = CoTrailing.Arrow, onClick = onLogin) }
+                    row { p ->
+                        CoListItem(
+                            if (loginExpired) "重新登录学校账号" else "登录学校账号",
+                            p,
+                            trailing = CoTrailing.Arrow,
+                            onClick = { context.startActivity(LoginActivity.intent(context, cardSource.providerId)) },
+                        )
+                    }
                 }
             } else {
                 CardGroup(footer = checkNotNull(graph.registry[sourceId]?.campusCard).transportNotice) {
                     row { p -> CoListItem("刷新余额", p, enabled = !walletBusy, onClick = { refresh++ },
-                        summary = snapshot?.let { "${Format.ago(Instant.ofEpochMilli(it.updatedAt))}更新" },
+                        summary = snapshot?.let { "${rememberTimeAgo(Instant.ofEpochMilli(it.updatedAt))}更新" },
                         trailing = if (walletBusy) CoTrailing.Status("正在读取…", arrow = false) else CoTrailing.None) }
                     snapshot?.wallets?.forEach { wallet ->
                         row { p -> CoListItem(wallet.name, p,
@@ -446,9 +471,10 @@ private fun PaymentCodeDialog(sourceId: String, onDismiss: () -> Unit) {
 }
 
 private const val QR_PIXELS = 512
-private fun cardError(error: ProviderError): String = when (error) {
+internal fun cardError(error: ProviderError): String = when (error) {
     ProviderError.AuthExpired -> "校园卡认证失败，请重新登录学校账号"
-    is ProviderError.Server -> "学校服务暂不可用（${error.code}）"
+    is ProviderError.Server -> error.schoolServiceMessage()
+    is ProviderError.Network -> if (error.timedOut) "校园卡请求超时，请稍后重试" else "无法连接学校，请检查网络"
     is ProviderError.ParseFailed -> "校园卡响应无法读取，请稍后重试"
-    else -> "校园卡读取失败，请重新获取"
+    is ProviderError.Unknown -> "校园卡读取失败，请重新获取"
 }

@@ -43,6 +43,9 @@ interface SchoolProvider {
     suspend fun fetchSchedule(
         session: ProviderSession,
         remoteTermId: String? = null,
+        onDiagnosticPage: ((String) -> Unit)? = null,
+        onWeekProgress: ((completed: Int, total: Int) -> Unit)? = null,
+        onPageProgress: ((page: Int) -> Unit)? = null,
         onSessionRefreshed: (ProviderSession) -> Unit = {},
     ): ProviderResult<NormalizedSchedule>
 }
@@ -74,6 +77,11 @@ interface AuthAdapter {
     fun extractSession(cookies: Map<String, String>): ProviderSession?
 }
 
+/** 仅支持网页保活的学校实现。由学校适配器选出保活服务所需的唯一字段。 */
+interface WebSessionKeepAlive {
+    fun keepAliveCookie(session: ProviderSession): String?
+}
+
 /**
  * 后续同步所需的最小会话。**绝不包含账号密码。**
  */
@@ -98,7 +106,13 @@ sealed interface ProviderResult<out T> {
  */
 sealed interface ProviderError {
     /** 网络不通、超时。可以稍后自动重试。 */
-    data class Network(val detail: String) : ProviderError
+    data class Network(val detail: String, val timedOut: Boolean = false, val scheduleWeek: Int? = null) : ProviderError {
+        constructor(error: java.io.IOException) : this(
+            error.javaClass.simpleName,
+            error is java.net.SocketTimeoutException ||
+                error is java.io.InterruptedIOException && error.message == "timeout",
+        )
+    }
 
     /** 会话失效，需要用户重新登录。**不要自动重试。** */
     data object AuthExpired : ProviderError
@@ -107,7 +121,7 @@ sealed interface ProviderError {
     data class ParseFailed(val detail: String, val credits: CampusCredits? = null) : ProviderError
 
     /** 学校服务器自己出错。 */
-    data class Server(val code: Int) : ProviderError
+    data class Server(val code: Int, val scheduleWeek: Int? = null, val retryAfterSeconds: Int? = null) : ProviderError
 
     data class Unknown(val detail: String) : ProviderError
 }

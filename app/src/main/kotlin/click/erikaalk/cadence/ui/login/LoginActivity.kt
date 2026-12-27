@@ -12,7 +12,6 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import click.erikaalk.cadence.designsystem.CadenceTheme
 import click.erikaalk.cadence.graph
-import click.erikaalk.cadence.model.AuthState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -32,8 +31,6 @@ class LoginActivity : ComponentActivity() {
             finish()
             return
         }
-
-        if (intent.getBooleanExtra(EXTRA_FRESH, false)) clearCookies()
 
         if (provider.account != null) {
             setContent {
@@ -77,8 +74,7 @@ class LoginActivity : ComponentActivity() {
                     val session = provider.auth.extractSession(cookies) ?: return
                     finished = true
                     CoroutineScope(Dispatchers.Default).launch {
-                        graph.authStore.save(providerId, session)
-                        graph.repository.setAuthState(providerId, AuthState.CONNECTED)
+                        graph.accounts.loginWithWebSession(providerId, session)
                         runOnUiThread {
                             setResult(Activity.RESULT_OK)
                             finish()
@@ -88,7 +84,14 @@ class LoginActivity : ComponentActivity() {
             }
         }
         setContentView(webView)
-        webView.loadUrl(provider.metadata.loginUrl)
+        val loginUrl = provider.metadata.loginUrl
+        if (intent.getBooleanExtra(EXTRA_FRESH, false)) {
+            CookieManager.getInstance().removeAllCookies {
+                if (!isFinishing && !isDestroyed) webView.loadUrl(loginUrl)
+            }
+        } else {
+            webView.loadUrl(loginUrl)
+        }
     }
 
     /** 只升级默认端口的主框架导航：自定义端口的 http 服务多半没有同端口的 https。 */
@@ -112,11 +115,6 @@ class LoginActivity : ComponentActivity() {
             }
         }
         return out
-    }
-
-    private fun clearCookies() {
-        CookieManager.getInstance().removeAllCookies(null)
-        CookieManager.getInstance().flush()
     }
 
     override fun onDestroy() {
@@ -151,6 +149,6 @@ internal fun cookieQueryUrls(domains: List<String>, pageUrls: List<String>): Lis
         val host = runCatching { URI(url).host }.getOrNull() ?: return@filter false
         domains.any { host.equals(it, ignoreCase = true) }
     }
-    // 根路径在前、带路径在后：同名 cookie 以更贴近当前页面的那个为准。
-    return (roots + scoped).distinct()
+    // pageUrls 按优先级从高到低传入，后写入的同名 Cookie 生效。
+    return (scoped + roots).distinct().asReversed()
 }

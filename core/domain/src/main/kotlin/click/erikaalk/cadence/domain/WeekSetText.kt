@@ -8,16 +8,15 @@ import click.erikaalk.cadence.model.WeekSet
 object WeekSetText {
 
     fun describe(weeks: WeekSet): String {
-        if (weeks.isEmpty) return "无"
-        val list = weeks.toList()
-        val first = list.first()
-        val last = list.last()
-        val isContinuous = list.size == last - first + 1
+        val first = weeks.firstWeek() ?: return "无"
+        val last = checkNotNull(weeks.lastWeek())
+        val count = weeks.count
+        val completeAlternating = last - first == 2 * (count - 1)
         return when {
-            isContinuous && list.size == 1 -> "第 $first 周"
-            isContinuous -> "$first-$last 周"
-            weeks.isOddOnly() -> "$first-$last 周 单周"
-            weeks.isEvenOnly() -> "$first-$last 周 双周"
+            count == 1 -> "第 $first 周"
+            count == last - first + 1 -> "$first-$last 周"
+            completeAlternating && weeks.isOddOnly() -> "$first-$last 周 单周"
+            completeAlternating && weeks.isEvenOnly() -> "$first-$last 周 双周"
             else -> weeks.format() + " 周"
         }
     }

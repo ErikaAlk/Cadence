@@ -10,7 +10,7 @@ import okhttp3.*
 import okio.ByteString.Companion.toByteString
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
-import java.time.ZonedDateTime
+import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.YearMonth
@@ -18,45 +18,60 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicLong
 
 class LzuCampusCard(private val mobile: LzuMobile) : CampusCardAdapter {
     override val transportNotice = "学校校园卡接口使用 HTTP，校园卡令牌、余额和付款码会明文传输。学校账号密码仅通过 HTTPS 发送。"
-    private val client = OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS).followRedirects(false).build()
-    private val transport = MobileTransport(client)
-    private val paymentTransport = MobileTransport(client.newBuilder().retryOnConnectionFailure(false).build())
+    internal val client by lazy { LzuHttp.defaultClient() }
+    private val transport by lazy { MobileTransport(client) }
+    internal val paymentClient by lazy { client.newBuilder().retryOnConnectionFailure(false).build() }
+    private val paymentTransport by lazy { MobileTransport(paymentClient) }
 
     internal class CardSession(val account: String, val token: String, val source: ProviderSession, val generation: Long) {
         val createdAt = System.nanoTime()
         val accountLock = Mutex()
         var epid: String? = null
     }
+    internal class CardCache {
+        @Volatile var generation = 0L
+            private set
+        private var cached: CardSession? = null
+
+        @Synchronized fun clear() {
+            generation++
+            cached = null
+        }
+
+        @Synchronized fun current(source: ProviderSession): CardSession? = cached?.takeIf {
+            it.source == source && System.nanoTime() - it.createdAt < TimeUnit.MINUTES.toNanos(5)
+        }
+
+        @Synchronized fun store(card: CardSession): Boolean {
+            if (generation != card.generation) return false
+            cached = card
+            return true
+        }
+
+        @Synchronized fun reject(card: CardSession) {
+            if (cached === card) cached = null
+        }
+    }
+
     private val exchangeLock = Mutex()
-    private val cacheGuard = Any()
-    private val generation = AtomicLong()
-    @Volatile private var cached: CardSession? = null
+    private val cache = CardCache()
 
-    override fun clearSession() = synchronized(cacheGuard) {
-        generation.incrementAndGet()
-        cached = null
-    }
+    override fun clearSession() = cache.clear()
 
-    private suspend fun cardSession(session: ProviderSession): ProviderResult<CardSession> = exchangeLock.withLock {
-        cached?.takeIf { it.source == session && it.generation == generation.get() &&
-            System.nanoTime() - it.createdAt < TimeUnit.MINUTES.toNanos(5) }?.let {
-            return@withLock ProviderResult.Success(it)
-        }
-        val version = generation.get()
-        val result = exchange(session, version)
-        synchronized(cacheGuard) {
-            if (version != generation.get()) ProviderResult.Failure(ProviderError.AuthExpired)
-            else {
-                if (result is ProviderResult.Success) cached = result.value
-                result
+    private suspend fun cardSession(session: ProviderSession, version: Long = cache.generation): ProviderResult<CardSession> =
+        exchangeLock.withLock {
+            val current = cache.current(session)
+            if (version != cache.generation) return@withLock ProviderResult.Failure(ProviderError.AuthExpired)
+            if (current != null) return@withLock ProviderResult.Success(current)
+            val result = exchange(session, version)
+            if (version != cache.generation || result is ProviderResult.Success && !cache.store(result.value)) {
+                return@withLock ProviderResult.Failure(ProviderError.AuthExpired)
             }
+            result
         }
-    }
 
     private suspend fun exchange(session: ProviderSession, version: Long): ProviderResult<CardSession> {
         if (!LzuMobile.hasSession(session)) return ProviderResult.Failure(ProviderError.AuthExpired)
@@ -73,18 +88,19 @@ class LzuCampusCard(private val mobile: LzuMobile) : CampusCardAdapter {
     }
 
     private suspend fun <T> withCard(session: ProviderSession, block: suspend (CardSession) -> ProviderResult<T>): ProviderResult<T> {
-        val initial = cardSession(session)
+        val version = cache.generation
+        suspend fun read(card: CardSession): ProviderResult<T> {
+            val result = block(card)
+            if (result is ProviderResult.Failure && result.error == ProviderError.AuthExpired) cache.reject(card)
+            return result
+        }
+        val initial = cardSession(session, version)
         if (initial is ProviderResult.Failure) return initial
-        val card = (initial as ProviderResult.Success).value
-        val result = block(card)
+        val result = read((initial as ProviderResult.Success).value)
         if (result !is ProviderResult.Failure || result.error != ProviderError.AuthExpired) return result
-        // 令牌被学校拒绝后重新兑换一次；网络错误不重复请求。
-        exchangeLock.withLock { if (cached === card) cached = null }
-        if (card.generation != generation.get()) return ProviderResult.Failure(ProviderError.AuthExpired)
-        val renewed = cardSession(session)
-        return when (renewed) {
+        return when (val renewed = cardSession(session, version)) {
             is ProviderResult.Failure -> renewed
-            is ProviderResult.Success -> block(renewed.value)
+            is ProviderResult.Success -> read(renewed.value)
         }
     }
 
@@ -247,9 +263,14 @@ class LzuCampusCard(private val mobile: LzuMobile) : CampusCardAdapter {
         return (if (path == "hzsunPayByOtherType") paymentTransport else transport).execute(builder.build())
     }
 
-    private fun now() = ZonedDateTime.now(ZoneId.of("Asia/Shanghai")).format(DateTimeFormatter.ofPattern("yyyyMMddHHmmss"))
+    private fun now() = CardTime.request.format(Instant.now())
 
     companion object {
+        private object CardTime {
+            val zone = ZoneId.of("Asia/Shanghai")
+            val request = DateTimeFormatter.ofPattern("yyyyMMddHHmmss", java.util.Locale.ROOT).withZone(zone)
+        }
+
         internal fun parseTicket(root: JsonObject): ProviderResult<String> {
             val status = root.intOrNull("code") ?: return mobileParseFailure("校园卡票据响应缺少状态码")
             if (status != 1) return ProviderResult.Failure(ProviderError.AuthExpired)
@@ -395,7 +416,7 @@ class LzuCampusCard(private val mobile: LzuMobile) : CampusCardAdapter {
             var error: String? = null
             for (month in doc.select("EasyTong > Row")) {
                 val value = month.selectFirst("Month")?.text().orEmpty()
-                if (!MONTH_PATTERN.matches(value)) {
+                if (!TransactionRules.month.matches(value)) {
                     error = "校园卡交易月份无效"
                     continue
                 }
@@ -420,9 +441,17 @@ class LzuCampusCard(private val mobile: LzuMobile) : CampusCardAdapter {
             return ProviderResult.Success(CampusTransactionPage(accountKey, records, size, count.toInt().takeIf { it < size }))
         }
 
-        private val MONTH_PATTERN = Regex("[0-9]{4}(0[1-9]|1[0-2])")
-        private val TIME_PATTERN = Regex("([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]")
-        private val TRANSACTION_ZONE = ZoneId.of("Asia/Shanghai")
+        private object TransactionRules {
+            val month = Regex("[0-9]{4}(0[1-9]|1[0-2])")
+            val time = Regex("([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]")
+            val bath = listOf("浴室", "澡堂", "洗浴", "洗衣")
+            val water = listOf("直饮水", "饮用水", "饮水机", "开水房")
+            val dining = listOf(
+                Regex("(芝兰苑|玉树苑|紫芝苑|嘉禾苑|桃李食园)([一二三四五六123456]楼)?(餐厅)?"),
+                Regex("综合体[一二三四1234]楼"),
+                Regex(".*(食堂|餐厅|餐饮)([一二三四五六123456]楼)?"),
+            )
+        }
 
         private fun parseTransaction(row: Element, month: YearMonth): ProviderResult<CampusTransaction> {
             val id = row.selectFirst("PayRecNum")?.text()?.takeIf { it.isNotBlank() }
@@ -436,8 +465,8 @@ class LzuCampusCard(private val mobile: LzuMobile) : CampusCardAdapter {
             if (amount.stripTrailingZeros().scale() > 2 || amount.abs() > Long.MAX_VALUE.toBigDecimal().movePointLeft(2))
                 return mobileParseFailure("校园卡交易金额超出支持范围")
             val timeText = row.selectFirst("Time")?.text().orEmpty()
-            if (!TIME_PATTERN.matches(timeText)) return mobileParseFailure("校园卡交易时间无效")
-            val at = month.atDay(day).atTime(LocalTime.parse(timeText)).atZone(TRANSACTION_ZONE).toInstant()
+            if (!TransactionRules.time.matches(timeText)) return mobileParseFailure("校园卡交易时间无效")
+            val at = month.atDay(day).atTime(LocalTime.parse(timeText)).atZone(CardTime.zone).toInstant()
             val kind = when (row.selectFirst("FeeCategory")?.text()) {
                 null, "" -> return mobileParseFailure("校园卡交易缺少类别")
                 "1" -> "CONSUMPTION"
@@ -455,11 +484,9 @@ class LzuCampusCard(private val mobile: LzuMobile) : CampusCardAdapter {
         }
 
         internal fun merchantKind(name: String): String = when {
-            listOf("浴室", "澡堂", "洗浴", "洗衣").any(name::contains) -> "BATH"
-            listOf("直饮水", "饮用水", "饮水机", "开水房").any(name::contains) -> "WATER"
-            Regex("(芝兰苑|玉树苑|紫芝苑|嘉禾苑|桃李食园)([一二三四五六123456]楼)?(餐厅)?").matches(name) ||
-                Regex("综合体[一二三四1234]楼").matches(name) ||
-                Regex(".*(食堂|餐厅|餐饮)([一二三四五六123456]楼)?").matches(name) -> "DINING"
+            TransactionRules.bath.any(name::contains) -> "BATH"
+            TransactionRules.water.any(name::contains) -> "WATER"
+            TransactionRules.dining.any { it.matches(name) } -> "DINING"
             else -> "UNKNOWN"
         }
     }

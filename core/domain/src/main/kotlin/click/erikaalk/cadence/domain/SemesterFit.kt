@@ -1,6 +1,7 @@
 package click.erikaalk.cadence.domain
 
 import click.erikaalk.cadence.model.NormalizedSchedule
+import click.erikaalk.cadence.model.WeekSet
 
 /**
  * 学期设置和课表对不对得上。
@@ -10,10 +11,12 @@ import click.erikaalk.cadence.model.NormalizedSchedule
  */
 object SemesterFit {
 
-    /** 课表里出现的最大周次；一门课都没有就返回 null。 */
-    fun lastWeekOf(schedule: NormalizedSchedule): Int? =
-        schedule.courses
-            .flatMap { it.sessions }
-            .mapNotNull { it.weeks.lastWeek() }
-            .maxOrNull()
+    /** 合并所有排课的周次，只计算一次末周。没有有效周次时返回 null。 */
+    fun lastWeekOf(schedule: NormalizedSchedule): Int? {
+        var weeks = WeekSet.EMPTY
+        for (course in schedule.courses) {
+            for (session in course.sessions) weeks += session.weeks
+        }
+        return weeks.lastWeek()
+    }
 }

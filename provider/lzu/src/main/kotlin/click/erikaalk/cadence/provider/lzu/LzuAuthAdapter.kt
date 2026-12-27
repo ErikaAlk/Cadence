@@ -2,6 +2,7 @@ package click.erikaalk.cadence.provider.lzu
 
 import click.erikaalk.cadence.provider.AuthAdapter
 import click.erikaalk.cadence.provider.ProviderSession
+import click.erikaalk.cadence.provider.WebSessionKeepAlive
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
@@ -16,7 +17,12 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
  *
  * 因此这里只保留一件东西：教务域的 JSESSIONID。**不保存账号密码。**
  */
-class LzuAuthAdapter : AuthAdapter {
+class LzuAuthAdapter : AuthAdapter, WebSessionKeepAlive {
+
+    override fun keepAliveCookie(session: ProviderSession): String? {
+        if (session.extras.isNotEmpty()) return null
+        return session.cookies[SESSION_COOKIE]?.takeIf { it.isNotBlank() }
+    }
 
     /**
      * 登录完成的判据是"落回教务系统自己的页面"，而不是 URL 里有没有 ticket——
@@ -66,13 +72,8 @@ object LzuEndpoints {
     const val HOME = "$BASE/academic/index_frame.jsp"
 
     /**
-     * 已知的课表候选入口。**优先从菜单里找**，这条只是兜底：
-     * 未登录状态下任意路径都会 302 到登录页，没法从外部枚举出真实端点，
-     * 所以不硬编码一个猜来的 URL 当唯一依据。
-     *
-     * 原来还列着 `currcourse_lookup.jsdo` 和 `coursearrange/coursearrange.jsdo`，
-     * 实测都是 404（2026-08-29），已删——猜来的路径除了浪费请求，
-     * 还会把真正的失败原因盖成「404」。
+     * 首页没有直接的个人课表链接或课表菜单时，优先访问已验证的学生入口。
+     * 未登录时教务系统会把任意路径重定向到登录页，只能使用登录后确认过的地址。
      */
     val SCHEDULE_CANDIDATES = listOf(
         // 「本学期课表」那一页，实测 200。个人课表要再从它里面找 showTimetable.do。

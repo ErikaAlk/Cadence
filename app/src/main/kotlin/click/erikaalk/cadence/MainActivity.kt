@@ -1,14 +1,11 @@
 package click.erikaalk.cadence
 
-import android.Manifest
-import android.content.pm.PackageManager
-import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -23,14 +20,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.ViewModel
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.launch
 import click.erikaalk.cadence.model.AuthState
-import click.erikaalk.cadence.ui.login.LoginActivity
+import click.erikaalk.cadence.model.ScheduleSource
 import click.erikaalk.cadence.ui.settings.CampusCardScreen
-import androidx.core.content.ContextCompat
 import click.erikaalk.cadence.core.designsystem.R as DesignR
 import click.erikaalk.cadence.designsystem.CadenceTheme
 import click.erikaalk.cadence.designsystem.cadenceColors
@@ -58,20 +53,47 @@ import click.erikaalk.coloroskit.components.CoSnackBarHost
 import click.erikaalk.coloroskit.components.CoSnackBarState
 import click.erikaalk.coloroskit.tokens.CoTokens
 
+internal fun connectedCardSourceId(source: ScheduleSource?) =
+    source?.takeIf { it.authState == AuthState.CONNECTED }?.id
+
 internal class NavigationViewModel : ViewModel() {
     val page = mutableStateOf<SubPage?>(null)
+    private val syncing = mutableMapOf<String, SubPage.Source>()
+
+    fun open(next: SubPage) {
+        page.value = if (next is SubPage.Source) syncing[next.sourceId] ?: next else next
+    }
+
+    suspend fun sync(source: SubPage.Source, request: suspend (String) -> click.erikaalk.cadence.data.SyncOutcome) {
+        if (source.sourceId in syncing) return
+        syncing[source.sourceId] = source
+        try {
+            source.sync(request)
+        } finally {
+            syncing.remove(source.sourceId)
+        }
+    }
+
+    private var started = false
+
+    fun enterForeground(): Boolean {
+        if (started) return false
+        started = true
+        return true
+    }
+
+    fun leaveForeground(changingConfigurations: Boolean) {
+        if (!changingConfigurations) started = false
+    }
 }
 
 /** 主界面使用课表、校园卡和设置三个底栏页面。 */
 class MainActivity : ComponentActivity() {
-
-    private val notificationPermission =
-        registerForActivityResult(ActivityResultContracts.RequestPermission()) { graph.reminders.refreshAccess() }
+    private val navigation by viewModels<NavigationViewModel>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        if (savedInstanceState == null) requestNotificationPermissionIfNeeded()
         setContent {
             CadenceTheme {
                 CadenceRoot()
@@ -82,20 +104,20 @@ class MainActivity : ComponentActivity() {
     /** 打开就同步：教务会话只有几十分钟，只有此刻它才可能还活着。 */
     override fun onStart() {
         super.onStart()
-        ForegroundSync.trigger(this)
+        if (navigation.enterForeground()) ForegroundSync.trigger(this)
+    }
+
+    override fun onStop() {
+        navigation.leaveForeground(isChangingConfigurations)
+        super.onStop()
     }
 
     override fun onResume() {
         super.onResume()
-        graph.reminders.refreshAccess()
+        val appGraph = graph
+        appGraph.scope.launch { appGraph.reminders.refreshAccess() }
     }
 
-    private fun requestNotificationPermissionIfNeeded() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
-        val granted = ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) ==
-            PackageManager.PERMISSION_GRANTED
-        if (!granted) notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-    }
 }
 
 private enum class Tab(val label: String, val icon: Int, val iconSelected: Int) {
@@ -116,13 +138,10 @@ private enum class RootDialog { CurrentWeek, Semester }
  */
 @Composable
 private fun CadenceRoot() {
-    val context = LocalContext.current
-    val graph = context.graph
-    val sources by graph.uiSources.collectAsStateWithLifecycle()
-    val cardSource = sources.firstOrNull { graph.registry[it.providerId]?.campusCard != null }
     var tab by rememberSaveable { mutableStateOf(Tab.Timetable) }
-    var page by viewModel<NavigationViewModel>().page
-    var rootDialog by remember { mutableStateOf<RootDialog?>(null) }
+    val navigation = viewModel<NavigationViewModel>()
+    var page by navigation.page
+    var rootDialog by rememberSaveable { mutableStateOf<RootDialog?>(null) }
     val snackState = remember { CoSnackBarState() }
     val rootScope = rememberCoroutineScope()
     val snackBar = remember { SnackBar(snackState, rootScope) }
@@ -139,23 +158,20 @@ private fun CadenceRoot() {
                     Tab.Timetable -> TimetableScreen(
                         bottomExtra = barRoom,
                         onOpenSettings = { tab = Tab.Settings },
+                        onOpenHiddenCourses = { page = SubPage.HiddenCourses },
                         onCheckCurrentWeek = { rootDialog = RootDialog.CurrentWeek },
                         onOpenPlan = { page = SubPage.Plan },
                     )
 
                     Tab.Settings -> SettingsScreen(
                         bottomExtra = barRoom,
-                        onOpen = { page = it },
+                        onOpen = navigation::open,
                         onOpenCurrentWeek = { rootDialog = RootDialog.CurrentWeek },
                         onOpenSemester = { rootDialog = RootDialog.Semester },
                     )
                     Tab.CampusCard -> CampusCardScreen(
-                        sourceId = cardSource?.takeIf { it.authState != AuthState.NOT_CONNECTED }?.id,
                         bottomExtra = barRoom,
                         onTransactions = { sourceId -> page = SubPage.CardTransactions(sourceId) },
-                        onLogin = {
-                            cardSource?.let { context.startActivity(LoginActivity.intent(context, it.providerId)) }
-                        },
                     )
                 }
                 CoFloatingNavigationBar(
@@ -174,7 +190,7 @@ private fun CadenceRoot() {
                 val back = { page = null }
                 when (shown) {
                     SubPage.Plan -> PlanScreen(onBack = back)
-                    is SubPage.Source -> SourceScreen(sourceId = shown.sourceId, onBack = back)
+                    is SubPage.Source -> SourceScreen(page = shown, onBack = back)
                     is SubPage.CardTransactions -> click.erikaalk.cadence.ui.settings.CampusTransactionsScreen(shown.sourceId, back)
                     SubPage.Reminders -> RemindersScreen(onBack = back)
                     SubPage.Couple -> CoupleScreen(onBack = back)

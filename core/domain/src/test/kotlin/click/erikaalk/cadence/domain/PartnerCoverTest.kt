@@ -78,6 +78,13 @@ class PartnerCoverTest {
     }
 
     @Test
+    fun `同时盖住本周课和淡化课程时优先打开本周课`() {
+        val entries = listOf(mine("other", 1, 2, false), mine("a", 1, 2), mine("b", 2, 3))
+        val cover = partnerCover(entries, listOf(theirs("t", 1, 2))).single()
+        assertEquals(listOf("a", "b", "other"), cover.covered.map { it.session.id })
+    }
+
+    @Test
     fun `淡化的非本周课也算被盖住`() {
         val cover = partnerCover(listOf(mine("m", 3, 4, active = false)), listOf(theirs("t", 3, 4)))
         assertEquals(listOf("m"), cover.single().covered.map { it.session.id })

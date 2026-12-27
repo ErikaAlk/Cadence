@@ -38,13 +38,14 @@ fun ColorSwatches(
     perRow: Int = 6,
 ) {
     val colors = cadenceColors
+    val selectedIndex = colors.swatchIndex(selected)
     // 整块居中、块内左对齐：最后一行不满时仍然对得上上面的格子
     Box(modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
     Column(verticalArrangement = Arrangement.spacedBy(CadenceGap.related)) {
         (0 until colors.paletteSize).chunked(perRow).forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(CadenceGap.related)) {
                 row.forEach { index ->
-                    val isSelected = index == selected
+                    val isSelected = index == selectedIndex
                     Box(
                         Modifier
                             .size(HIT)

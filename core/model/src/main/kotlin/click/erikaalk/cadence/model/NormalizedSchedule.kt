@@ -44,4 +44,10 @@ data class NormalizedSession(
     val teacher: String? = null,
     val location: String? = null,
     val note: String? = null,
-)
+    /** 合并重叠排课前的独立时段，供同步保留用户单独修改过的节次。 */
+    val originalPeriods: List<IntRange> = emptyList(),
+    /** 同一组跨周重叠课时共用合并前的记录，以便保留旧课表中的分段修改。 */
+    val beforeWeekMerge: List<NormalizedSession> = emptyList(),
+) {
+    val hasMergedPeriods: Boolean get() = originalPeriods.isNotEmpty() || beforeWeekMerge.isNotEmpty()
+}

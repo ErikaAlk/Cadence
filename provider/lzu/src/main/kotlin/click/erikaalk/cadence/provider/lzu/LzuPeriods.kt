@@ -2,6 +2,7 @@ package click.erikaalk.cadence.provider.lzu
 
 import click.erikaalk.cadence.model.PeriodDefinition
 import click.erikaalk.cadence.model.PeriodSchedule
+import java.time.Duration
 import java.time.LocalTime
 
 /**
@@ -16,7 +17,7 @@ import java.time.LocalTime
  * 周一 9-11 节，所以别再把它们当成"理论上存在但没人用"删掉。
  *
  * 「中午1节」12:20 和「中午2节」13:25 页面上是有的，但不在 1-12 的编号体系里，
- * 这里不列；解析器遇到中午那两行会跳过。真排上课再说。
+ * 中午行不参与节次编号。检测到中午课程时停止导入，保留原课表。
  */
 object LzuPeriods {
 
@@ -40,6 +41,11 @@ object LzuPeriods {
             period(12, 21, 45),
         ),
     )
+
+    /** 校内大课间最长 20 分钟，更长的间隔隔开上午、下午和晚间。 */
+    internal val longBreaksAfter = schedule.periods.zipWithNext().mapNotNull { (current, next) ->
+        current.periodNumber.takeIf { Duration.between(current.endTime, next.startTime).toMinutes() > 20 }
+    }.toSet()
 
     /** 每节 45 分钟。 */
     private const val CLASS_MINUTES = 45L

@@ -38,9 +38,9 @@ value class WeekSet(val bits: Long) {
         else WeekSet(bits and (1L shl (week - 1)).inv())
 
     /** 是否只落在单周上，且至少两个周次——只有一个周次时说「单周」没有意义。 */
-    fun isOddOnly(): Boolean = toList().let { list -> list.size >= 2 && list.all { it % 2 == 1 } }
+    fun isOddOnly(): Boolean = count >= 2 && validBits and EVEN_WEEKS == 0L
 
-    fun isEvenOnly(): Boolean = toList().let { list -> list.size >= 2 && list.all { it % 2 == 0 } }
+    fun isEvenOnly(): Boolean = count >= 2 && validBits and ODD_WEEKS == 0L
 
     /** 连续区间压缩成 1-8,10,12-16 这种形式。 */
     fun format(): String {
@@ -79,26 +79,39 @@ value class WeekSet(val bits: Long) {
 
         fun of(vararg weeks: Int): WeekSet = of(weeks.asIterable())
 
-        private fun bounded(from: Int, to: Int) = maxOf(from, 1)..minOf(to, MAX_WEEK)
+        // 第 1 周对应最低位，交替取位即可得到单双周。
+        private const val ODD_WEEKS = 0x5555555555555555L
+        private const val EVEN_WEEKS = ODD_WEEKS shl 1
 
-        fun range(from: Int, to: Int): WeekSet = of(bounded(from, to))
+        fun range(from: Int, to: Int): WeekSet {
+            val first = maxOf(from, 1)
+            val last = minOf(to, MAX_WEEK)
+            if (first > last) return EMPTY
+            val throughLast = (1L shl last) - 1
+            return WeekSet(throughLast and (-1L shl (first - 1)))
+        }
 
-        fun odd(from: Int, to: Int): WeekSet = of(bounded(from, to).filter { it % 2 == 1 })
+        fun odd(from: Int, to: Int): WeekSet = WeekSet(range(from, to).bits and ODD_WEEKS)
 
-        fun even(from: Int, to: Int): WeekSet = of(bounded(from, to).filter { it % 2 == 0 })
+        fun even(from: Int, to: Int): WeekSet = WeekSet(range(from, to).bits and EVEN_WEEKS)
 
         /**
          * 解析 1-8,10,12-16 这类文本。无法识别的片段直接跳过——
          * 教务系统出现脏数据时，宁可少认几周，也不要整条记录崩掉。
          */
-        fun parse(text: String): WeekSet = parseParts(text, strict = false)
+        fun parse(text: String): WeekSet = parseParts(text.weekParts(), strict = false)
 
         /** 手动填写时整项校验，任意片段无效就让编辑器提示用户。 */
-        fun parseInput(text: String): WeekSet = parseParts(text, strict = true)
+        fun parseInput(text: String): WeekSet = parseInput(text.weekParts())
 
-        private fun parseParts(text: String, strict: Boolean): WeekSet {
+        /** 教务已经逐项提取的周次和范围，与手动输入共用校验。 */
+        fun parseInput(parts: List<String>): WeekSet = parseParts(parts, strict = true)
+
+        private fun String.weekParts() = split(',', '，', ';', '；', '、')
+
+        private fun parseParts(parts: List<String>, strict: Boolean): WeekSet {
             var bits = 0L
-            for (raw in text.split(',', '，', ';', '；')) {
+            for (raw in parts) {
                 val part = raw.trim()
                 val m = RANGE.matchEntire(part)
                 if (m == null) {
@@ -119,6 +132,6 @@ value class WeekSet(val bits: Long) {
             return WeekSet(bits)
         }
 
-        private val RANGE = Regex("""(\d+)\s*[-\u2013~\u81f3]\s*(\d+)""")
+        private val RANGE = Regex("""([0-9０-９]+)[\s\p{Zs}]*[-–—－~～至][\s\p{Zs}]*([0-9０-９]+)""")
     }
 }

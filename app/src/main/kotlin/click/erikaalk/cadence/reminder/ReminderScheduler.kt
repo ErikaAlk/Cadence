@@ -3,7 +3,9 @@ package click.erikaalk.cadence.reminder
 import android.app.AlarmManager
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.appwidget.AppWidgetManager
 import android.content.BroadcastReceiver
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.os.Build
@@ -14,6 +16,8 @@ import click.erikaalk.cadence.MainActivity
 import click.erikaalk.cadence.data.CadenceSettings
 import click.erikaalk.cadence.domain.ReminderPlanner
 import click.erikaalk.cadence.graph
+import click.erikaalk.cadence.widget.NextClassWidgetReceiver
+import click.erikaalk.cadence.widget.TodayWidgetReceiver
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -50,11 +54,9 @@ class ReminderScheduler(
         else -> ReminderAccess.ALLOWED
     }
 
-    fun refreshAccess() {
+    suspend fun refreshAccess() = lock.withLock {
         val current = readAccess()
-        if (access.value == current) return
-        access.value = current
-        graph.scope.launch { reschedule() }
+        if (access.value != current) rescheduleLocked(current)
     }
 
     private val livePresenter by lazy { LiveUpdatePresenter(context) }
@@ -83,21 +85,26 @@ class ReminderScheduler(
      * 返回此刻有没有提醒在显示。
      */
     suspend fun reschedule(): Boolean = lock.withLock {
+        rescheduleLocked(readAccess())
+    }
+
+    private suspend fun rescheduleLocked(permission: ReminderAccess): Boolean {
         val settings = graph.settings.current()
         val channel = presenter(settings)
-        val permission = readAccess()
         access.value = permission
-        if (!settings.remindersEnabled) {
+        val allowed = permission == ReminderAccess.ALLOWED
+        val widgets by lazy(LazyThreadSafetyMode.NONE) { hasWidgets() }
+        if (!settings.remindersEnabled || (!allowed && !widgets)) {
             channel.clear()
             cancelAlarm()
-            return@withLock false
+            return false
         }
 
         val resolver = graph.repository.currentResolver()
         val now = ZonedDateTime.now()
 
-        val allowed = permission == ReminderAccess.ALLOWED
-        val active = if (allowed) ReminderPlanner.activeReminderAt(resolver, now) else null
+        val window = ReminderPlanner.window(resolver, now, notificationsAllowed = allowed)
+        val active = window.active
         val exact = canScheduleExact()
         val punctual = settings.canRefreshOnTime(exact)
         val showing = active != null
@@ -107,23 +114,33 @@ class ReminderScheduler(
             channel.clear()
         }
 
-        // 通知关闭时只需在上课时刷新小组件，查到学期末才能跨过长假。
-        val nextStart = if (!allowed) resolver.nextClass(now, horizonDays = null)?.start?.atZone(now.zone) else null
+        // 连排课可能没有第二次提醒，小组件仍要在下一节开始时结束倒计时。
+        val nextStart = window.nextStart
+        val currentEnd = window.currentEnd
         val wake = nextWake(
             now,
             activeHideAt = active?.hideAt,
-            upcomingShowAt = if (allowed && active == null) ReminderPlanner.nextWakeUp(resolver, now)?.showAt else null,
+            upcomingShowAt = window.next?.showAt,
             upcomingStartAt = nextStart,
+            currentEndAt = currentEnd,
             punctual = punctual,
             liveUpdate = channel is LiveUpdatePresenter,
             access = permission,
+            hasWidgets = { widgets },
         )
         if (wake != null) {
-            scheduleAlarm(wake.at, punctual = wake.punctual, exact = exact, classStarts = wake.at == (nextStart ?: active?.hideAt))
+            val refreshWidgets = wake.at == nextStart || (wake.at == currentEnd && widgets)
+            scheduleAlarm(wake.at, punctual = wake.punctual, exact = exact, refreshWidgets = refreshWidgets)
         } else {
             cancelAlarm()
         }
-        showing
+        return showing
+    }
+
+    private fun hasWidgets(): Boolean {
+        val manager = AppWidgetManager.getInstance(context)
+        return manager.getAppWidgetIds(ComponentName(context, NextClassWidgetReceiver::class.java)).isNotEmpty() ||
+            manager.getAppWidgetIds(ComponentName(context, TodayWidgetReceiver::class.java)).isNotEmpty()
     }
 
     /**
@@ -140,9 +157,9 @@ class ReminderScheduler(
      * 走普通精确闹钟的话刷新会被窗口拖到十几分钟后，胶囊上的分钟数就是死的。
      * 用户可以在设置里关掉，代价是提醒可能晚十几分钟、显示期间只能 10 分钟刷一次。
      */
-    private fun scheduleAlarm(at: ZonedDateTime, punctual: Boolean, exact: Boolean, classStarts: Boolean) {
+    private fun scheduleAlarm(at: ZonedDateTime, punctual: Boolean, exact: Boolean, refreshWidgets: Boolean) {
         val millis = at.toInstant().toEpochMilli()
-        val intent = alarmIntent(classStarts)
+        val intent = alarmIntent(refreshWidgets)
         try {
             if (punctual) {
                 alarms.setAlarmClock(AlarmManager.AlarmClockInfo(millis, showIntent()), intent)
@@ -172,10 +189,10 @@ class ReminderScheduler(
         alarms.cancel(alarmIntent())
     }
 
-    private fun alarmIntent(classStarts: Boolean = false): PendingIntent = PendingIntent.getBroadcast(
+    private fun alarmIntent(refreshWidgets: Boolean = false): PendingIntent = PendingIntent.getBroadcast(
         context,
         ALARM_REQUEST,
-        Intent(context, ReminderReceiver::class.java).putExtra(EXTRA_CLASS_STARTS, classStarts),
+        Intent(context, ReminderReceiver::class.java).putExtra(EXTRA_REFRESH_WIDGETS, refreshWidgets),
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 
@@ -210,7 +227,7 @@ internal const val REFRESH_PUNCTUAL_MINUTES = 1L
 internal const val REFRESH_IDLE_MINUTES = 10L
 
 /**
- * 下一次该醒来的时刻。纯函数，规则由 ReminderWakeTest 钉着：
+ * 下一次唤醒时刻。只有下课时间能提前唤醒时才需要查询桌面组件。
  * 流体云按刷新间隔唤醒，普通通知由系统倒计时，两者都在上课时重新计算。
  * 首次提醒和刷新共用根据开关与系统权限确定的精度。
  */
@@ -222,9 +239,11 @@ internal fun nextWake(
     liveUpdate: Boolean = true,
     access: ReminderAccess = ReminderAccess.ALLOWED,
     upcomingStartAt: ZonedDateTime? = null,
+    currentEndAt: ZonedDateTime? = null,
+    hasWidgets: () -> Boolean = { true },
 ): Wake? {
-    val at = when {
-        access != ReminderAccess.ALLOWED -> activeHideAt ?: upcomingStartAt
+    val notificationAt = when {
+        access != ReminderAccess.ALLOWED -> activeHideAt
         activeHideAt != null && !liveUpdate -> activeHideAt
         activeHideAt != null -> {
             val refreshAt = if (punctual) {
@@ -235,11 +254,19 @@ internal fun nextWake(
             minOf(refreshAt, activeHideAt)
         }
         else -> upcomingShowAt
-    } ?: return null
-    return Wake(at, punctual)
+    }
+    val next = when {
+        notificationAt == null -> upcomingStartAt
+        upcomingStartAt == null -> notificationAt
+        else -> minOf(notificationAt, upcomingStartAt)
+    }
+    if (currentEndAt != null && (next == null || currentEndAt < next) && hasWidgets()) {
+        return Wake(currentEndAt, punctual)
+    }
+    return next?.let { Wake(it, punctual) }
 }
 
-private const val EXTRA_CLASS_STARTS = "classStarts"
+private const val EXTRA_REFRESH_WIDGETS = "classStarts"
 
 /** 闹钟到点：重新算一遍，该显示显示、该清掉清掉，并排下一次。 */
 class ReminderReceiver : BroadcastReceiver() {
@@ -256,7 +283,7 @@ class ReminderReceiver : BroadcastReceiver() {
             try {
                 val showing = graph.reminders.reschedule()
                 // 两节课的提醒时段重叠时，上课后会直接接续下一条提醒。
-                if (!showing || intent.getBooleanExtra(EXTRA_CLASS_STARTS, false)) graph.postCommit.refreshWidgets()
+                if (!showing || intent.getBooleanExtra(EXTRA_REFRESH_WIDGETS, false)) graph.postCommit.refreshWidgets()
             } finally {
                 pending.finish()
             }

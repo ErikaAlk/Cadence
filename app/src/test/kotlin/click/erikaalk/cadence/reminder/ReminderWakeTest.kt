@@ -32,6 +32,28 @@ class ReminderWakeTest {
     }
 
     @Test
+    fun `下课时刷新小组件且不推迟更早的课前提醒`() {
+        val end = now.plusMinutes(15)
+        assertEquals(Wake(end, true), nextWake(now, null, null, true, currentEndAt = end))
+        assertEquals(Wake(end, false), nextWake(now, null, null, false, access = ReminderAccess.APP_BLOCKED, currentEndAt = end))
+        val earlier = now.plusMinutes(5)
+        assertEquals(Wake(earlier, true), nextWake(now, null, earlier, true, currentEndAt = end))
+        assertNull(nextWake(now, null, null, true, currentEndAt = end, hasWidgets = { false }))
+        assertEquals(Wake(classStart, true),
+            nextWake(now, null, classStart, true, currentEndAt = end, hasWidgets = { false }))
+    }
+
+    @Test
+    fun `连排课省去提醒后仍在该节开始时刷新小组件`() {
+        val start = now.plusMinutes(5)
+        val later = now.plusHours(2)
+        assertEquals(Wake(start, true), nextWake(now, null, null, true, upcomingStartAt = start))
+        assertEquals(Wake(start, true), nextWake(now, null, later, true, upcomingStartAt = start))
+        assertEquals(Wake(start, true), nextWake(now, later, null, true, liveUpdate = false, upcomingStartAt = start))
+        assertEquals(Wake(start, true), nextWake(now, null, start, true, upcomingStartAt = later))
+    }
+
+    @Test
     fun `通知被系统关闭时只保留上课时刻的刷新`() {
         for (access in listOf(ReminderAccess.APP_BLOCKED, ReminderAccess.CHANNEL_BLOCKED)) {
             val wake = nextWake(now, classStart, null, punctual = true, liveUpdate = true, access = access)

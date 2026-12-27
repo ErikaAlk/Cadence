@@ -1,8 +1,10 @@
 package click.erikaalk.cadence.provider.lzu
 
 import click.erikaalk.cadence.provider.ProviderSession
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -11,6 +13,33 @@ import org.junit.Test
  * 下次同步还拿着作废的那个去请求，表现是"刚同步过，一会儿又说登录失效"。
  */
 class SessionJarTest {
+    @Test
+    fun `同次响应先清除再恢复相同会话时保留已读地址`() {
+        val jar = jar("JSESSIONID" to "old", "other" to "abc")
+        val first = jar.header()
+        val url = LzuEndpoints.HOME.toHttpUrl()
+        assertTrue(jar.recordRequest(url))
+        jar.absorb(listOf("JSESSIONID=; Max-Age=0", "JSESSIONID=old; Path=/academic"))
+        assertTrue(jar.alreadyRequested(url.toString()))
+        assertSame(first, jar.header())
+        assertNull(jar.refreshed())
+        jar.absorb(listOf("JSESSIONID=old", "JSESSIONID=new"))
+        assertTrue(jar.recordRequest(url))
+        assertEquals("JSESSIONID=new; other=abc", jar.header())
+    }
+
+    @Test
+    fun `多页共用请求头直到会话换发或过期`() {
+        val jar = jar("JSESSIONID" to "old", "other" to "abc")
+        val first = jar.header()
+        jar.absorb(listOf("JSESSIONID=old; Path=/academic"))
+        assertSame(first, jar.header())
+        jar.absorb(listOf("JSESSIONID=new; Path=/academic"))
+        assertEquals("JSESSIONID=new; other=abc", jar.header())
+        jar.absorb(listOf("JSESSIONID=deleted; Max-Age=0"))
+        assertEquals("other=abc", jar.header())
+    }
+
     @Test
     fun `过期会话即使带有非空值也要清除`() {
         val jar = jar("JSESSIONID" to "old")

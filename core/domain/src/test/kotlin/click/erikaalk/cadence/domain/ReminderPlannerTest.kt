@@ -28,6 +28,92 @@ class ReminderPlannerTest {
 
     private fun time(week: Int, day: DayOfWeek, h: Int, m: Int) = at(week, day, h, m)
 
+    @Test
+    fun `一次查询同时给出当前提醒下次提醒和连排课开课时刻`() {
+        val day = DayOfWeek.MONDAY
+        val resolver = TestSchedule.resolver(
+            TestSchedule.session("first", theory, day, 1, 1, WeekSet.of(1)),
+            TestSchedule.session("second", theory, day, 2, 2, WeekSet.of(1)),
+            TestSchedule.session("later", thermo, day, 5, 6, WeekSet.of(12)),
+        )
+        for (week in listOf(1, 2, 12, 16)) {
+            for (hour in listOf(0, 8, 9, 14, 22)) {
+                val now = at(week, day, hour, 10)
+                val window = ReminderPlanner.window(resolver, now)
+                val active = ReminderPlanner.activeReminderAt(resolver, now)
+                assertEquals(active, window.active)
+                assertEquals(if (active == null) ReminderPlanner.nextWakeUp(resolver, now) else null, window.next)
+                assertEquals(resolver.nextClass(now, horizonDays = null)?.start?.atZone(now.zone), window.nextStart)
+            }
+        }
+    }
+
+    @Test
+    fun `当天最后一节课进行中时仍能找到小组件下次刷新时刻`() {
+        val day = DayOfWeek.MONDAY
+        val resolver = TestSchedule.resolver(TestSchedule.session("a", theory, day, 1, 2, WeekSet.of(1)))
+        val end = at(1, day, 10, 10)
+        for (allowed in listOf(true, false)) {
+            val ongoing = ReminderPlanner.window(resolver, at(1, day, 9, 0), allowed)
+            assertEquals(end, ongoing.currentEnd)
+            assertNull(ongoing.nextStart)
+            assertNull(ReminderPlanner.window(resolver, end, allowed).currentEnd)
+        }
+    }
+
+    @Test
+    fun `重叠课程按下课先后刷新且通知关闭时仍计算下次开课`() {
+        val day = DayOfWeek.MONDAY
+        val resolver = TestSchedule.resolver(
+            TestSchedule.session("a", theory, day, 1, 3),
+            TestSchedule.session("b", drawing, day, 2, 2),
+            TestSchedule.session("c", thermo, day, 5, 6),
+        )
+        val during = ReminderPlanner.window(resolver, at(1, day, 9, 45), notificationsAllowed = false)
+        assertEquals(at(1, day, 10, 10), during.currentEnd)
+        assertEquals(at(1, day, 14, 30), during.nextStart)
+        assertNull(during.next)
+        assertNull(during.active)
+        assertEquals(at(1, day, 11, 15), ReminderPlanner.window(resolver, at(1, day, 10, 10)).currentEnd)
+    }
+
+    @Test
+    fun `同课连排只在实际重合的周次省去第二次提醒`() {
+        val day = DayOfWeek.MONDAY
+        val first = TestSchedule.session("first", theory, day, 1, 1, WeekSet.range(1, 2))
+        val second = TestSchedule.session("second", theory, day, 2, 2, WeekSet.range(2, 3))
+        val resolver = TestSchedule.resolver(first, second)
+        fun targets(week: Int) = ReminderPlanner.plan(resolver, at(week, day, 0, 0), 1).map { it.target.session.id }
+        assertEquals(listOf("first"), targets(1))
+        assertEquals(listOf("first"), targets(2))
+        assertEquals(listOf("second"), targets(3))
+        assertNull(ReminderPlanner.activeReminderAt(resolver, at(2, day, 9, 12)))
+        assertNull(ReminderPlanner.nextWakeUp(resolver, at(2, day, 8, 40), 1))
+    }
+
+    @Test
+    fun `连排课教室与教师只有首尾空白差异时只提醒一次`() {
+        val day = DayOfWeek.MONDAY
+        val resolver = TestSchedule.resolver(
+            TestSchedule.session("first", theory, day, 1, 1, location = " A101　", teacher = null),
+            TestSchedule.session("second", theory, day, 2, 2, location = "A101", teacher = "　"),
+            TestSchedule.session("third", theory, day, 3, 3, location = "A101", teacher = "王老师"),
+        )
+        val plans = ReminderPlanner.plan(resolver, at(1, day, 0, 0), 1)
+        assertEquals(listOf("first", "third"), plans.map { it.target.session.id })
+    }
+
+    @Test
+    fun `同课中途换教室或隔午休仍分别提醒`() {
+        val day = DayOfWeek.MONDAY
+        val resolver = TestSchedule.resolver(
+            TestSchedule.session("first", theory, day, 3, 3, location = "实验室"),
+            TestSchedule.session("second", theory, day, 4, 4),
+            TestSchedule.session("third", theory, day, 5, 5),
+        )
+        assertEquals(3, ReminderPlanner.plan(resolver, at(1, day, 0, 0), 1).size)
+    }
+
     // Case A：前面没课，正常提前 30 分钟
 
     @Test

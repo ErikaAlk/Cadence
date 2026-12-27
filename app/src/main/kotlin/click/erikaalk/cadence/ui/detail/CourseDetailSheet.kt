@@ -12,6 +12,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -31,8 +32,10 @@ import click.erikaalk.cadence.domain.OverrideField
 import click.erikaalk.cadence.domain.WeekSetText
 import click.erikaalk.cadence.graph
 import click.erikaalk.cadence.model.Course
+import click.erikaalk.cadence.model.DayAdjustment
 import click.erikaalk.cadence.model.EffectiveSession
 import click.erikaalk.cadence.model.Schedule
+import click.erikaalk.cadence.ui.Format
 import click.erikaalk.coloroskit.components.CoAlertDialog
 import click.erikaalk.coloroskit.components.CoBarAction
 import click.erikaalk.coloroskit.components.CoBottomSheet
@@ -60,27 +63,35 @@ private val DAY_NAMES = listOf("周一", "周二", "周三", "周四", "周五",
 fun CourseDetailSheet(
     session: EffectiveSession,
     schedule: Schedule,
+    adjustments: List<DayAdjustment>,
     onDismiss: () -> Unit,
 ) {
     val graph = LocalContext.current.graph
     val colors = cadenceColors
 
-    var editing by remember { mutableStateOf<EditTarget?>(null) }
-    var confirmDelete by remember { mutableStateOf(false) }
-
     val course = session.course
+    var editing by rememberSaveable(session.id, session.session.sourceSessionId, course.id, course.sourceId, course.sourceCourseId) {
+        mutableStateOf<EditTarget?>(null)
+    }
+    val arrangements = remember(schedule, course.id, course.isManual) {
+        if (course.isManual) schedule.sessions.mapNotNull { it.session.takeIf { row -> row.courseId == course.id } }
+        else emptyList()
+    }
+    var confirmDelete by remember(course, arrangements) { mutableStateOf(false) }
     val periods = schedule.periodsFor(session)
     val start = periods.startOf(session.startPeriod)
     val end = periods.endOf(session.endPeriod)
     // 教务改了这节课覆盖过的项：覆盖那一行写出教务现在的值（异常状态，只在出现时写）
     val conflicts = remember(session) { OverrideConflicts.pending(listOf(session)).associateBy { it.field } }
-    fun remoteChanged(field: OverrideField) = conflicts[field]?.let { "教务已改为 " + it.remote }
+    fun remoteChanged(field: OverrideField) = conflicts[field]?.let {
+        if (course.isManual) "原值已改为 " + it.remote else "教务已改为 " + it.remote
+    }
 
     CoBottomSheet(onDismissRequest = onDismiss, grouped = true) {
         val close = LocalCoBottomSheetClose.current
         CoPanelTitleBar(course.shownName, dismiss = CoBarAction("关闭", onClick = close, text = "关闭"))
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = CadencePadding.listBottom)) {
-            // 改过显示名的话，教务上的原名还得看得到，不然对不上号
+            // 修改显示名后仍保留原名供核对。
             if (course.displayName != null && course.displayName != course.officialName) {
                 CadenceText(
                     course.officialName,
@@ -91,14 +102,21 @@ fun CourseDetailSheet(
                 )
             }
 
-            CardGroup(footer = "这节课有本地覆盖，教务同步不会把它改回去".takeIf { session.isOverridden }) {
+            CardGroup(footer = "这节课有本地覆盖，教务同步不会把它改回去".takeIf { session.isOverridden && !course.isManual }) {
                 fun value(title: String, text: String) = row { p ->
                     CoListItem(title, p, trailing = CoTrailing.Status(text, arrow = false))
                 }
-                val day = DAY_NAMES[session.dayOfWeek.value - 1]
-                value("时间", if (start != null && end != null) "$day ${start.format(TIME)}-${end.format(TIME)}" else day)
+                val original = adjustments.firstOrNull()?.classesOf
+                for (adjustment in adjustments) {
+                    val date = adjustment.date
+                    value(if (original == null) "当天停课" else "本次上课", Format.date(date) + " " + DAY_NAMES[date.dayOfWeek.value - 1])
+                }
+                if (original != null) value("原定日期", Format.date(original) + " " + DAY_NAMES[original.dayOfWeek.value - 1])
+                val regular = adjustments.isNotEmpty() && (original == null || adjustments.size > 1)
+                val day = DAY_NAMES[(adjustments.singleOrNull()?.date?.dayOfWeek ?: session.dayOfWeek).value - 1]
+                value(if (regular) "常规时间" else "时间", if (start != null && end != null) "$day ${start.format(TIME)}-${end.format(TIME)}" else day)
                 value("节次", "第 ${session.startPeriod}-${session.endPeriod} 节")
-                value("周次", WeekSetText.describe(session.weeks))
+                value(if (adjustments.isEmpty()) "周次" else "常规周次", WeekSetText.describe(session.weeks))
                 value("教室", session.location.orEmpty().ifBlank { "未填" })
                 value("教师", session.teacher.orEmpty().ifBlank { "未填" })
             }
@@ -108,7 +126,9 @@ fun CourseDetailSheet(
                     CoListItem(
                         "显示名称",
                         p,
-                        trailing = CoTrailing.Status(course.displayName.orEmpty().ifBlank { "跟随教务" }),
+                        trailing = CoTrailing.Status(course.displayName.orEmpty().ifBlank {
+                            if (course.isManual) "使用原名" else "跟随教务"
+                        }),
                         onClick = { editing = EditTarget.DisplayName },
                     )
                 }
@@ -140,12 +160,16 @@ fun CourseDetailSheet(
                         p,
                         // 效果写全：不只是网格，小组件和提醒也一起没了
                         summary = "课表、小组件和提醒里都不再出现",
-                        trailing = CoTrailing.Switch(course.hidden) { hide -> graph.setCourseHidden(course.id, hide) },
+                        trailing = CoTrailing.Switch(course.hidden) { hide -> graph.setCourseHidden(course, hide) },
                     )
                 }
             }
 
-            CardGroup(title = "本地覆盖", footer = "只改这台手机上显示和提醒用的值，教务的原始数据不变") {
+            CardGroup(
+                title = "本地覆盖",
+                footer = if (course.isManual) "清除覆盖后，恢复添加课程时填写的教室和教师"
+                    else "只改这台手机上显示和提醒用的值，教务的原始数据不变",
+            ) {
                 row { p ->
                     CoListItem(
                         "教室",
@@ -170,7 +194,7 @@ fun CourseDetailSheet(
             if (removable) {
                 Spacer(Modifier.height(CoTokens.List.groupTop))
                 CoCardGroup {
-                    if (session.isOverridden) dangerItem("清除本地覆盖") { graph.clearOverride(session.id) }
+                    if (session.isOverridden) dangerItem("清除本地覆盖") { graph.clearOverride(session) }
                     if (course.isManual) dangerItem("删除这门课") { confirmDelete = true }
                 }
             }
@@ -186,7 +210,7 @@ fun CourseDetailSheet(
         ) {
             ColorSwatches(
                 selected = course.colorIndex,
-                onPick = { index -> graph.scope.launch { graph.repository.setColor(course.id, index) } },
+                onPick = { index -> graph.scope.launch { graph.repository.setColor(course, index) } },
                 modifier = Modifier.padding(horizontal = CoTokens.Dialog.paddingH),
             )
         }
@@ -194,16 +218,17 @@ fun CourseDetailSheet(
         else -> TextSheet(
             title = target.title,
             initial = target.initial(course, session),
-            label = target.label,
+            label = if (course.isManual) target.manualLabel else target.label,
+            footer = target.originalValue(session),
             onDismiss = { editing = null },
             onSave = { value ->
                 when (target) {
-                    EditTarget.DisplayName -> graph.setCourseDisplayName(course.id, value)
-                    EditTarget.Note -> graph.scope.launch { graph.repository.setNote(course.id, value) }
-                    EditTarget.OverrideLocation -> graph.setOverride(session.id) { current ->
+                    EditTarget.DisplayName -> graph.setCourseDisplayName(course, value)
+                    EditTarget.Note -> graph.scope.launch { graph.repository.setNote(course, value) }
+                    EditTarget.OverrideLocation -> graph.setOverride(session) { current ->
                         current.copy(location = value.takeIf { it.isNotBlank() })
                     }
-                    EditTarget.OverrideTeacher -> graph.setOverride(session.id) { current ->
+                    EditTarget.OverrideTeacher -> graph.setOverride(session) { current ->
                         current.copy(teacher = value.takeIf { it.isNotBlank() })
                     }
                     EditTarget.Color -> Unit
@@ -223,8 +248,7 @@ fun CourseDetailSheet(
                 CoDialogButton("删除", CoDialogButtonRole.Danger) {
                     // 面板马上就关，它的作用域一取消，删到一半或者后处理没跑完。所以放在 App 级的作用域里
                     graph.scope.launch {
-                        graph.repository.deleteCourse(course.id)
-                        graph.postCommit.onScheduleChanged()
+                        if (graph.repository.deleteManualCourse(course, arrangements)) graph.postCommit.onScheduleChanged()
                     }
                     onDismiss()
                 },
@@ -233,12 +257,12 @@ fun CourseDetailSheet(
     }
 }
 
-private enum class EditTarget(val title: String, val label: String) {
-    DisplayName("显示名称", "留空则跟随教务"),
+private enum class EditTarget(val title: String, val label: String, val manualLabel: String = label) {
+    DisplayName("显示名称", "留空则跟随教务", "留空则使用原名"),
     Note("备注", "备注"),
     Color("颜色", ""),
-    OverrideLocation("覆盖教室", "留空则用教务的教室"),
-    OverrideTeacher("覆盖教师", "留空则用教务的教师"),
+    OverrideLocation("覆盖教室", "留空则用教务的教室", "留空则使用原教室"),
+    OverrideTeacher("覆盖教师", "留空则用教务的教师", "留空则使用原教师"),
     ;
 
     fun initial(course: Course, session: EffectiveSession): String = when (this) {
@@ -247,5 +271,15 @@ private enum class EditTarget(val title: String, val label: String) {
         OverrideLocation -> session.override?.location.orEmpty()
         OverrideTeacher -> session.override?.teacher.orEmpty()
         Color -> ""
+    }
+
+    fun originalValue(session: EffectiveSession): String? {
+        val value = when (this) {
+            OverrideLocation -> session.session.location
+            OverrideTeacher -> session.session.teacher
+            else -> return null
+        }
+        val source = if (session.course.isManual) "原始记录" else "教务记录"
+        return "$source　${value?.takeIf { it.isNotBlank() } ?: "未填写"}"
     }
 }

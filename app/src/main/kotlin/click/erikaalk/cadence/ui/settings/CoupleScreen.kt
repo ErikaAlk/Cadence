@@ -35,7 +35,7 @@ import click.erikaalk.cadence.designsystem.component.CourseColorDot
 import click.erikaalk.cadence.designsystem.component.actionItem
 import click.erikaalk.cadence.designsystem.component.dangerItem
 import click.erikaalk.cadence.graph
-import click.erikaalk.cadence.ui.Format
+import click.erikaalk.cadence.ui.rememberTimeAgo
 import click.erikaalk.cadence.ui.LocalSnackBar
 import click.erikaalk.coloroskit.components.CoAlertDialog
 import click.erikaalk.coloroskit.components.CoCardGroup
@@ -47,13 +47,14 @@ import click.erikaalk.coloroskit.components.CoStepper
 import click.erikaalk.coloroskit.components.CoTrailing
 import click.erikaalk.coloroskit.tokens.CoTokens
 import java.time.Instant
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 /** 叠加颜色的三个槽。 */
 private enum class CoupleColor(val label: String) { Mine("我的课"), Theirs("TA 的课"), Shared("一起上课") }
 
-private const val MAX_WEEK_OFFSET = 20
+private enum class Transfer { Upload, Download, Import }
 
 /**
  * 情侣课表（二级页）。
@@ -75,39 +76,41 @@ fun CoupleScreen(onBack: () -> Unit) {
     val couple = settings.couple
 
     var showConnect by remember { mutableStateOf(false) }
-    var busy by remember { mutableStateOf(false) }
+    var transfer by remember { mutableStateOf<Transfer?>(null) }
+    val busy = transfer != null
     var confirmDisconnect by remember { mutableStateOf(false) }
     var confirmForget by remember { mutableStateOf(false) }
     var confirmImport by remember { mutableStateOf(false) }
     var picking by remember { mutableStateOf<CoupleColor?>(null) }
 
-    fun run(block: suspend () -> String?, success: String) {
-        if (busy) return
-        busy = true
+    fun run(action: Transfer, block: suspend () -> String?, success: String) {
+        if (transfer != null) return
+        transfer = action
         scope.launch {
             val failure = block()
-            busy = false
+            transfer = null
             snackBar.show(failure ?: success)
         }
     }
 
-    val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+    // 文件选择器按通用 JSON 类型追加扩展名，交换文件需要保留 .mikcb。
+    val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/vnd.mikcb+json")) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
+        val openedAt = graph.sync.restoreRevision
+        if (graph.sync.awaitingSchedule) snackBar.show("正在同步教务课表，保存后自动导出文件")
         val app = context.applicationContext
         graph.scope.launch(Dispatchers.Main.immediate) {
-            val ok = runCatching {
-                app.contentResolver.exportDocument(uri) {
-                    graph.couple.exportForPartner(graph.repository.currentSchedule())
-                }
-            }.isSuccess
-            snackBar.show(if (ok) "已导出，把文件发给 TA 导入" else "导出失败，请稍后重试")
+            val failure = runCatching {
+                app.contentResolver.exportDocument(uri, graph.sync, openedAt, graph.couple::exportForPartner)
+            }.getOrDefault("导出失败，请稍后重试")
+            snackBar.show(failure ?: "已导出，把文件发给 TA 导入")
         }
     }
 
     // .mikcb 没有注册过 MIME，限定类型会让文件在选择器里变灰选不中
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
-        run({
+        run(Transfer.Import, {
             graph.couple.importFromFile { context.contentResolver.readDocument(uri) { it.readPartnerText() } }
         }, "已导入 TA 的课表")
     }
@@ -137,7 +140,7 @@ fun CoupleScreen(onBack: () -> Unit) {
                             "上次更新",
                             p,
                             trailing = CoTrailing.Status(
-                                couple.updatedAt.takeIf { it > 0 }?.let { Format.ago(Instant.ofEpochMilli(it)) } ?: "未知",
+                                couple.updatedAt.takeIf { it > 0 }?.let { rememberTimeAgo(Instant.ofEpochMilli(it)) } ?: "未知",
                                 arrow = false,
                             ),
                         )
@@ -179,11 +182,12 @@ fun CoupleScreen(onBack: () -> Unit) {
                 }
                 Spacer(Modifier.height(CoTokens.List.groupTop))
                 CoCardGroup {
-                    actionItem(if (busy) "正在同步…" else "拉取 TA 的课表", enabled = !busy) {
-                        run({ graph.couple.pull() }, "已拉取 TA 的课表")
+                    actionItem(if (transfer == Transfer.Download) "正在拉取 TA 的课表…" else "拉取 TA 的课表", enabled = !busy) {
+                        run(Transfer.Download, { graph.couple.pull() }, "已拉取 TA 的课表")
                     }
-                    actionItem("上传我的课表", enabled = !busy) {
-                        run({ graph.couple.push(graph.repository.currentSchedule()) }, "已上传")
+                    actionItem(if (transfer == Transfer.Upload) "正在上传我的课表…" else "上传我的课表", enabled = !busy) {
+                        val revision = graph.sync.restoreRevision
+                        run(Transfer.Upload, { graph.sync.uploadTo(graph.couple, revision) }, "已上传")
                     }
                 }
             }
@@ -191,7 +195,8 @@ fun CoupleScreen(onBack: () -> Unit) {
             CardGroup(title = "课表文件") {
                 row { p -> CoListItem("导出我的课表给 TA", p, onClick = { exportLauncher.launch("cadence-课表.mikcb") }) }
                 row { p ->
-                    CoListItem("导入 TA 的课表", p, enabled = !busy, onClick = {
+                    val label = if (transfer == Transfer.Import) "正在导入 TA 的课表…" else "导入 TA 的课表"
+                    CoListItem(label, p, enabled = !busy, onClick = {
                         if (bound == null) importLauncher.launch(arrayOf("*/*")) else confirmImport = true
                     })
                 }
@@ -207,7 +212,7 @@ fun CoupleScreen(onBack: () -> Unit) {
                                 val offset = couple.weekOffset
                                 if (offset != 0) {
                                     CadenceText(
-                                        if (offset > 0) "TA 的课往后挪 $offset 周" else "TA 的课往前挪 ${-offset} 周",
+                                        if (offset > 0) "TA 的课提前 $offset 周显示" else "TA 的课推迟 ${-offset} 周显示",
                                         style = CadenceType.secondary,
                                         color = colors.textSecondary,
                                     )
@@ -216,8 +221,8 @@ fun CoupleScreen(onBack: () -> Unit) {
                             CoStepper(
                                 couple.weekOffset,
                                 { scope.launch { graph.settings.setCoupleWeekOffset(it) } },
-                                min = -MAX_WEEK_OFFSET,
-                                max = MAX_WEEK_OFFSET,
+                                min = CoupleSettings.WEEK_OFFSETS.first,
+                                max = CoupleSettings.WEEK_OFFSETS.last,
                             )
                         }
                     }
@@ -252,12 +257,17 @@ fun CoupleScreen(onBack: () -> Unit) {
 
     if (showConnect) {
         CoupleConnectSheet(
+            initial = couple,
             onDismiss = { showConnect = false },
             // 连上先跑一次，不然要等到下次打开 App 才有 TA 的课表
             onConnected = {
-                run({
-                    val upload = graph.couple.push(graph.repository.currentSchedule())
-                    val download = graph.couple.pull()
+                val revision = graph.sync.restoreRevision
+                val connection = graph.couple.connectionRevision
+                val partnerAtConnect = graph.couple.partnerRevision
+                run(Transfer.Upload, {
+                    val upload = graph.sync.uploadTo(graph.couple, revision, connection)
+                    transfer = Transfer.Download
+                    val download = graph.couple.pull(partnerAtConnect)
                     when {
                         upload != null && download != null -> "已连接，上传和拉取均失败，请分别重试"
                         upload != null -> "已拉取 TA 的课表，我的课表未上传。$upload"
@@ -307,7 +317,7 @@ fun CoupleScreen(onBack: () -> Unit) {
             buttons = listOf(
                 CoDialogButton("取消") {},
                 CoDialogButton("断开", CoDialogButtonRole.Danger) {
-                    scope.launch {
+                    scope.launch(start = CoroutineStart.UNDISPATCHED) {
                         graph.couple.disconnect()
                         snackBar.show("已断开坚果云")
                     }

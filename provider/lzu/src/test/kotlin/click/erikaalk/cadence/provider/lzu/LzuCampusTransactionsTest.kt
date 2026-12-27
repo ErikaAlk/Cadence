@@ -7,6 +7,39 @@ import org.junit.Test
 import kotlin.test.*
 
 class LzuCampusTransactionsTest {
+    @Test fun `学校拒绝的新旧票据分别失效且退出后不能重新写入`() {
+        val cache = LzuCampusCard.CardCache()
+        val source = ProviderSession(emptyMap())
+        fun ticket(token: String) = assertIs<ProviderResult.Success<LzuCampusCard.CardSession>>(
+            LzuCampusCard.parseCardSession(
+                MobileBody.decode("""{"code":1,"accNum":"001","token":"$token"}"""), source, cache.generation,
+            ),
+        ).value
+        val old = ticket("first")
+        val renewed = ticket("second")
+        assertTrue(cache.store(old))
+        cache.reject(old)
+        assertNull(cache.current(source))
+        assertTrue(cache.store(renewed))
+        cache.reject(old)
+        assertSame(renewed, cache.current(source))
+        cache.reject(renewed)
+        assertNull(cache.current(source))
+        val pending = ticket("third")
+        cache.clear()
+        assertFalse(cache.store(pending))
+        assertNull(cache.current(source))
+    }
+
+    @Test fun `校园卡请求有总时限且创建订单不自动重试`() {
+        val card = LzuCampusCard(LzuMobile())
+        for (client in listOf(card.client, card.paymentClient)) {
+            assertEquals(35_000, client.callTimeoutMillis)
+            assertFalse(client.followRedirects)
+        }
+        assertFalse(card.paymentClient.retryOnConnectionFailure)
+    }
+
     @Test fun `充值预检失败不记录请求且限额内的订单仅记录一次`() {
         val options = CampusRechargeOptions(true, "", listOf(CampusRechargeWallet("1:2", "钱包", 1000)),
             listOf(CampusRechargeChannel("3:", "渠道")), "account")

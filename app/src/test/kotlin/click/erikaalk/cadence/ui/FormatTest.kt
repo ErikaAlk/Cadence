@@ -53,6 +53,8 @@ class FormatTest {
     @Test
     fun `过去的时间按远近换写法`() {
         assertEquals("刚刚", Format.ago(now.minusSeconds(30), now, zone))
+        assertEquals("9月25日 14:35", Format.ago(at(2026, 9, 25, 14, 35), now, zone))
+        assertEquals("2027年1月2日 08:05", Format.ago(at(2027, 1, 2, 8, 5), now, zone))
         assertEquals("1 分钟前", Format.ago(at(2026, 9, 25, 14, 29), now, zone))
         assertEquals("5 分钟前", Format.ago(at(2026, 9, 25, 14, 25), now, zone))
         assertEquals("3 小时前", Format.ago(at(2026, 9, 25, 11, 0), now, zone))

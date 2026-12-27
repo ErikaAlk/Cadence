@@ -56,15 +56,9 @@ data class CadenceColors(
     fun onCourseColor(index: Int): Color = Color(ColorContrast.onColorFor(rawCourseColor(index)))
 
     /** 颜色的名字。读屏和颜色选择器要用，不能只靠色块本身表达选了哪一个。 */
-    fun courseName(index: Int): String {
-        val names = CadencePalette.COURSE_NAMES
-        return names[((index % names.size) + names.size) % names.size]
-    }
+    fun courseName(index: Int): String = CadencePalette.COURSE_NAMES[swatchIndex(index)]
 
-    private fun rawCourseColor(index: Int): Int {
-        val size = coursePalette.size
-        return coursePalette[((index % size) + size) % size]
-    }
+    private fun rawCourseColor(index: Int): Int = coursePalette[swatchIndex(index)]
 
     /**
      * 非本周课程的底色。**不是实心块**——只留一层极淡的课程色。
@@ -78,6 +72,7 @@ data class CadenceColors(
     fun dimmedCourseStroke(index: Int): Color = courseColor(index).copy(alpha = DIM_STROKE_ALPHA)
 
     val paletteSize: Int get() = coursePalette.size
+    internal fun swatchIndex(index: Int): Int = index.mod(paletteSize)
 
     companion object {
         const val DIM_FILL_ALPHA = 0.12f

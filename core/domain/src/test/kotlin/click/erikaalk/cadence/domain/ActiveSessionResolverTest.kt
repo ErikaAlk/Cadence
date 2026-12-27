@@ -1,5 +1,6 @@
 package click.erikaalk.cadence.domain
 
+import click.erikaalk.cadence.model.PeriodDefinition
 import click.erikaalk.cadence.model.WeekSet
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -21,6 +22,18 @@ class ActiveSessionResolverTest {
 
     private val math = TestSchedule.course("math", "高等数学")
     private val physics = TestSchedule.course("phys", "大学物理")
+
+    @Test
+    fun `作息结束时间无效时最后一分钟的课程结束在次日零点`() {
+        val session = TestSchedule.session("late", math, DayOfWeek.MONDAY, 1, 1, WeekSet.of(1))
+        val periods = TestSchedule.periods.copy(
+            periods = listOf(PeriodDefinition(1, LocalTime.of(23, 59), LocalTime.MIDNIGHT)),
+        )
+        val resolver = ActiveSessionResolver(TestSchedule.schedule(session).copy(defaultPeriods = periods))
+        val lesson = resolver.classesOn(TestSchedule.semesterStart).single()
+        assertEquals(TestSchedule.semesterStart.plusDays(1).atStartOfDay(), lesson.end)
+        assertTrue(resolver.isInClass(lesson.start))
+    }
 
     // ── 教学周 ──────────────────────────────────────────────
 
@@ -190,6 +203,9 @@ class ActiveSessionResolverTest {
         val hidden = TestSchedule.course("h", "被隐藏的课", hidden = true)
         val s = TestSchedule.session("s1", hidden, DayOfWeek.MONDAY, 1, 2)
         val r = TestSchedule.resolver(s)
+        assertTrue(r.allCoursesHidden)
+        assertFalse(TestSchedule.resolver().allCoursesHidden)
+        assertFalse(TestSchedule.resolver(s, TestSchedule.session("s2", math, DayOfWeek.TUESDAY, 1, 2)).allCoursesHidden)
         assertTrue(r.classesOn(TestSchedule.dateOf(1, DayOfWeek.MONDAY)).isEmpty())
         assertTrue(r.weekGrid(1).isEmpty())
         assertNull(r.nextClass(at(1, DayOfWeek.MONDAY, 0, 0)))

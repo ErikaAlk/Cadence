@@ -3,8 +3,11 @@ package click.erikaalk.cadence.ui.settings
 import android.content.ContentResolver
 import android.net.Uri
 import click.erikaalk.cadence.data.ScheduleBackup
+import click.erikaalk.cadence.data.SyncCoordinator
+import click.erikaalk.cadence.model.Schedule
 import java.io.File
 import java.io.InputStreamReader
+import java.io.OutputStream
 import java.io.Reader
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runInterruptible
@@ -36,9 +39,24 @@ internal suspend fun <T> ContentResolver.readDocument(uri: Uri, read: (Reader) -
             .let { InputStreamReader(it, Charsets.UTF_8.newDecoder()) }.buffered().use(read)
     }
 
-internal suspend fun ContentResolver.exportDocument(uri: Uri, content: suspend () -> String) =
-    withContext(Dispatchers.IO) {
-        val text = content()
-        checkNotNull(openOutputStream(uri, "wt")) { "无法写入文件" }
-            .bufferedWriter().use { it.write(text) }
+private const val EXPORT_CANCELLED = "课表已从备份恢复，请重新导出"
+
+internal suspend fun ContentResolver.exportDocument(
+    uri: Uri,
+    sync: SyncCoordinator,
+    openedAt: Long,
+    content: suspend (Schedule) -> String,
+): String? = withContext(Dispatchers.IO) {
+    val schedule = sync.scheduleForSharing(openedAt) ?: return@withContext EXPORT_CANCELLED
+    val text = content(schedule)
+    if (sync.restoreRevision != openedAt) return@withContext EXPORT_CANCELLED
+    checkNotNull(openOutputStream(uri, "wt")) { "无法写入文件" }.writeSchedule(sync, openedAt, text)
+}
+
+internal fun OutputStream.writeSchedule(sync: SyncCoordinator, openedAt: Long, text: String): String? =
+    bufferedWriter().use {
+        // 打开网盘文件可能需要等待，此时备份恢复也可能已完成。
+        if (sync.restoreRevision != openedAt) return@use EXPORT_CANCELLED
+        it.write(text)
+        null
     }

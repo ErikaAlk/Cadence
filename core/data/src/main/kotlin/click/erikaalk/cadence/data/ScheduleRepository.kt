@@ -22,9 +22,17 @@ import click.erikaalk.cadence.model.Schedule
 import click.erikaalk.cadence.model.ScheduleSource
 import click.erikaalk.cadence.model.Semester
 import click.erikaalk.cadence.model.SessionOverride
+import click.erikaalk.cadence.model.AuthState
 import click.erikaalk.cadence.model.SourceType
 import click.erikaalk.cadence.model.WeekSet
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.map
 import java.time.Instant
@@ -43,6 +51,20 @@ class ScheduleRepository(
     private val adjustments: List<DayAdjustment> = emptyList(),
 ) {
 
+    private class RestoreState(val revision: Long) {
+        val changed = CompletableDeferred<Unit>()
+    }
+    @Volatile private var restoreState = RestoreState(0)
+    internal val restoreRevision get() = restoreState.revision
+    internal fun restoreSignal(expected: Long): Deferred<Unit>? =
+        restoreState.takeIf { it.revision == expected }?.changed
+
+    internal fun markRestored() {
+        val previous = restoreState
+        restoreState = RestoreState(previous.revision + 1)
+        previous.changed.complete(Unit)
+    }
+
     // 一次提交可能同时修改四张表。每次从同一个事务读取，避免拼出新旧混合的课表。
     private val schedules = db.invalidationTracker
         .createFlow("course", "session", "session_override", "semester")
@@ -55,12 +77,16 @@ class ScheduleRepository(
     fun observeResolver(): Flow<ActiveSessionResolver> = resolvers
 
     suspend fun currentSchedule(): Schedule = db.withTransaction {
-        buildSchedule(
-            db.courses().getAll().map { it.toModel() },
-            db.sessions().getAll().map { it.toModel() },
-            db.overrides().getAll().map { it.toModel() },
-            db.semesters().activeNow()?.toModel(),
-        )
+        val semester = db.semesters().activeNow()?.toModel()
+        val rows = db.sessions().getAll()
+        if (rows.isEmpty()) return@withTransaction Schedule(semester, emptyList(), defaultPeriods, periodsBySource, adjustments)
+        val courses = db.courses().getAll().associateBy({ it.id }, { it.toModel() })
+        val overrides = db.overrides().getAll().associateBy({ it.sessionId }, { it.toModel() })
+        val effective = rows.mapNotNull { row ->
+            val course = courses[row.courseId] ?: return@mapNotNull null
+            EffectiveSession(row.toModel(), course, overrides[row.id])
+        }
+        Schedule(semester, effective, defaultPeriods, periodsBySource, adjustments)
     }
 
     suspend fun currentResolver(): ActiveSessionResolver = ActiveSessionResolver(currentSchedule())
@@ -69,27 +95,19 @@ class ScheduleRepository(
     fun calendarResolver(semester: Semester?) =
         ActiveSessionResolver(Schedule(semester, emptyList(), defaultPeriods, periodsBySource, adjustments))
 
-    private fun buildSchedule(
-        courses: List<Course>,
-        sessions: List<CourseSession>,
-        overrides: List<SessionOverride>,
-        semester: Semester?,
-    ): Schedule {
-        val courseById = courses.associateBy { it.id }
-        val overrideById = overrides.associateBy { it.sessionId }
-        val effective = sessions.mapNotNull { s ->
-            val course = courseById[s.courseId] ?: return@mapNotNull null
-            EffectiveSession(s, course, overrideById[s.id])
-        }
-        return Schedule(semester, effective, defaultPeriods, periodsBySource, adjustments)
-    }
-
     // ── 课程与排课 ──────────────────────────────────────────
 
-    suspend fun coursesWithSessions(): List<CourseWithSessions> = db.withTransaction {
-        val sessions = db.sessions().getAll().map { it.toModel() }.groupBy { it.courseId }
-        db.courses().getAll().map { it.toModel() }
-            .map { CourseWithSessions(it, sessions[it.id].orEmpty()) }
+    suspend fun coursesWithSessions(sourceId: String? = null): List<CourseWithSessions> = db.withTransaction {
+        coursesWithSessionsInTransaction(sourceId)
+    }
+
+    internal suspend fun coursesWithSessionsInTransaction(sourceId: String?): List<CourseWithSessions> {
+        check(db.inTransaction()) { "课程与排课必须在同一事务中读取" }
+        val courses = if (sourceId == null) db.courses().getAll() else db.courses().bySource(sourceId)
+        if (courses.isEmpty()) return emptyList()
+        val rows = if (sourceId == null) db.sessions().getAll() else db.sessions().bySource(sourceId)
+        val sessions = rows.groupBy({ it.courseId }, { it.toModel() })
+        return courses.map { CourseWithSessions(it.toModel(), sessions[it.id].orEmpty()) }
     }
 
     private val sources =
@@ -99,64 +117,99 @@ class ScheduleRepository(
 
     suspend fun currentSources(): List<ScheduleSource> = db.sources().getAll().map { it.toModel() }
 
+    suspend fun connectedSchools(): List<ScheduleSource> =
+        db.sources().byTypeAndAuth(SourceType.SCHOOL.name, AuthState.CONNECTED.name).map { it.toModel() }
+
+    suspend fun sourceIds(): Set<String> = db.sources().ids().toSet()
+
     suspend fun source(id: String): ScheduleSource? = db.sources().byId(id)?.toModel()
 
     suspend fun upsertSource(source: ScheduleSource) = db.sources().upsert(source.toEntity())
 
-    suspend fun setAuthState(sourceId: String, state: click.erikaalk.cadence.model.AuthState) =
+    /** 仅用于用户主动登录。自动续期保留上次同步时间。 */
+    suspend fun recordLogin(sourceId: String) =
+        db.sources().recordLogin(sourceId, AuthState.CONNECTED.name)
+
+    suspend fun setAuthState(sourceId: String, state: AuthState) =
         db.sources().updateAuthState(sourceId, state.name)
+
+    fun saveSyncPreference(scope: CoroutineScope, sourceId: String, enabled: Boolean) =
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            withContext(NonCancellable) { setSyncEnabled(sourceId, enabled) }
+        }
 
     suspend fun setSyncEnabled(sourceId: String, enabled: Boolean) =
         db.sources().updateSyncEnabled(sourceId, enabled)
 
-    suspend fun ensureSource(source: ScheduleSource) = db.withTransaction {
-        if (db.sources().byId(source.id) == null) db.sources().upsert(source.toEntity())
+    suspend fun ensureSources(sources: List<ScheduleSource>) {
+        if (sources.isNotEmpty()) db.sources().insertMissing(sources.map { it.toEntity() })
     }
 
     // ── 用户自己改的东西（user-owned，同步永不覆盖）──────────
 
-    suspend fun setDisplayName(courseId: String, displayName: String?) =
-        updateCourse(courseId) { it.copy(displayName = displayName?.takeIf { n -> n.isNotBlank() }) }
+    suspend fun setDisplayName(shown: Course, displayName: String?) =
+        updateCourse(shown) { it.copy(displayName = displayName?.takeIf { n -> n.isNotBlank() }) }
 
-    suspend fun setColor(courseId: String, colorIndex: Int) =
-        updateCourse(courseId) { it.copy(colorIndex = colorIndex) }
+    suspend fun setColor(shown: Course, colorIndex: Int) =
+        updateCourse(shown) { it.copy(colorIndex = colorIndex) }
 
-    suspend fun setNote(courseId: String, note: String?) =
-        updateCourse(courseId) { it.copy(note = note?.takeIf { n -> n.isNotBlank() }) }
+    suspend fun setNote(shown: Course, note: String?) =
+        updateCourse(shown) { it.copy(note = note?.takeIf { n -> n.isNotBlank() }) }
 
-    suspend fun setHidden(courseId: String, hidden: Boolean) =
-        updateCourse(courseId) { it.copy(hidden = hidden) }
+    suspend fun setHidden(shown: Course, hidden: Boolean) =
+        updateCourse(shown) { it.copy(hidden = hidden) }
 
-    private suspend fun updateCourse(courseId: String, transform: (Course) -> Course) = db.withTransaction {
-        val current = db.courses().byId(courseId)?.toModel() ?: return@withTransaction
-        val updated = transform(current).copy(updatedAt = Instant.now())
-        db.courses().update(updated.toEntity())
+    private suspend fun currentCourse(shown: Course) = db.courses().byId(shown.id)?.takeIf {
+        it.sourceId == shown.sourceId && it.sourceCourseId == shown.sourceCourseId
+    }
+
+    private suspend fun updateCourse(shown: Course, transform: (Course) -> Course) = db.withTransaction {
+        val current = currentCourse(shown)?.toModel() ?: return@withTransaction false
+        val updated = transform(current)
+        if (updated == current) return@withTransaction false
+        db.courses().update(updated.copy(updatedAt = Instant.now()).toEntity())
+        true
     }
 
     // ── 本地覆盖 ────────────────────────────────────────────
     // 课表显示的值变了，调用方要走后处理链（不变量 10）：提醒标题、小组件上都有教室。见 CadenceGraph。
 
     /**
-     * 存用户改过的覆盖。改了的那几项顺手记下教务现在的值（[OverrideConflicts.stamp]），
-     * 之后教务再改那一项才算冲突。这节课已经被同步删掉了就什么都不做。
+     * 保存覆盖时记录用户看到的教务值。排队期间的教务变更仍需确认。
      */
-    suspend fun setOverride(override: SessionOverride) = setOverride(override.sessionId) { override }
+    internal suspend fun setOverride(override: SessionOverride) = setOverride(override.sessionId, null) { override }
 
-    suspend fun setOverride(sessionId: String, edit: (SessionOverride) -> SessionOverride) = db.withTransaction {
-        val remote = db.sessions().byId(sessionId)?.toModel() ?: return@withTransaction
+    suspend fun setOverride(shown: EffectiveSession, edit: (SessionOverride) -> SessionOverride) =
+        setOverride(shown.id, shown, edit)
+
+    private suspend fun setOverride(
+        sessionId: String, shown: EffectiveSession?, edit: (SessionOverride) -> SessionOverride,
+    ) = db.withTransaction {
+        val remote = db.sessions().byId(sessionId)?.toModel() ?: return@withTransaction false
+        if (shown != null && (remote.courseId != shown.course.id ||
+                remote.sourceSessionId != shown.session.sourceSessionId || currentCourse(shown.course) == null)
+        ) return@withTransaction false
         val previous = db.overrides().bySession(sessionId)?.toModel()
         val override = edit(previous ?: SessionOverride(sessionId))
         require(override.sessionId == sessionId)
-        override.weeks?.lastWeek()?.let { growTotalWeeks(it) }
-        val stamped = OverrideConflicts.stamp(previous, override, remote)
+        val stamped = OverrideConflicts.stamp(previous, override, shown?.session ?: remote)
+        if (stamped == previous || previous == null && stamped.isEmpty) return@withTransaction false
         val periods = stamped.resolvePeriods(remote)
         require((periods.startPeriod ?: remote.startPeriod) in 1..(periods.endPeriod ?: remote.endPeriod)) {
             "结束节次不能早于开始节次"
         }
+        stamped.weeks?.lastWeek()?.let { growTotalWeeks(it) }
         writeOverride(stamped)
+        true
     }
 
-    suspend fun clearOverride(sessionId: String) = db.overrides().delete(sessionId)
+    suspend fun clearOverride(shown: EffectiveSession) = db.withTransaction {
+        val expected = shown.override ?: return@withTransaction false
+        if (db.overrides().bySession(shown.id)?.toModel() != expected) return@withTransaction false
+        if (db.sessions().byId(shown.id)?.toModel() != shown.session) return@withTransaction false
+        if (shown.session.courseId != shown.course.id || currentCourse(shown.course) == null) return@withTransaction false
+        db.overrides().delete(shown.id) > 0
+    }
 
     /**
      * 冲突里选“保留我的”：覆盖值不动，记下教务这一项现在的值，这条冲突就没了。课表显示的值不变，不用走后处理链。
@@ -175,11 +228,13 @@ class ScheduleRepository(
         conflict: OverrideConflict,
         decide: (SessionOverride, CourseSession) -> SessionOverride,
     ) = db.withTransaction {
-        val remote = db.sessions().byId(conflict.sessionId)?.toModel() ?: return@withTransaction
-        val current = db.overrides().bySession(remote.id)?.toModel() ?: return@withTransaction
-        val course = db.courses().byId(remote.courseId)?.toModel() ?: return@withTransaction
+        val remote = db.sessions().byId(conflict.sessionId)?.toModel() ?: return@withTransaction false
+        val current = db.overrides().bySession(remote.id)?.toModel() ?: return@withTransaction false
+        val course = db.courses().byId(remote.courseId)?.toModel() ?: return@withTransaction false
         val session = EffectiveSession(remote, course, current)
-        if (conflict in OverrideConflicts.pending(listOf(session))) writeOverride(decide(current, remote))
+        if (!OverrideConflicts.isPending(session, conflict)) return@withTransaction false
+        writeOverride(decide(current, remote))
+        true
     }
 
     private suspend fun writeOverride(override: SessionOverride) {
@@ -228,9 +283,9 @@ class ScheduleRepository(
         id
     }
 
-    /** 当前已经被占用的课程色，用来给新课程避开撞色。 */
-    private suspend fun usedColors(): Set<Int> =
-        db.courses().usedColorIndices().toSet()
+    /** 按界面实际显示的颜色去重，保留旧课表的原始编号。 */
+    internal suspend fun usedColors(): MutableSet<Int> =
+        db.courses().usedColorIndices().mapTo(mutableSetOf()) { it.mod(CoursePalette.SIZE) }
 
     // ── 别的应用加的活动（拾笺的讲座、晚自习） ─────────────────────
 
@@ -390,10 +445,16 @@ class ScheduleRepository(
         }
     }
 
-    suspend fun renameCourse(courseId: String, officialName: String) =
-        updateCourse(courseId) { it.copy(officialName = officialName) }
-
-    suspend fun deleteCourse(courseId: String) = db.courses().deleteByIds(listOf(courseId))
+    suspend fun deleteManualCourse(expected: Course, sessions: List<CourseSession>): Boolean = db.withTransaction {
+        // 修改时间只精确到毫秒，恢复备份也可能保留相同时间。
+        if (!expected.isManual || db.courses().byId(expected.id) != expected.toEntity()) return@withTransaction false
+        val current = db.sessions().byCourse(expected.id)
+        if (current.size != sessions.size) return@withTransaction false
+        val expectedRows = sessions.mapTo(hashSetOf()) { it.toEntity() }
+        if (!expectedRows.containsAll(current)) return@withTransaction false
+        db.courses().deleteByIds(listOf(expected.id))
+        true
+    }
 
     // ── 学期 ────────────────────────────────────────────────
 
@@ -401,15 +462,16 @@ class ScheduleRepository(
 
     suspend fun activeSemester(): Semester? = db.semesters().activeNow()?.toModel()
 
-    /** 首次启动或旧备份缺少学期时共用，已有的开学日期不变。 */
+    /** 启动时在同一事务中完成旧活动合并和学期初始化，返回是否合并了活动。 */
+    suspend fun initializeSchedule(): Boolean = db.withTransaction {
+        val merged = processLegacyEvents(LegacyAction.MERGE)
+        growTotalWeeks(0)
+        merged
+    }
+
+    /** 旧备份缺少学期时补足排课所需周数，已有的开学日期不变。 */
     suspend fun ensureSemester(minimumWeeks: Int = 0) = db.withTransaction<Unit> {
-        val current = activeSemester()
-        if (current == null) {
-            val monday = TeachingWeeks.mondayOf(LocalDate.now())
-            check(saveSemester(null, "当前学期", monday, maxOf(DEFAULT_TOTAL_WEEKS, minimumWeeks)))
-        } else if (current.totalWeeks < minimumWeeks) {
-            growTotalWeeks(minimumWeeks)
-        }
+        growTotalWeeks(minimumWeeks)
     }
 
     /** 面板打开期间可能发生同步。只把相对初始表单改过的字段写入最新学期。 */
@@ -422,22 +484,38 @@ class ScheduleRepository(
         if (original == null) {
             Semester(UUID.randomUUID().toString(), "local", null, name, startDate, totalWeeks, true)
         } else {
-            checkNotNull(latest).copy(
+            checkNotNull(latest)
+            if (name != original.name && latest.name != original.name && name != latest.name) return@editSemester null
+            if (startDate != original.firstMonday && latest.firstMonday != original.firstMonday &&
+                TeachingWeeks.mondayOf(startDate) != latest.firstMonday
+            ) return@editSemester null
+            latest.copy(
                 name = if (name == original.name) latest.name else name,
                 // 面板显示第一周的周一，数据库里的原始日期也可能是这周的其他日期。
                 startDate = if (startDate == original.firstMonday) latest.startDate else startDate,
-                totalWeeks = if (totalWeeks == original.totalWeeks) latest.totalWeeks else totalWeeks,
+                totalWeeks = when {
+                    totalWeeks == original.totalWeeks || totalWeeks == latest.totalWeeks -> latest.totalWeeks
+                    latest.totalWeeks < original.totalWeeks -> return@editSemester null
+                    latest.totalWeeks > original.totalWeeks && totalWeeks < latest.totalWeeks -> return@editSemester null
+                    else -> totalWeeks
+                },
             )
         }
     }
 
-    suspend fun setSemesterStart(id: String, startDate: LocalDate): Boolean =
-        editSemester(id) { checkNotNull(it).copy(startDate = startDate) }
+    suspend fun setSemesterStart(original: Semester, startDate: LocalDate): Boolean =
+        editSemester(original.id) { latest ->
+            checkNotNull(latest)
+            if (latest.firstMonday != original.firstMonday || latest.totalWeeks < original.totalWeeks) {
+                return@editSemester null
+            }
+            if (startDate == latest.firstMonday) latest else latest.copy(startDate = startDate)
+        }
 
-    private suspend fun editSemester(expectedId: String?, edit: (Semester?) -> Semester): Boolean = db.withTransaction {
+    private suspend fun editSemester(expectedId: String?, edit: (Semester?) -> Semester?): Boolean = db.withTransaction {
         val latest = activeSemester()
         if (latest?.id != expectedId) return@withTransaction false
-        val updated = edit(latest)
+        val updated = edit(latest) ?: return@withTransaction false
         if (!Semester.supports(updated.startDate, updated.totalWeeks)) return@withTransaction false
         if (updated != latest) setActiveSemester(updated)
         true
@@ -445,10 +523,15 @@ class ScheduleRepository(
 
     /** 在写入上课安排的同一个事务里扩展学期，保留开学日期和用户已设的总周数下限。 */
     internal suspend fun growTotalWeeks(maxWeek: Int): Boolean {
-        val semester = activeSemester() ?: return false
+        val semester = activeSemester()
+        if (semester == null) {
+            val monday = TeachingWeeks.mondayOf(LocalDate.now())
+            check(saveSemester(null, "当前学期", monday, maxOf(DEFAULT_TOTAL_WEEKS, maxWeek)))
+            return true
+        }
         if (maxWeek <= semester.totalWeeks) return false
         require(Semester.supports(semester.startDate, maxWeek)) { "延长后的学期超出日期范围" }
-        setActiveSemester(semester.copy(totalWeeks = maxWeek))
+        check(db.semesters().extendActive(semester.id, maxWeek) == 1)
         return true
     }
 
@@ -469,7 +552,7 @@ class ScheduleRepository(
             providerId = Course.SOURCE_MANUAL,
             displayName = MANUAL_SOURCE_NAME,
             sourceType = SourceType.MANUAL,
-            authState = click.erikaalk.cadence.model.AuthState.NOT_REQUIRED,
+            authState = AuthState.NOT_REQUIRED,
         )
     }
 }

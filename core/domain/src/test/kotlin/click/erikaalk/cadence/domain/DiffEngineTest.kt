@@ -14,6 +14,106 @@ import org.junit.Test
 import java.time.DayOfWeek
 
 class DiffEngineTest {
+    @Test
+    fun `只有同一天同一节次的不同周段需要核对分周修改`() {
+        val first = localSession("a", "c", weeks = WeekSet.range(1, 4))
+        val later = first.copy(id = "b", weeks = WeekSet.range(5, 8))
+        fun split(other: CourseSession) = DiffEngine.hasSplitWeeks(local("c", "实验", sessions = listOf(first, other)))
+        assertTrue(split(later))
+        assertFalse(split(later.copy(dayOfWeek = first.dayOfWeek.plus(1))))
+        assertFalse(split(later.copy(endPeriod = first.endPeriod + 1)))
+        assertFalse(split(later.copy(weeks = first.weeks)))
+    }
+
+    @Test
+    fun `一对多和多对一排课优先保留重合周次最多的首条记录`() {
+        val old = listOf(2, 5, 5).mapIndexed { index, end ->
+            localSession("s$index", "c", weeks = WeekSet.range(1, end), location = "A$index", remoteId = null)
+        }
+        val incoming = listOf(2, 5, 5).mapIndexed { index, end ->
+            remoteSession(weeks = WeekSet.range(1, end), location = "B$index")
+        }
+        val one = localSession("s", "c", weeks = WeekSet.range(1, 6), remoteId = null)
+        val next = remoteSession(weeks = WeekSet.range(1, 6))
+        fun changes(before: List<CourseSession>, after: List<NormalizedSession>) =
+            DiffEngine.diff(listOf(local("c", "实验", sessions = before)), remote(NormalizedCourse("c", "实验", after)))
+                .changedCourses.single().changedSessions
+        assertEquals(old[1], changes(old, listOf(next)).single().local)
+        assertEquals(incoming[1], changes(listOf(one), incoming).single().remote)
+        assertTrue(changes(old, listOf(next.copy(dayOfWeek = DayOfWeek.FRIDAY, startPeriod = 8, endPeriod = 9))).isEmpty())
+    }
+
+    @Test
+    fun `同一时段多位教师分别调课时明细可区分班级`() {
+        val old = local("c", "实验", sessions = listOf(
+            localSession("a", "c", teacher = "张老师", location = "A101"),
+            localSession("b", "c", teacher = "李老师", location = "B102"),
+        ))
+        val next = NormalizedCourse("c", "实验", listOf(
+            remoteSession(remoteId = "a", teacher = "张老师", location = "A201"),
+            remoteSession(remoteId = "b", teacher = "李老师", location = "B102", day = DayOfWeek.FRIDAY),
+        ))
+        val lines = DiffEngine.diff(listOf(old), remote(next)).updates().single().lines
+        val moved = lines.single { "教室 A101 → A201" in it }
+        assertTrue("张老师" in moved)
+        assertFalse("A101" in moved.substringBefore('\n'))
+        val rescheduled = lines.single { "星期" in it }
+        assertTrue("李老师" in rescheduled && "B102" in rescheduled)
+    }
+
+    @Test
+    fun `单节调课的起止节次只显示一次`() {
+        val original = local("c", "实验", sessions = listOf(localSession("s", "c", start = 2, end = 2)))
+        val next = NormalizedCourse("c", "实验", listOf(remoteSession(start = 3, end = 4, remoteId = "s")))
+        val diff = DiffEngine.diff(listOf(original), remote(next))
+        assertTrue(diff.updates().single().lines.single().contains("第 2 节 → 第 3-4 节"))
+        assertTrue(diff.summaryLines().single().contains("第 2 节 → 第 3-4 节"))
+    }
+
+    @Test
+    fun `整批无编号排课换教室且无法区分时保留原有顺序`() {
+        val records = (1..600).map { index ->
+            localSession("s$index", "c", location = "原教室$index", remoteId = null)
+        }
+        val incoming = (1..600).map { remoteSession(location = "新教室$it") }
+        val original = local("c", "实验", sessions = records)
+        val diff = DiffEngine.diff(listOf(original), remote(NormalizedCourse("c", "实验", incoming)))
+        val changed = diff.changedCourses.single().changedSessions
+        assertEquals(records, changed.map { it.local })
+        assertEquals(incoming, changed.map { it.remote })
+    }
+
+    @Test
+    fun `上课日期和节次同时改变时忽略教师与教室首尾空白`() {
+        for ((room, teacher) in listOf(" 实验室 " to null, " 实验室 " to " 张三 ")) {
+            val prior = localSession("original", "c", location = room, teacher = teacher, remoteId = null)
+            val changed = remoteSession(day = DayOfWeek.FRIDAY, start = 5, end = 6, location = room.trim(), teacher = teacher?.trim())
+            val diff = DiffEngine.diff(listOf(local("c", "实验", sessions = listOf(prior))),
+                remote(NormalizedCourse("c", "实验", listOf(changed))))
+            val course = diff.changedCourses.single()
+            assertTrue(course.removedSessions.isEmpty())
+            assertTrue(course.addedSessions.isEmpty())
+            assertEquals(listOf("星期", "节次"), course.changedSessions.single().changes.map { it.field })
+        }
+    }
+
+
+    @Test
+    fun `单双周分别换教室和周次时按重合周数匹配`() {
+        for (id in listOf(null, "shared")) {
+            val original = local("c", "实验", sessions = listOf(
+                localSession("odd", "c", weeks = WeekSet.odd(1, 7), location = "A", remoteId = id),
+                localSession("even", "c", weeks = WeekSet.even(2, 8), location = "B", remoteId = id),
+            ))
+            val odd = remoteSession(weeks = WeekSet.odd(1, 9), location = "C", remoteId = id)
+            val even = remoteSession(weeks = WeekSet.even(2, 6), location = "D", remoteId = id)
+            for (order in listOf(listOf(even, odd), listOf(odd, even))) {
+                val result = DiffEngine.diff(listOf(original), remote(NormalizedCourse("c", "实验", order)))
+                val matches = result.changedCourses.single().changedSessions.associate { it.local.id to it.remote }
+                assertEquals(mapOf("odd" to odd, "even" to even), matches)
+            }
+        }
+    }
 
     private fun local(
         id: String,
@@ -102,6 +202,21 @@ class DiffEngineTest {
     }
 
     @Test
+    fun `同名同时间课程同时换老师时保留教室对应的班级`() {
+        val originals = listOf("A", "B").map { room ->
+            local(room, "实验", remoteId = null, sessions = listOf(
+                localSession(room, room, location = room, teacher = "原教师", remoteId = null),
+            ))
+        }
+        val incoming = listOf("B", "A").map { room ->
+            NormalizedCourse(null, "实验", listOf(remoteSession(location = room, teacher = "新教师", remoteId = null)))
+        }
+        val diff = DiffEngine.diff(originals, remote(*incoming.toTypedArray()))
+        assertEquals(2, diff.changedCourses.size)
+        for (change in diff.changedCourses) assertEquals(change.local.id, change.remote.sessions.single().location)
+    }
+
+    @Test
     fun `同名同时间课程仍按各自的排课编号匹配`() {
         val originals = listOf("a", "b").map { id ->
             local(id, "实验", remoteId = null, sessions = listOf(localSession(id, id)))
@@ -137,6 +252,25 @@ class DiffEngineTest {
         val one = local("c1", "工程制图", sessions = listOf(single))
         assertEquals(listOf(remoteSession()), DiffEngine.diff(listOf(one), schedule).changedCourses.single().addedSessions)
         assertFalse(DiffEngine.diff(listOf(one.copy(sessions = listOf(single, duplicate))), schedule).hasChanges)
+    }
+
+    @Test
+    fun `只改课程名称时保持重复编号的对应关系`() {
+        val records = listOf(
+            localSession("a", "c1", location = "A101", remoteId = "shared"),
+            localSession("b", "c1", location = "A102", remoteId = "shared"),
+        )
+        val incoming = records.map { remoteSession(location = it.location, remoteId = "shared") }
+        for (order in listOf(incoming, incoming.reversed())) {
+            val diff = DiffEngine.diff(
+                listOf(local("c1", "实验", sessions = records)),
+                remote(NormalizedCourse("c1", "实验课", order)),
+            )
+            assertEquals(1, diff.changeCount)
+            val change = diff.changedCourses.single()
+            assertEquals(records.zip(incoming), change.unchangedSessions)
+            assertTrue(change.sessionIdsChanged.isEmpty())
+        }
     }
 
     @Test
@@ -218,6 +352,9 @@ class DiffEngineTest {
         assertEquals("教室", change.changes.single().field)
         assertEquals("天山堂 C102", change.changes.single().from)
         assertEquals("天山堂 C104", change.changes.single().to)
+        assertEquals(1, d.changeCount)
+        val renamed = r.copy(courses = listOf(r.courses.single().copy(officialName = "制图基础")))
+        assertEquals(2, DiffEngine.diff(l, renamed).changeCount)
         assertTrue(d.summaryLines().any { it.contains("天山堂 C102 → 天山堂 C104") })
     }
 
@@ -272,6 +409,30 @@ class DiffEngineTest {
     }
 
     @Test
+    fun `教务变更中的单双周文案只考虑有效教学周`() {
+        val unused = WeekSet(Long.MIN_VALUE or (1L shl WeekSet.MAX_WEEK))
+        assertEquals("无", WeekSetText.describe(unused))
+        assertEquals("第 60 周", WeekSetText.describe(unused + WeekSet.of(60)))
+        assertEquals("1-59 周 单周", WeekSetText.describe(unused + WeekSet.odd(1, 59)))
+        assertEquals("2-60 周 双周", WeekSetText.describe(unused + WeekSet.even(2, 60)))
+        assertEquals("2,6 周", WeekSetText.describe(unused + WeekSet.of(2, 6)))
+    }
+
+    @Test
+    fun `隔周排课有缺口时显示实际周次并区分变更前后`() {
+        for (first in listOf(1, 2)) {
+            val last = first + 4
+            val sparse = WeekSet.of(first, last)
+            val full = sparse.withWeek(first + 2, true)
+            val before = listOf(local("c1", "高等数学", sessions = listOf(localSession("s1", "c1", weeks = sparse))))
+            val after = remote(NormalizedCourse("c1", "高等数学", listOf(remoteSession(remoteId = "s1", weeks = full))))
+            val change = DiffEngine.diff(before, after).changedCourses.single().changedSessions.single().changes.single()
+            assertEquals("$first,$last 周", change.from)
+            assertEquals(if (first == 1) "1-5 周 单周" else "2-6 周 双周", change.to)
+        }
+    }
+
+    @Test
     fun `周次变化会被记录`() {
         val l = listOf(
             local("c1", "高等数学", sessions = listOf(localSession("s1", "c1", weeks = WeekSet.range(1, 16)))),
@@ -302,6 +463,26 @@ class DiffEngineTest {
         val l = listOf(local("x1", "别家的课", sourceId = "other"))
         val d = DiffEngine.diff(l, remote())
         assertTrue(d.removedCourses.isEmpty())
+    }
+
+    @Test
+    fun `手动同步完整列出每门课和发生改变的时段`() {
+        val previous = listOf(
+            local("c1", "制图", sessions = listOf(localSession("s1", "c1"))),
+            local("c2", "写作", sessions = listOf(localSession("s2", "c2"))),
+        )
+        val next = remote(
+            NormalizedCourse("c1", "制图", listOf(remoteSession(remoteId = "s1", location = "B201"))),
+            NormalizedCourse("c3", "英语", listOf(remoteSession(day = DayOfWeek.FRIDAY))),
+            NormalizedCourse("c4", "代数", emptyList()),
+        )
+        val updates = DiffEngine.diff(previous, next).updates()
+        assertEquals(listOf("新增 英语", "新增 代数", "移除 写作", "制图"), updates.map { it.title })
+        assertTrue(updates.first().lines.single().contains("周五 第 1-2 节"))
+        assertTrue(updates[2].lines.single().contains("周一 第 1-2 节"))
+        assertTrue(updates[2].lines.single().contains("天山堂 C102"))
+        assertTrue(updates.last().lines.single().contains("周一 第 1-2 节"))
+        assertTrue(updates.last().lines.single().contains("教室 天山堂 C102 → B201"))
     }
 
     @Test

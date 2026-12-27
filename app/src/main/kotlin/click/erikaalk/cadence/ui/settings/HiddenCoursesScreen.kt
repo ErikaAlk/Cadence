@@ -58,7 +58,7 @@ fun HiddenCoursesScreen(onBack: () -> Unit) {
                                 r.course.shownName,
                                 p,
                                 summary = r.times,
-                                trailing = CoTrailing.Switch(r.course.hidden) { hide -> graph.setCourseHidden(r.course.id, hide) },
+                                trailing = CoTrailing.Switch(r.course.hidden) { hide -> graph.setCourseHidden(r.course, hide) },
                             )
                         }
                     }

@@ -7,6 +7,17 @@ import org.junit.Test
 
 class WeekSetTest {
     @Test
+    fun `所有教学周范围都保留区间边界和单双周`() {
+        val boundaries = (-1..WeekSet.MAX_WEEK + 1).toList() + listOf(Int.MIN_VALUE, Int.MAX_VALUE)
+        for (from in boundaries) for (to in boundaries) {
+            val included = (1..WeekSet.MAX_WEEK).filter { it in from..to }
+            assertEquals(included, WeekSet.range(from, to).toList())
+            assertEquals(included.filter { it % 2 == 1 }, WeekSet.odd(from, to).toList())
+            assertEquals(included.filter { it % 2 == 0 }, WeekSet.even(from, to).toList())
+        }
+    }
+
+    @Test
     fun `周次数量及首尾周只统计支持范围内的位`() {
         val unused = WeekSet(Long.MIN_VALUE or (1L shl WeekSet.MAX_WEEK))
         assertTrue(unused.isEmpty)
@@ -19,6 +30,16 @@ class WeekSetTest {
             assertEquals(week, weeks.firstWeek())
             assertEquals(WeekSet.MAX_WEEK, weeks.lastWeek())
             assertEquals(weeks.toList().size, weeks.count)
+        }
+    }
+
+    @Test
+    fun `粘贴全角周次与中文分隔符后仍校验完整范围`() {
+        for (text in listOf("１～３、５", "１　至　３，５", "1—3；５", "１－３、5", "１ - ３，５")) {
+            assertEquals(text, WeekSet.of(1, 2, 3, 5), WeekSet.parseInput(text))
+        }
+        for (text in listOf("１～３、、５", "０－３", "５９～６１", "１——３", "１至")) {
+            assertEquals(text, WeekSet.EMPTY, WeekSet.parseInput(text))
         }
     }
 
@@ -104,6 +125,19 @@ class WeekSetTest {
             WeekSet.of(1, 2, 3, 5, 7, 8, 9),
             WeekSet.of(12),
         ).forEach { assertEquals(it, WeekSet.parse(it.format())) }
+    }
+
+    @Test
+    fun `导出单双周标记忽略范围外的位且允许不连续周次`() {
+        val unused = WeekSet(Long.MIN_VALUE or (1L shl WeekSet.MAX_WEEK))
+        val odds = unused + WeekSet.of(1, 7, 59)
+        val evens = unused + WeekSet.of(2, 8, 60)
+        assertTrue(odds.isOddOnly())
+        assertTrue(evens.isEvenOnly())
+        assertFalse((odds + evens).isOddOnly())
+        assertFalse((odds + evens).isEvenOnly())
+        assertFalse((unused + WeekSet.of(1)).isOddOnly())
+        assertFalse((unused + WeekSet.of(60)).isEvenOnly())
     }
 
     @Test

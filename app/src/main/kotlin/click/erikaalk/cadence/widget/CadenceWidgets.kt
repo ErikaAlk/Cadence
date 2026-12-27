@@ -40,6 +40,7 @@ import click.erikaalk.cadence.graph
 import click.erikaalk.cadence.reminder.canRefreshOnTime
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -207,7 +208,27 @@ private fun Placeholder(text: String) {
     )
 }
 
-class NextClassWidgetReceiver : GlanceAppWidgetReceiver() {
+/** 首个小组件加入或最后一个移除时，重新核对上课和下课的刷新需求。 */
+abstract class ScheduleWidgetReceiver : GlanceAppWidgetReceiver() {
+    override fun onEnabled(context: Context) = reschedule(context)
+
+    override fun onDisabled(context: Context) = reschedule(context)
+
+    private fun reschedule(context: Context) {
+        val pending = goAsync()
+        val graph = context.graph
+        graph.scope.launch {
+            try {
+                graph.bootstrap()
+                graph.reminders.reschedule()
+            } finally {
+                pending.finish()
+            }
+        }
+    }
+}
+
+class NextClassWidgetReceiver : ScheduleWidgetReceiver() {
     override val glanceAppWidget: GlanceAppWidget = NextClassWidget()
 }
 
@@ -311,7 +332,7 @@ class TodayWidget : GlanceAppWidget() {
     }
 }
 
-class TodayWidgetReceiver : GlanceAppWidgetReceiver() {
+class TodayWidgetReceiver : ScheduleWidgetReceiver() {
     override val glanceAppWidget: GlanceAppWidget = TodayWidget()
 }
 
