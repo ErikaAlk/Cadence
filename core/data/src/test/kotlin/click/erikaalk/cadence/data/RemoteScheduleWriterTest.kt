@@ -294,6 +294,8 @@ class RemoteScheduleWriterTest {
         assertEquals(id, outcome.conflicts.single().sessionId)
         assertEquals(later.weeks, db.sessions().byId(id)!!.toModel().weeks)
         assertEquals("C303", override(id)?.location)
+        val secondWeek = db.sessions().getAll().map { it.toModel() }.filter { 2 in it.weeks }
+        assertEquals(listOf(1..3), secondWeek.map { it.startPeriod..it.endPeriod })
         assertEquals(SyncOutcome.NoChanges, writer.commit(incoming))
         repo.clearOverride(id)
         writer.commit(incoming)

@@ -293,13 +293,33 @@ object DiffEngine {
         val matching = edited.mapNotNull { old -> candidate(old, parts)?.let { it to old.weeks } }
             .groupBy({ it.first }, { it.second })
         val restore = groups.filterTo(hashSetOf()) { group -> group.any { it in matching } }
+        // 若修改所在的时段仍完整存在，只按周次切分，其他周沿用已经合并的排课。
+        val splitWeeks = mutableMapOf<NormalizedSession, List<WeekSet>>()
+        val mergedGroups = sessions.filter { it.beforeWeekMerge in restore }.groupBy { it.beforeWeekMerge }
+        groups@ for ((group, merged) in mergedGroups) {
+            if (merged.size < 2) continue
+            val targets = mutableMapOf<NormalizedSession, MutableList<WeekSet>>()
+            for (part in group) {
+                val ranges = matching[part] ?: continue
+                if (part.originalPeriods.isNotEmpty()) continue@groups
+                for (weeks in ranges) {
+                    val target = merged.singleOrNull {
+                        it.startPeriod == part.startPeriod && it.endPeriod == part.endPeriod && (weeks - it.weeks).isEmpty
+                    } ?: continue@groups
+                    targets.getOrPut(target) { mutableListOf() } += weeks
+                }
+            }
+            restore.remove(group)
+            splitWeeks.putAll(targets)
+        }
         val restored = mutableSetOf<List<NormalizedSession>>()
         val expanded = sessions.flatMap { remote ->
             val group = remote.beforeWeekMerge
             when {
+                remote in splitWeeks -> restoreWeekRanges(listOf(remote), splitWeeks.getValue(remote))
                 group !in restore -> listOf(remote)
                 restored.add(group) -> group.groupBy { it.startPeriod to it.endPeriod }.values.flatMap { slot ->
-                    restoreWeekRanges(slot, matching)
+                    if (slot.size == 1) slot else restoreWeekRanges(slot, slot.flatMap { matching[it].orEmpty() })
                 }
                 else -> emptyList()
             }
@@ -319,10 +339,9 @@ object DiffEngine {
     /** 个人修改可能覆盖多个教务周段。新增周段时，保留原来一起修改的完整范围。 */
     private fun restoreWeekRanges(
         group: List<NormalizedSession>,
-        matching: Map<NormalizedSession, List<WeekSet>>,
+        requestedWeeks: List<WeekSet>,
     ): List<NormalizedSession> {
-        if (group.size < 2) return group
-        val ranges = group.flatMap { matching[it].orEmpty() }.distinct()
+        val ranges = requestedWeeks.distinct()
         if (ranges.isEmpty()) return group
         val overlappingEdits = ranges.sumOf { it.count } > ranges.fold(WeekSet.EMPTY) { all, weeks -> all + weeks }.count
         val parts = group.toMutableList()
