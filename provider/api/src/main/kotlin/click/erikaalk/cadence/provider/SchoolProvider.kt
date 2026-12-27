@@ -76,6 +76,11 @@ interface AuthAdapter {
     fun extractSession(cookies: Map<String, String>): ProviderSession?
 }
 
+/** 仅支持网页保活的学校实现。由学校适配器选出保活服务所需的唯一字段。 */
+interface WebSessionKeepAlive {
+    fun keepAliveCookie(session: ProviderSession): String?
+}
+
 /**
  * 后续同步所需的最小会话。**绝不包含账号密码。**
  */

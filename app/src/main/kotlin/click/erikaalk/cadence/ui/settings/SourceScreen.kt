@@ -34,6 +34,7 @@ import click.erikaalk.cadence.designsystem.component.dangerItem
 import click.erikaalk.cadence.graph
 import click.erikaalk.cadence.model.AuthState
 import click.erikaalk.cadence.provider.ProviderError
+import click.erikaalk.cadence.provider.WebSessionKeepAlive
 import click.erikaalk.cadence.sync.ForegroundSync
 import click.erikaalk.cadence.ui.LocalSnackBar
 import click.erikaalk.cadence.ui.SubPage
@@ -85,6 +86,7 @@ fun SourceScreen(page: SubPage.Source, onBack: () -> Unit) {
 
     val source = sources.firstOrNull { it.id == sourceId } ?: return
     val connected = source.authState == AuthState.CONNECTED
+    val supportsKeepAlive = graph.registry[source.providerId]?.auth is WebSessionKeepAlive
     val status = sourceSummary(source)
     LaunchedEffect(page, source.lastSyncTime) { page.observeSuccess(source.lastSyncTime) }
     val failure = (page.result as? SyncOutcome.Failed)?.takeIf { connected && !syncing }
@@ -130,6 +132,7 @@ fun SourceScreen(page: SubPage.Source, onBack: () -> Unit) {
 
             CardGroup(
                 footer = when {
+                    !supportsKeepAlive -> "开启后，打开应用时会检查教务课表是否需要更新。"
                     !accountLogin -> "开启后，网页会话会发给 cadence.erikaalk.click 定时访问教务，最晚保留到当天午夜。关闭后停止发送，已发送的会话仍可能持续到午夜。"
                     settings.keepAliveEnabled -> "旧版保活设置仍然开启。只有网页会话会发给 cadence.erikaalk.click，移动端登录无需保活。关闭后停止发送，已发送的会话仍可能持续到午夜。"
                     else -> "同步前使用本机加密凭据自动登录学校移动端服务。学校拒绝登录时，请重新输入账号密码。"
@@ -145,7 +148,7 @@ fun SourceScreen(page: SubPage.Source, onBack: () -> Unit) {
                         enabled = connected,
                     )
                 }
-                if (showKeepAlive(accountLogin, settings.keepAliveEnabled)) row { p ->
+                if (supportsKeepAlive && showKeepAlive(accountLogin, settings.keepAliveEnabled)) row { p ->
                     CoListItem(
                         "会话保活",
                         p,

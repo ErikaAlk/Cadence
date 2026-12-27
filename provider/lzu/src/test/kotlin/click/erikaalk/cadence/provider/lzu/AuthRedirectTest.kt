@@ -8,6 +8,17 @@ import kotlin.test.assertTrue
 
 class AuthRedirectTest {
     @Test
+    fun `网页保活只接受有效的网页会话并排除带移动凭据的记录`() {
+        val auth = LzuAuthAdapter()
+        val cookies = mapOf(LzuAuthAdapter.SESSION_COOKIE to "session", "theme" to "light")
+        val web = requireNotNull(auth.extractSession(cookies))
+        assertEquals("session", auth.keepAliveCookie(web))
+        assertEquals(null, auth.keepAliveCookie(web.copy(extras = mapOf(LzuMobile.GATEWAY to "mobile"))))
+        assertEquals(null, auth.keepAliveCookie(web.copy(cookies = mapOf(LzuAuthAdapter.SESSION_COOKIE to " "))))
+        assertEquals(null, auth.keepAliveCookie(web.copy(cookies = emptyMap())))
+    }
+
+    @Test
     fun `同会话跳回原页面时停止且允许换发会话后回到原地址`() {
         val redirects = RedirectVisits()
         val home = LzuEndpoints.HOME.toHttpUrl()

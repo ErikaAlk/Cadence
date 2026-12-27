@@ -5,7 +5,9 @@ import androidx.work.WorkManager
 import click.erikaalk.cadence.data.SyncOutcome
 import click.erikaalk.cadence.graph
 import click.erikaalk.cadence.model.AuthState
+import click.erikaalk.cadence.model.SourceType
 import click.erikaalk.cadence.provider.ProviderLog
+import click.erikaalk.cadence.provider.WebSessionKeepAlive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.sync.Mutex
@@ -76,9 +78,10 @@ object ForegroundSync {
         val graph = app.graph
         if (!graph.settings.current().keepAliveEnabled) return
         for (source in graph.repository.currentSources()) {
-            if (source.authState == AuthState.CONNECTED) {
-                graph.authStore.webLoginSession(source.id)?.let { KeepAlive.register(it) }
-            }
+            if (source.sourceType != SourceType.SCHOOL || source.authState != AuthState.CONNECTED) continue
+            val adapter = graph.registry[source.providerId]?.auth as? WebSessionKeepAlive ?: continue
+            val session = graph.authStore.webLoginSession(source.id) ?: continue
+            adapter.keepAliveCookie(session)?.let { KeepAlive.register(it) }
         }
     }
 

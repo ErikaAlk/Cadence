@@ -2,6 +2,7 @@ package click.erikaalk.cadence.provider.lzu
 
 import click.erikaalk.cadence.provider.AuthAdapter
 import click.erikaalk.cadence.provider.ProviderSession
+import click.erikaalk.cadence.provider.WebSessionKeepAlive
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
@@ -16,7 +17,12 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
  *
  * 因此这里只保留一件东西：教务域的 JSESSIONID。**不保存账号密码。**
  */
-class LzuAuthAdapter : AuthAdapter {
+class LzuAuthAdapter : AuthAdapter, WebSessionKeepAlive {
+
+    override fun keepAliveCookie(session: ProviderSession): String? {
+        if (session.extras.isNotEmpty()) return null
+        return session.cookies[SESSION_COOKIE]?.takeIf { it.isNotBlank() }
+    }
 
     /**
      * 登录完成的判据是"落回教务系统自己的页面"，而不是 URL 里有没有 ticket——
