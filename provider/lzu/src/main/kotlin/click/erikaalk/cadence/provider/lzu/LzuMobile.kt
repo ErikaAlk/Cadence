@@ -117,7 +117,7 @@ class LzuMobile : AccountAdapter {
                     for ((number, task) in pending) task.onAwait { number to it }
                 }
                 pending.remove(week)
-                val current = SemesterRows(totalWeeks)
+                val current = semester.newWeek()
                 val parsed = when (response) {
                     is ProviderResult.Failure -> response
                     is ProviderResult.Success -> when (val rows = scheduleResponse(response.value)) {
@@ -174,7 +174,15 @@ class LzuMobile : AccountAdapter {
 
     }
 
-    internal class SemesterRows(private val totalWeeks: Int = WeekSet.MAX_WEEK) {
+    internal class SemesterRows private constructor(
+        private val totalWeeks: Int,
+        private val weekSets: MutableMap<String, WeekSet>,
+    ) {
+        constructor(totalWeeks: Int = WeekSet.MAX_WEEK) : this(totalWeeks, mutableMapOf())
+
+        // 只有收取响应的协程解析记录，各周共享本次校历范围内已校验的周次。
+        fun newWeek() = SemesterRows(totalWeeks, weekSets)
+
         private val byName = linkedMapOf<String, MutableSet<NormalizedSession>>()
 
         fun merge(other: SemesterRows) {
@@ -199,17 +207,19 @@ class LzuMobile : AccountAdapter {
                 val periods = mask.indices.filter { mask[it] == '1' }.map { if (it < 4) it + 1 else it - 1 }
                 if (periods.isEmpty()) return invalid("课程没有上课节次")
                 val weekText = row.nonBlankText("week") ?: return invalid("课程周次为空")
-                val weeks = mutableListOf<Int>()
-                for (part in weekText.split(',')) {
-                    val week = part.trim().toIntOrNull() ?: return invalid("课程周次格式无效")
-                    if (week !in 1..WeekSet.MAX_WEEK) return invalid("课程周次超出支持范围")
-                    if (week > totalWeeks) return invalid("第 ${week} 周超出学校校历的 ${totalWeeks} 周")
-                    weeks += week
+                val weekSet = weekSets.getOrPut(weekText) {
+                    var weeks = WeekSet.EMPTY
+                    for (part in weekText.split(',')) {
+                        val week = part.trim().toIntOrNull() ?: return invalid("课程周次格式无效")
+                        if (week !in 1..WeekSet.MAX_WEEK) return invalid("课程周次超出支持范围")
+                        if (week > totalWeeks) return invalid("第 ${week} 周超出学校校历的 ${totalWeeks} 周")
+                        weeks = weeks.withWeek(week, true)
+                    }
+                    weeks
                 }
                 val day = row.intOrNull("skxql") ?: return invalid("课程星期为空或格式无效")
                 if (day !in 1..7) return invalid("课程星期超出支持范围")
                 val sessions = byName.getOrPut(name) { linkedSetOf() }
-                val weekSet = WeekSet.of(weeks)
                 val teacher = row.courseText("jsxm")
                 val location = row.courseText("skjsl")
                 var start = periods.first()
