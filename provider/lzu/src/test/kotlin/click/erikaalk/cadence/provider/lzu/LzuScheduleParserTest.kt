@@ -625,6 +625,12 @@ class LzuScheduleParserTest {
         assertEquals(3, shortLastRow.single { it.officialName == "实验课" }.sessions.single().endPeriod)
         val missing = html.replace("第3-4节", "第5-6节")
         assertTrue(LzuScheduleParser.parse(missing) is LzuScheduleParser.Outcome.NotASchedule)
+        val nextRow = "<tr><td>第3-4节"
+        for (gap in listOf("<tr></tr>", "<tr><td colspan='6'>说明</td></tr>")) {
+            val interrupted = html.replace(nextRow, gap + nextRow)
+            assertTrue(LzuScheduleParser.parse(interrupted) is LzuScheduleParser.Outcome.NotASchedule)
+            assertEquals(courses, parsed(html.replace("</table>", gap + "</table>")))
+        }
         // 被 rowspan 顶掉一格之后，第二行的课仍然要落在星期二
         val drawing = courses.single { it.officialName == "制图" }.sessions.single()
         assertEquals(DayOfWeek.TUESDAY, drawing.dayOfWeek)

@@ -438,9 +438,11 @@ object LzuScheduleParser {
         for (row in rows) {
             if (row.parent()?.normalName() == "tfoot") continue
             val cells = directCells(row)
-            if (cells.isEmpty()) continue
-            // 跨整行的说明文字不属于节次，不能把它当成缺列的课程行。
-            if (cells.size == 1 && (cells.single().attr("colspan").toIntOrNull() ?: 1) > lastDayColumn) continue
+            // 空行和整行说明也占用表格行，不能让上面的跨行单元格延伸到后面的课程。
+            if (cells.isEmpty() || (cells.singleOrNull()?.attr("colspan")?.trim()?.toIntOrNull() ?: 1) > lastDayColumn) {
+                if (occupied.values.any { it > 0 }) return null
+                continue
+            }
 
             var column = 0
             var periodsHere: List<IntRange>? = null
