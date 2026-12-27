@@ -199,6 +199,23 @@ class LzuScheduleParserTest {
         }
     }
 
+    @Test fun `分行显示的单双周只适用于相邻范围`() {
+        for ((text, expected) in listOf(
+            "1-5周<br>单周" to "1,3,5",
+            "1-5<br>单周" to "1,3,5",
+            "全周<br>1-5周" to "1-5",
+            "1-5周<br>全周" to "1-5",
+            "全周" to "1-16",
+            "双周<br>第6周至第10周" to "6,8,10",
+            "1-5周<br>单周<br>6-10周<br>双周" to "1,3,5,6,8,10",
+            "单周<br>1-5周<br>双周<br>6-10周" to "1,3,5,6,8,10",
+        )) {
+            val math = parsed(gridHtml.replaceFirst("1-16周", text))
+                .single { it.officialName.startsWith("高等数学") }.sessions.single()
+            assertEquals(text, WeekSet.parse(expected), math.weeks)
+        }
+    }
+
     @Test fun `同一行各段周次分别应用单双周`() {
         for ((text, expected) in listOf(
             "1-5周单周，6-10周双周" to "1,3,5,6,8,10",

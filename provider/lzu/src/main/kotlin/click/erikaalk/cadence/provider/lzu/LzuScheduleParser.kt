@@ -480,7 +480,9 @@ object LzuScheduleParser {
             weeks = null
         }
 
-        for (line in lines) {
+        var index = 0
+        while (index < lines.size) {
+            val line = lines[index++]
             // 带书名号的课程标题可能同时含有“周”和学分数字。
             if (COURSE_TITLE.matches(line)) {
                 flush()
@@ -491,7 +493,12 @@ object LzuScheduleParser {
             // 它会被当成同格下一门课的课名，真正的第二门课就跟着错位了。
             if (isNoise(line)) continue
             // 这一行能不能填进当前这门课还空着的位置
-            val weekLine = isWeeks(line)
+            val next = lines.getOrNull(index)
+            val paired = next != null && (
+                line in WEEK_MODIFIERS && isWeekRange(next) ||
+                    next in WEEK_MODIFIERS && isWeekRange(line)
+                )
+            val weekLine = paired || isWeeks(line)
             val fillsSlot = weekLine ||
                 name == null ||
                 (location == null && isLocation(line)) ||
@@ -501,7 +508,7 @@ object LzuScheduleParser {
 
             when {
                 weekLine -> {
-                    val parsed = parseWeeks(line)
+                    val parsed = parseWeeks(if (paired) line + lines[index++] else line)
                     if (parsed.isEmpty) return null
                     weeks = (weeks ?: WeekSet.EMPTY) + parsed
                 }
@@ -516,7 +523,15 @@ object LzuScheduleParser {
         return entries
     }
 
+    private val WEEK_MODIFIERS = setOf("单周", "双周", "全周")
+
+    private fun isWeekRange(line: String): Boolean =
+        ('周' in line || WEEK_RANGE_SEPARATOR.containsMatchIn(line)) &&
+            WEEK_EXPRESSION.matches(line) && NUMBER.containsMatchIn(line) &&
+            '单' !in line && '双' !in line && '全' !in line
+
     private fun isWeeks(line: String): Boolean =
+        line == "全周" ||
         (WEEK_MARKER.containsMatchIn(line) && NUMBER.containsMatchIn(line)) ||
             line.contains("单周") || line.contains("双周")
 
@@ -603,7 +618,7 @@ object LzuScheduleParser {
             ""
         }
         if (RANGE_SIGN.containsMatchIn(remainder)) return WeekSet.EMPTY
-        val set = if (tokens.isEmpty() && (odd || even)) WeekSet.range(1, DEFAULT_TOTAL_WEEKS)
+        val set = if (tokens.isEmpty() && (odd || even || text == "全周")) WeekSet.range(1, DEFAULT_TOTAL_WEEKS)
             else WeekSet.parseInput(tokens.joinToString(","))
         return when {
             odd && !even -> set intersect WeekSet.odd(1, WeekSet.MAX_WEEK)
