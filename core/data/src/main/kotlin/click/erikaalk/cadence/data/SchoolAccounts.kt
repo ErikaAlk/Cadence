@@ -73,7 +73,7 @@ class SchoolAccounts(
 
     /** 持有来源锁时检查。校园卡重新认证可能在同一账号下换发会话。 */
     internal suspend fun canApplySchedule(sourceId: String, access: Access) =
-        isCurrent(sourceId, access) && authStore.load(sourceId) == access.session
+        isCurrent(sourceId, access) && withContext(Dispatchers.IO) { authStore.load(sourceId) == access.session }
 
     private suspend fun clearCached(sourceId: String) {
         withContext(Dispatchers.IO) { authStore.clearDiagnosticPage() }
@@ -100,23 +100,26 @@ class SchoolAccounts(
         }
 
     /** 调用方持有来源锁。课表同步主动更新认证，校园卡复用现有会话。 */
-    internal suspend fun session(sourceId: String, fresh: Boolean = true): ProviderResult<ProviderSession> {
+    internal suspend fun session(
+        sourceId: String,
+        fresh: Boolean = true,
+    ): ProviderResult<ProviderSession> = withContext(Dispatchers.IO) {
         if (repository.source(sourceId)?.authState != AuthState.CONNECTED) {
-            return ProviderResult.Failure(ProviderError.AuthExpired)
+            return@withContext ProviderResult.Failure(ProviderError.AuthExpired)
         }
-        val saved = authStore.load(sourceId)
-        if (!fresh && saved != null) return ProviderResult.Success(saved)
+        if (!fresh) authStore.load(sourceId)?.let { return@withContext ProviderResult.Success(it) }
         val credentials = authStore.credentials(sourceId)
         if (credentials == null) {
-            if (saved != null) return ProviderResult.Success(saved)
+            // 网页登录只保存会话。使用账号密码刷新时无需解密旧会话。
+            if (fresh) authStore.load(sourceId)?.let { return@withContext ProviderResult.Success(it) }
             repository.setAuthState(sourceId, AuthState.AUTH_EXPIRED)
-            return ProviderResult.Failure(ProviderError.AuthExpired)
+            return@withContext ProviderResult.Failure(ProviderError.AuthExpired)
         }
         val result = checkNotNull(registry[sourceId]?.account).login(credentials.first, credentials.second)
         if (result is ProviderResult.Success) authStore.save(sourceId, result.value)
         else if (result is ProviderResult.Failure && result.error == ProviderError.AuthExpired)
             repository.setAuthState(sourceId, AuthState.AUTH_EXPIRED)
-        return result
+        result
     }
 
     suspend fun loginWithWebSession(sourceId: String, session: ProviderSession) = withSourceLock(sourceId) {
@@ -279,7 +282,7 @@ class SchoolAccounts(
         if (result is ProviderResult.Failure && result.error == ProviderError.AuthExpired) {
             val renewed = withSourceLock(sourceId) {
                 if (!isCurrent(sourceId, access)) return@withSourceLock ProviderResult.Failure(ProviderError.AuthExpired)
-                val saved = authStore.load(sourceId)
+                val saved = withContext(Dispatchers.IO) { authStore.load(sourceId) }
                 val auth = if (saved != null && saved != access.session) ProviderResult.Success(saved) else session(sourceId)
                 when (auth) {
                     is ProviderResult.Failure -> auth
@@ -337,7 +340,7 @@ class SchoolAccounts(
         return withSourceLock(sourceId) {
             if (!canApplySchedule(sourceId, access)) changed
             else {
-                refreshed?.let { authStore.save(sourceId, it) }
+                refreshed?.let { withContext(Dispatchers.IO) { authStore.save(sourceId, it) } }
                 page?.let { onDiagnosticPage?.invoke(it) }
                 result
             }
