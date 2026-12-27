@@ -13,6 +13,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -40,6 +41,8 @@ import click.erikaalk.coloroskit.components.CoListItem
 import click.erikaalk.coloroskit.components.CoTrailing
 import click.erikaalk.coloroskit.tokens.CoTokens
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * 一个教务来源的登录与同步（二级页，标题是学校名）。
@@ -66,13 +69,24 @@ fun SourceScreen(sourceId: String, onBack: () -> Unit) {
         schedule?.let { s -> OverrideConflicts.pending(s.sessions.filter { it.course.sourceId == sourceId }) }.orEmpty()
     }
 
+    var loginRevision by remember(sourceId) { mutableStateOf(0) }
     val loginLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode == Activity.RESULT_OK) loginRevision++
         snackBar.show(if (result.resultCode == Activity.RESULT_OK) "已登录" else "登录未完成，没有保存会话")
     }
 
     val source = sources.firstOrNull { it.id == sourceId } ?: return
     val connected = source.authState == AuthState.CONNECTED
-    val accountLogin = graph.registry[source.providerId]?.account != null
+    val accountLogin by produceState(
+        initialValue = graph.registry[source.providerId]?.account != null,
+        source.id, source.authState, loginRevision,
+    ) {
+        val provider = graph.registry[source.providerId]
+        value = provider?.account != null && withContext(Dispatchers.IO) {
+            val saved = graph.authStore.load(source.id)
+            saved == null || provider.auth.extractSession(saved.cookies) == null
+        }
+    }
     val scroll = rememberScrollState()
 
     CadencePage(
@@ -109,8 +123,11 @@ fun SourceScreen(sourceId: String, onBack: () -> Unit) {
             }
 
             CardGroup(
-                footer = if (accountLogin) "同步前使用本机加密凭据自动登录学校移动端服务。学校拒绝登录时，请重新输入账号密码。" else "开启“会话保活”后，登录会话会发给 cadence.erikaalk.click 定时访问教务，能保持到当天午夜。" +
-                    "教务每天零点清空会话，之后仍要重新登录。",
+                footer = when {
+                    !accountLogin -> "开启后，网页会话会发给 cadence.erikaalk.click 定时访问教务，最晚保留到当天午夜。关闭后停止发送，已发送的会话仍可能持续到午夜。"
+                    settings.keepAliveEnabled -> "旧版保活设置仍然开启。只有网页会话会发给 cadence.erikaalk.click，移动端登录无需保活。关闭后停止发送，已发送的会话仍可能持续到午夜。"
+                    else -> "同步前使用本机加密凭据自动登录学校移动端服务。学校拒绝登录时，请重新输入账号密码。"
+                },
             ) {
                 row { p ->
                     CoListItem(
@@ -122,17 +139,17 @@ fun SourceScreen(sourceId: String, onBack: () -> Unit) {
                         enabled = connected,
                     )
                 }
-                if (!accountLogin) row { p ->
+                if (showKeepAlive(accountLogin, settings.keepAliveEnabled)) row { p ->
                     CoListItem(
                         "会话保活",
                         p,
                         trailing = CoTrailing.Switch(settings.keepAliveEnabled) { on ->
-                            scope.launch {
+                            graph.scope.launch {
                                 graph.settings.setKeepAliveEnabled(on)
                                 if (on) ForegroundSync.trigger(context)
                             }
                         },
-                        enabled = connected,
+                        enabled = connected || settings.keepAliveEnabled,
                     )
                 }
             }
@@ -177,6 +194,8 @@ fun SourceScreen(sourceId: String, onBack: () -> Unit) {
         OverrideConflictSheet(conflicts, onDismiss = { showConflicts = false })
     }
 }
+
+internal fun showKeepAlive(accountLogin: Boolean, enabled: Boolean) = enabled || !accountLogin
 
 private fun describe(outcome: SyncOutcome): String = when (outcome) {
     SyncOutcome.NoChanges -> "课表没有变化"
