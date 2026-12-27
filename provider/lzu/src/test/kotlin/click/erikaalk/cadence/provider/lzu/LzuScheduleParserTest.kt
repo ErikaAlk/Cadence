@@ -139,6 +139,8 @@ class LzuScheduleParserTest {
             "第1，3，5节" to listOf(1..1, 3..3, 5..5),
             "第三至五、七、八节" to listOf(3..5, 7..8),
             "第3节至第5节" to listOf(3..5),
+            "第1-3、3-4节" to listOf(1..4),
+            "第1-4、2、6节" to listOf(1..4, 6..6),
         )) {
             val course = parsed(gridHtml.replace("第3-4节", label)).single { it.officialName == "工程制图" }
             assertEquals(label, expected, course.sessions.map { it.startPeriod..it.endPeriod })

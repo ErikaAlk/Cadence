@@ -327,11 +327,22 @@ object LzuScheduleParser {
 
         val explicit = PERIOD_TOKEN.findAll(t).joinToString("、") { it.value }
         fun number(value: String) = value.toIntOrNull() ?: CN_DIGITS[value] ?: 0
-        return PERIOD_RANGE.findAll(explicit.ifEmpty { t }).map { match ->
+        val ranges = PERIOD_RANGE.findAll(explicit.ifEmpty { t }).map { match ->
             val start = number(match.groupValues[1])
             val end = match.groups[2]?.value?.let(::number) ?: start
             start..end
-        }.distinct().sortedBy { it.first }.toList().ifEmpty { null }
+        }.sortedBy { it.first }
+        val merged = mutableListOf<IntRange>()
+        for (range in ranges) {
+            if (range.isEmpty()) return listOf(IntRange.EMPTY)
+            val previous = merged.lastOrNull()
+            if (previous != null && range.first <= previous.last) {
+                merged[merged.lastIndex] = previous.first..maxOf(previous.last, range.last)
+            } else {
+                merged += range
+            }
+        }
+        return merged.ifEmpty { null }
     }
 
     /** 在原有 DOM 上读取文本。换行分隔字段，水平线分隔课程。 */
