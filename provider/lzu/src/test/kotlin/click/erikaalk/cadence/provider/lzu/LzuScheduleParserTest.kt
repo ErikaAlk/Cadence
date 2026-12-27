@@ -53,6 +53,17 @@ class LzuScheduleParserTest {
         }
     }
 
+    @Test fun `星期日历不能清空课表或挡住后面的课程表`() {
+        val calendar = """
+            <table>
+              <tr><th>日期</th><th>周一</th><th>周二</th><th>周三</th><th>周四</th><th>周五</th><th>周六</th><th>周日</th></tr>
+              <tr><td>备注</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
+            </table>
+        """.trimIndent()
+        assertTrue(LzuScheduleParser.parse(page(calendar)) is LzuScheduleParser.Outcome.NotASchedule)
+        assertEquals(parsed(gridHtml), parsed(gridHtml.replaceFirst("<body>", "<body>$calendar")))
+    }
+
     @Test fun `显式周次超界时拒绝整份课表`() {
         for (weeks in listOf("第0周", "第61周", "1,61周", "1-61周", "第9周<br>第61周")) {
             assertTrue(weeks, LzuScheduleParser.parse(gridHtml.replaceFirst("1-16周", weeks)) is LzuScheduleParser.Outcome.NotASchedule)

@@ -41,7 +41,7 @@ object LzuScheduleParser {
         if (looksLikeLoginPage(doc)) return Outcome.NotASchedule("落到了登录页，会话可能已失效")
 
         val table = findScheduleTable(doc)
-            ?: return Outcome.NotASchedule("页面里没有找到含星期表头的课表表格")
+            ?: return Outcome.NotASchedule("页面里没有找到含星期和节次的课表表格")
 
         val dayColumns = readDayColumns(table)
         val width = directCells(requireNotNull(headerRowOf(table))).size
@@ -146,9 +146,23 @@ object LzuScheduleParser {
     private fun findScheduleTable(doc: Document): Element? =
         doc.select("table")
             .map { it to countDayHeaders(it) }
-            .filter { it.second >= MIN_DAY_COLUMNS }
+            .filter { it.second >= MIN_DAY_COLUMNS && hasPeriodColumn(it.first) }
             .maxByOrNull { it.second }
             ?.first
+
+    // 日历也有完整的星期表头。识别出节次列后，才能把空白单元格解释为没有课程。
+    private fun hasPeriodColumn(table: Element): Boolean {
+        val rows = directRows(table)
+        val header = directCells(rows.first()).first().text()
+        if (dayOf(header) != null) return false
+        val labeled = header.contains("节次") || header.contains("课节")
+        return rows.drop(1).any { row ->
+            if (row.parent()?.normalName() == "tfoot") return@any false
+            val label = directCells(row).firstOrNull()?.text()?.trim() ?: return@any false
+            PERIOD_TOKEN.containsMatchIn(label) ||
+                ((labeled || CLOCK.containsMatchIn(label)) && parsePeriods(label) != null)
+        }
+    }
 
     private fun countDayHeaders(table: Element): Int =
         headerRowOf(table)?.let { row -> directCells(row).count { dayOf(it.text()) != null } } ?: 0
