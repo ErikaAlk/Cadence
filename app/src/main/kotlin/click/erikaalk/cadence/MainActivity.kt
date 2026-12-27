@@ -122,7 +122,7 @@ private fun CadenceRoot() {
     val cardSource = sources.firstOrNull { graph.registry[it.providerId]?.campusCard != null }
     var tab by rememberSaveable { mutableStateOf(Tab.Timetable) }
     var page by viewModel<NavigationViewModel>().page
-    var rootDialog by remember { mutableStateOf<RootDialog?>(null) }
+    var rootDialog by rememberSaveable { mutableStateOf<RootDialog?>(null) }
     val snackState = remember { CoSnackBarState() }
     val rootScope = rememberCoroutineScope()
     val snackBar = remember { SnackBar(snackState, rootScope) }

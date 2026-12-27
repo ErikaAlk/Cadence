@@ -18,6 +18,8 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -63,6 +65,26 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+// 保存打开时的学期，提交时才能区分用户编辑与同步期间的变化。
+private val semesterSaver = listSaver<Semester?, Any?>(
+    save = { semester ->
+        if (semester == null) emptyList() else with(semester) {
+            listOf(id, sourceId, remoteTermId, name, startDate.toEpochDay(), totalWeeks, active)
+        }
+    },
+    restore = {
+        Semester(
+            id = it[0] as String,
+            sourceId = it[1] as String,
+            remoteTermId = it[2] as String?,
+            name = it[3] as String,
+            startDate = LocalDate.ofEpochDay(it[4] as Long),
+            totalWeeks = it[5] as Int,
+            active = it[6] as Boolean,
+        )
+    },
+)
+
 /**
  * 学期设置。教学周全靠它算。三个字段一起提交：面板顶栏「取消 / 完成」（全局 DESIGN.md 11.2），
  * 校验失败写在对应输入框下面。
@@ -72,17 +94,18 @@ fun SemesterSheet(onDismiss: () -> Unit) {
     val graph = LocalContext.current.graph
     val scope = rememberCoroutineScope()
 
-    var loaded by remember { mutableStateOf(false) }
-    var original by remember { mutableStateOf<Semester?>(null) }
+    var loaded by rememberSaveable { mutableStateOf(false) }
+    var original by rememberSaveable(stateSaver = semesterSaver) { mutableStateOf<Semester?>(null) }
     var saving by remember { mutableStateOf(false) }
-    var startDate by remember { mutableStateOf("") }
-    var totalWeeks by remember { mutableStateOf("") }
-    var name by remember { mutableStateOf("") }
-    var dateError by remember { mutableStateOf<String?>(null) }
-    var weeksError by remember { mutableStateOf<String?>(null) }
+    var startDate by rememberSaveable { mutableStateOf("") }
+    var totalWeeks by rememberSaveable { mutableStateOf("") }
+    var name by rememberSaveable { mutableStateOf("") }
+    var dateError by rememberSaveable { mutableStateOf<String?>(null) }
+    var weeksError by rememberSaveable { mutableStateOf<String?>(null) }
 
     // 每次打开都重读一遍：上一次关掉之后用户可能同步过，界面上的值不该是旧的
     LaunchedEffect(Unit) {
+        if (loaded) return@LaunchedEffect
         val current = graph.repository.activeSemester()
         original = current
         startDate = current?.firstMonday?.toString() ?: LocalDate.now().toString()
@@ -176,7 +199,7 @@ fun CurrentWeekDialog(onDismiss: () -> Unit, onPickDate: () -> Unit) {
         return
     }
 
-    var week by remember(shownWeek) { mutableIntStateOf(shownWeek) }
+    var week by rememberSaveable(semester.id, semester.totalWeeks, shownWeek) { mutableIntStateOf(shownWeek) }
     CoAlertDialog(
         onDismissRequest = onDismiss,
         title = "本周是第几周",
