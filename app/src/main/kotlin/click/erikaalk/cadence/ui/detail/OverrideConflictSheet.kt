@@ -1,13 +1,10 @@
 package click.erikaalk.cadence.ui.detail
 
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.key
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import click.erikaalk.cadence.designsystem.CadencePadding
 import click.erikaalk.cadence.designsystem.component.CardGroup
@@ -33,18 +30,15 @@ fun OverrideConflictSheet(conflicts: List<OverrideConflict>, onDismiss: () -> Un
     CoBottomSheet(onDismissRequest = onDismiss, grouped = true) {
         val close = LocalCoBottomSheetClose.current
         CoPanelTitleBar("待确认的改动", dismiss = CoBarAction("关闭", onClick = close, text = "关闭"))
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = CadencePadding.listBottom)) {
-            conflicts.forEach { c ->
-                // 拿过主意的那张卡消失后，后面的卡不能接着用它的按压状态
-                key(c.sessionId, c.field) {
-                    CardGroup {
-                        row { p -> CoListItem(c.courseName, p, summary = c.slot + " ｜ " + c.field.label) }
-                        row { p ->
-                            CoListItem("用教务的", p, trailing = CoTrailing.Status(c.remote, arrow = false), onClick = { graph.useRemoteValue(c) })
-                        }
-                        row { p ->
-                            CoListItem("保留我的", p, trailing = CoTrailing.Status(c.mine, arrow = false), onClick = { graph.keepOverrideValue(c) })
-                        }
+        LazyColumn(contentPadding = PaddingValues(bottom = CadencePadding.listBottom)) {
+            items(conflicts, key = { "${it.sessionId}:${it.field.name}" }) { c ->
+                CardGroup {
+                    row { p -> CoListItem(c.courseName, p, summary = c.slot + " ｜ " + c.field.label) }
+                    row { p ->
+                        CoListItem("用教务的", p, trailing = CoTrailing.Status(c.remote, arrow = false), onClick = { graph.useRemoteValue(c) })
+                    }
+                    row { p ->
+                        CoListItem("保留我的", p, trailing = CoTrailing.Status(c.mine, arrow = false), onClick = { graph.keepOverrideValue(c) })
                     }
                 }
             }
