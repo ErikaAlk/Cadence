@@ -1256,6 +1256,23 @@ class RemoteScheduleWriterTest {
     }
 
     @Test
+    fun `收到退出通知后充值请求立即结束且不等待凭据清理`() = runTest {
+        val store = AuthStore(ApplicationProvider.getApplicationContext())
+        val accounts = SchoolAccounts(ProviderRegistry(emptyList()), store, repo)
+        val logout = accounts.withSourceLock("school") {
+            val leaving = launch(start = CoroutineStart.UNDISPATCHED) { accounts.logout("school") }
+            val request = async(start = CoroutineStart.UNDISPATCHED) {
+                accounts.createRecharge("school", "account", "wallet", "channel", 100)
+            }
+            assertEquals(true, request.isCompleted)
+            assertEquals(ProviderResult.Failure(ProviderError.AuthExpired), request.await())
+            leaving
+        }
+        logout.join()
+        assertNull(store.rechargeAttempt("school", "account"))
+    }
+
+    @Test
     fun `退出通知到达时等待认证的校园卡查询立即结束`() = runTest {
         val accounts = SchoolAccounts(ProviderRegistry(emptyList()), AuthStore(ApplicationProvider.getApplicationContext()), repo)
         val logout = accounts.withSourceLock("school") {

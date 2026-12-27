@@ -340,13 +340,19 @@ class SchoolAccounts(
         }
     }
 
-    suspend fun createRecharge(sourceId: String, accountKey: String, walletId: String, channelId: String, amountMinor: Long): ProviderResult<CampusRechargePayment> =
-        withSourceLock(sourceId) {
+    suspend fun createRecharge(
+        sourceId: String, accountKey: String, walletId: String, channelId: String, amountMinor: Long,
+    ): ProviderResult<CampusRechargePayment> {
+        val expected = revision(sourceId)
+        if (!isActive(sourceId, expected)) return ProviderResult.Failure(ProviderError.AuthExpired)
+        return withSourceLock(sourceId) {
+            if (!isActive(sourceId, expected)) return@withSourceLock ProviderResult.Failure(ProviderError.AuthExpired)
             if (authStore.rechargeAttempt(sourceId, accountKey) != null)
                 return@withSourceLock ProviderResult.Failure(ProviderError.ParseFailed("请先核对上一次充值请求"))
             when (val result = session(sourceId, fresh = false)) {
                 is ProviderResult.Failure -> result
                 is ProviderResult.Success -> withContext(NonCancellable + Dispatchers.IO) {
+                    if (!isActive(sourceId, expected)) return@withContext ProviderResult.Failure(ProviderError.AuthExpired)
                     var attempt: AuthStore.RechargeAttempt? = null
                     val payment = checkNotNull(registry[sourceId]?.campusCard).createRecharge(
                         result.value, accountKey, walletId, channelId, amountMinor,
@@ -362,6 +368,7 @@ class SchoolAccounts(
                 }
             }
         }
+    }
 
     suspend fun transactions(sourceId: String, from: java.time.LocalDate, to: java.time.LocalDate, offset: Int, count: Int = 30): ProviderResult<CampusTransactionPage> =
         cardRequest(sourceId) { adapter, session -> adapter.transactions(session, from, to, offset, count) }
