@@ -321,7 +321,12 @@ object LzuScheduleParser {
             skipOccupied()
             for (cell in cells) {
                 val day = dayColumns[column]
+                val width = if (cell.hasAttr("colspan")) {
+                    cell.attr("colspan").trim().toIntOrNull()?.takeIf { it in 1..(lastDayColumn - column + 1) }
+                        ?: return null
+                } else 1
                 if (day == null) {
+                    if (width != 1) return null
                     // 非星期列：多半是节次表头，从里面取节次号
                     val label = cell.text()
                     if (label.contains("中午")) noon = true
@@ -331,14 +336,19 @@ object LzuScheduleParser {
                         cell.attr("rowspan").trim().toIntOrNull()?.takeIf { it in 1..rows.size } ?: return null
                     } else 1
                     val groups = if (noon || !cell.hasText()) emptyList() else cellGroups(cell)
+                    // 合并的空白格可跨多个星期。有课的格子必须能确定唯一的上课日。
+                    if (width > 1 && groups.isNotEmpty()) return null
+                    for (index in column until column + width) {
+                        if ((occupied[index] ?: 0) > 0) return null
+                        if (span > 1) occupied[index] = span - 1
+                    }
                     if (groups.isNotEmpty()) {
                         // 跨行课程只追加实际列出的节次。
                         if (span > 1) spanning[column] = out.size
                         out += GridCell(day, rowPeriods(), groups)
                     }
-                    if (span > 1) occupied[column] = span - 1
                 }
-                column++
+                column += width
                 skipOccupied()
             }
             if (noon) {

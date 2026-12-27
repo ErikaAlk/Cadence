@@ -20,6 +20,24 @@ class LzuScheduleParserTest {
     }
 
     @Test
+    fun `合并的空白星期列保留后续课程位置并检查跨行占用`() {
+        fun merged(width: String, content: String = "&nbsp;") = page("""
+            <table><tr><th>节次</th><th>周一</th><th>周二</th><th>周三</th><th>周四</th><th>周五</th></tr>
+            <tr><td>第1节</td><td colspan="$width" rowspan="2">$content</td><td>高数<br>1-8周</td><td colspan="2"></td></tr>
+            <tr><td>第2节</td><td></td><td>物理<br>1-8周</td><td></td></tr></table>
+        """)
+        val courses = parsed(merged("2")).associateBy { it.officialName }
+        assertEquals(DayOfWeek.WEDNESDAY, courses.getValue("高数").sessions.single().dayOfWeek)
+        assertEquals(DayOfWeek.THURSDAY, courses.getValue("物理").sessions.single().dayOfWeek)
+        for (width in listOf("0", "1", "3", "x", "2147483647")) {
+            assertTrue(LzuScheduleParser.parse(merged(width)) is LzuScheduleParser.Outcome.NotASchedule)
+        }
+        assertTrue(LzuScheduleParser.parse(merged("2", "英语")) is LzuScheduleParser.Outcome.NotASchedule)
+        val overflow = gridHtml.replaceFirst("<td>&nbsp;", "<td colspan='2'>&nbsp;")
+        assertTrue(LzuScheduleParser.parse(overflow) is LzuScheduleParser.Outcome.NotASchedule)
+    }
+
+    @Test
     fun `课表尾注不参与节次计算`() {
         val withNote = gridHtml.replace("</table>", "<tr><td colspan='8'>说明</td></tr><tfoot><tr><td>备注</td></tr></tfoot></table>")
         assertEquals(parsed(gridHtml), parsed(withNote))
