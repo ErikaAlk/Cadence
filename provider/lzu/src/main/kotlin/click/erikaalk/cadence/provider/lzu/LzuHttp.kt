@@ -11,10 +11,11 @@ import okhttp3.HttpUrl
 import okhttp3.Cookie
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
-import okhttp3.MediaType.Companion.toMediaTypeOrNull
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.ResponseBody
+import okhttp3.ResponseBody.Companion.asResponseBody
 import retrofit2.Call
 import retrofit2.Callback
 import retrofit2.Converter
@@ -26,7 +27,6 @@ import retrofit2.http.Url
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import java.io.IOException
-import java.nio.charset.Charset
 import java.util.concurrent.TimeUnit
 
 /**
@@ -39,7 +39,7 @@ import java.util.concurrent.TimeUnit
  */
 class LzuHttp(client: OkHttpClient = defaultClient()) {
     private interface Endpoint {
-        @GET fun get(@Url url: String, @HeaderMap headers: Map<String, String>): Call<ByteArray>
+        @GET fun get(@Url url: String, @HeaderMap headers: Map<String, String>): Call<String>
     }
 
     private val endpoint = Retrofit.Builder().baseUrl(LzuEndpoints.BASE)
@@ -47,14 +47,14 @@ class LzuHttp(client: OkHttpClient = defaultClient()) {
         .addConverterFactory(object : Converter.Factory() {
             override fun responseBodyConverter(
                 type: java.lang.reflect.Type, annotations: Array<out Annotation>, retrofit: Retrofit,
-            ) = if (type == ByteArray::class.java) Converter<ResponseBody, ByteArray> { it.bytes() } else null
+            ) = if (type == String::class.java) Converter<ResponseBody, String> { decodePage(it) } else null
         }).build().create(Endpoint::class.java)
 
     data class Page(val url: String, val html: String) {
         override fun toString() = "Page(redacted)"
     }
 
-    internal data class WebResponse(val raw: okhttp3.Response, val bytes: ByteArray?) {
+    internal data class WebResponse(val raw: okhttp3.Response, val html: String?) {
         override fun toString() = "WebResponse(code=${raw.code})"
 
         val redirect = if (raw.isRedirect) raw.header("Location")?.let(raw.request.url::resolve) else null
@@ -73,8 +73,8 @@ class LzuHttp(client: OkHttpClient = defaultClient()) {
             val log = ProviderLog.requestLogger(TAG) { TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started) }
             val call = endpoint.get(request.url.toString(), request.headers.toMap())
             continuation.invokeOnCancellation { call.cancel() }
-            call.enqueue(object : Callback<ByteArray> {
-                override fun onResponse(call: Call<ByteArray>, response: Response<ByteArray>) {
+            call.enqueue(object : Callback<String> {
+                override fun onResponse(call: Call<String>, response: Response<String>) {
                     response.errorBody()?.close()
                     if (continuation.isActive) {
                         val page = WebResponse(response.raw(), response.body())
@@ -84,7 +84,7 @@ class LzuHttp(client: OkHttpClient = defaultClient()) {
                     }
                 }
 
-                override fun onFailure(call: Call<ByteArray>, error: Throwable) {
+                override fun onFailure(call: Call<String>, error: Throwable) {
                     if (!continuation.isActive) return
                     if (error !is IOException) return continuation.resumeWithException(error)
                     val type = error.javaClass.simpleName
@@ -144,10 +144,9 @@ class LzuHttp(client: OkHttpClient = defaultClient()) {
                     return@let
                 }
                 page.error?.let { return ProviderResult.Failure(it) }
-                val bytes = page.bytes
+                val html = page.html
                     ?: return ProviderResult.Failure(ProviderError.ParseFailed("响应没有正文"))
-                val charset = charsetOf(r.header("Content-Type"))
-                return ProviderResult.Success(Page(current.toString(), String(bytes, charset)))
+                return ProviderResult.Success(Page(current.toString(), html))
             }
         }
         return ProviderResult.Failure(ProviderError.ParseFailed("教务页面跳转超过 $MAX_REDIRECTS 次"))
@@ -155,14 +154,16 @@ class LzuHttp(client: OkHttpClient = defaultClient()) {
 
     private fun brief(url: HttpUrl): String = url.host + url.diagnosticPath()
 
-    /** 未声明编码的教务页面使用学校默认的 GBK。 */
-    internal fun charsetOf(contentType: String?): Charset =
-        contentType?.toMediaTypeOrNull()?.charset() ?: DEFAULT_CHARSET
+    /** OkHttp 先识别正文的字节顺序标记。没有声明编码时使用学校默认的 GBK。 */
+    internal fun decodePage(body: ResponseBody): String {
+        if (body.contentType()?.charset() != null) return body.string()
+        return body.source().asResponseBody(DEFAULT_HTML, body.contentLength()).string()
+    }
 
     companion object {
         private const val TAG = "LzuHttp"
         private const val MAX_REDIRECTS = 5
-        private val DEFAULT_CHARSET = Charset.forName("GBK")
+        private val DEFAULT_HTML = "text/html; charset=GBK".toMediaType()
         private const val USER_AGENT =
             "Mozilla/5.0 (Linux; Android 16) AppleWebKit/537.36 (KHTML, like Gecko) " +
                 "Chrome/140.0.0.0 Mobile Safari/537.36"

@@ -1,6 +1,8 @@
 package click.erikaalk.cadence.provider.lzu
 
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.ResponseBody.Companion.toResponseBody
 import click.erikaalk.cadence.provider.ProviderError
 import click.erikaalk.cadence.provider.ProviderResult
 import click.erikaalk.cadence.provider.ProviderSession
@@ -45,11 +47,11 @@ class AuthRedirectTest {
         val http = LzuHttp()
         val title = "高等数学（2）"
         for (type in listOf("text/html; Charset=UTF-8", """text/html; charset="UTF-8"; version=1""")) {
-            assertEquals(title, String(title.toByteArray(), http.charsetOf(type)))
+            assertEquals(title, http.decodePage(title.toByteArray().toResponseBody(type.toMediaType())))
         }
         val gbk = charset("GBK")
         for (type in listOf(null, "text/html", "text/html; charset=GBK")) {
-            assertEquals(title, String(title.toByteArray(gbk), http.charsetOf(type)))
+            assertEquals(title, http.decodePage(title.toByteArray(gbk).toResponseBody(type?.toMediaType())))
         }
     }
 

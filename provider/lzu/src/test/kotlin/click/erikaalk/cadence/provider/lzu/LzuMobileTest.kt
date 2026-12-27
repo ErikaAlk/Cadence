@@ -179,10 +179,14 @@ class LzuMobileTest {
             }
             Files.writeString(input, "<EasyTong><Code>1</Code></EasyTong>")
             val page = assertIs<ProviderResult.Success<LzuHttp.WebResponse>>(LzuHttp().readPage(request)).value
-            assertContentEquals(Files.readAllBytes(input), page.bytes)
+            assertEquals(Files.readString(input), page.html)
             assertEquals("WebResponse(code=200)", page.toString())
-            val decoded = LzuHttp.Page(page.raw.request.url.toString(), checkNotNull(page.bytes).decodeToString())
+            val decoded = LzuHttp.Page(page.raw.request.url.toString(), checkNotNull(page.html))
             assertEquals("Page(redacted)", decoded.toString())
+            Files.writeString(input, "\uFEFF<title>本学期课表</title>")
+            val marked = assertIs<ProviderResult.Success<LzuHttp.WebResponse>>(LzuHttp().readPage(request)).value
+            assertEquals("<title>本学期课表</title>", marked.html)
+            Files.writeString(input, "<EasyTong><Code>1</Code></EasyTong>")
             assertEquals("1", assertIs<ProviderResult.Success<MobileBody>>(transport.execute(post)).value.xml?.selectFirst("Code")?.text())
             val json = """{"code":1}"""
             val mobile = MobileTransport(client, encrypted = true)
