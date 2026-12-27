@@ -187,7 +187,16 @@ class ScheduleRepository(
         true
     }
 
-    suspend fun clearOverride(sessionId: String) = db.overrides().delete(sessionId) > 0
+    suspend fun clearOverride(shown: EffectiveSession) = db.withTransaction {
+        val expected = shown.override ?: return@withTransaction false
+        if (db.overrides().bySession(shown.id)?.toModel() != expected) return@withTransaction false
+        if (db.sessions().byId(shown.id)?.toModel() != shown.session) return@withTransaction false
+        val course = db.courses().byId(shown.session.courseId) ?: return@withTransaction false
+        if (course.sourceId != shown.course.sourceId || course.sourceCourseId != shown.course.sourceCourseId) {
+            return@withTransaction false
+        }
+        db.overrides().delete(shown.id) > 0
+    }
 
     /**
      * 冲突里选“保留我的”：覆盖值不动，记下教务这一项现在的值，这条冲突就没了。课表显示的值不变，不用走后处理链。

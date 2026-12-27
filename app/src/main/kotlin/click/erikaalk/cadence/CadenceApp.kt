@@ -17,6 +17,7 @@ import click.erikaalk.cadence.domain.ActiveSessionResolver
 import click.erikaalk.cadence.domain.OverrideConflict
 import click.erikaalk.cadence.domain.OverrideConflicts
 import click.erikaalk.cadence.model.AuthState
+import click.erikaalk.cadence.model.EffectiveSession
 import click.erikaalk.cadence.model.PeriodDefinition
 import click.erikaalk.cadence.model.PeriodSchedule
 import click.erikaalk.cadence.model.Schedule
@@ -111,7 +112,7 @@ class CadenceGraph(private val app: Application) {
     fun setOverride(sessionId: String, edit: (SessionOverride) -> SessionOverride) =
         changeCourse { repository.setOverride(sessionId, edit) }
 
-    fun clearOverride(sessionId: String) = changeCourse { repository.clearOverride(sessionId) }
+    fun clearOverride(shown: EffectiveSession) = changeCourse { repository.clearOverride(shown) }
 
     /** 覆盖冲突里选“用教务的”：清掉那一项覆盖，课表改按教务的值显示，走后处理链。 */
     fun useRemoteValue(conflict: OverrideConflict) = changeCourse { repository.useRemote(conflict) }

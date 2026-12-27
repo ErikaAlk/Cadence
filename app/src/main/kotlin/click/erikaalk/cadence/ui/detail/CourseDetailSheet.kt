@@ -192,7 +192,7 @@ fun CourseDetailSheet(
             if (removable) {
                 Spacer(Modifier.height(CoTokens.List.groupTop))
                 CoCardGroup {
-                    if (session.isOverridden) dangerItem("清除本地覆盖") { graph.clearOverride(session.id) }
+                    if (session.isOverridden) dangerItem("清除本地覆盖") { graph.clearOverride(session) }
                     if (course.isManual) dangerItem("删除这门课") { confirmDelete = true }
                 }
             }

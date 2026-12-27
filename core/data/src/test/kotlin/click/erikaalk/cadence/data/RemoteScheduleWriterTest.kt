@@ -103,6 +103,29 @@ class RemoteScheduleWriterTest {
 
     private suspend fun override(id: String) = db.overrides().bySession(id)?.toModel()
 
+    private suspend fun ScheduleRepository.clearOverride(id: String) =
+        clearOverride(currentSchedule().sessions.single { it.id == id })
+
+    @Test
+    fun `详情页清除操作不能删除之后重新修改的教室`() = runTest {
+        val id = importWithOverride()
+        val shown = repo.currentSchedule().sessions.single()
+        repo.setOverride(id) { it.copy(location = "B202") }
+        assertEquals(false, repo.clearOverride(shown))
+        assertEquals("B202", override(id)?.location)
+    }
+
+    @Test
+    fun `详情页清除操作遇到新的教务调课时保留个人修改`() = runTest {
+        val id = importWithOverride()
+        val shown = repo.currentSchedule().sessions.single()
+        sync(monday.copy(location = "B202"))
+        assertEquals(false, repo.clearOverride(shown))
+        assertEquals(overriddenAt503(id), override(id))
+        assertEquals(true, repo.clearOverride(repo.currentSchedule().sessions.single()))
+        assertNull(override(id))
+    }
+
     @Test
     fun `同课同教室的新排课有独立编号时不继承原记录的个人教室`() = runTest {
         val whole = monday.copy(endPeriod = 6)
