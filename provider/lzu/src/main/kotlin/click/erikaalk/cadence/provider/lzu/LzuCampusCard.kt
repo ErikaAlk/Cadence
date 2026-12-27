@@ -18,7 +18,6 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicLong
 
 class LzuCampusCard(private val mobile: LzuMobile) : CampusCardAdapter {
     override val transportNotice = "学校校园卡接口使用 HTTP，校园卡令牌、余额和付款码会明文传输。学校账号密码仅通过 HTTPS 发送。"
@@ -32,31 +31,47 @@ class LzuCampusCard(private val mobile: LzuMobile) : CampusCardAdapter {
         val accountLock = Mutex()
         var epid: String? = null
     }
+    internal class CardCache {
+        @Volatile var generation = 0L
+            private set
+        private var cached: CardSession? = null
+
+        @Synchronized fun clear() {
+            generation++
+            cached = null
+        }
+
+        @Synchronized fun current(source: ProviderSession): CardSession? = cached?.takeIf {
+            it.source == source && System.nanoTime() - it.createdAt < TimeUnit.MINUTES.toNanos(5)
+        }
+
+        @Synchronized fun store(card: CardSession): Boolean {
+            if (generation != card.generation) return false
+            cached = card
+            return true
+        }
+
+        @Synchronized fun reject(card: CardSession) {
+            if (cached === card) cached = null
+        }
+    }
+
     private val exchangeLock = Mutex()
-    private val cacheGuard = Any()
-    private val generation = AtomicLong()
-    @Volatile private var cached: CardSession? = null
+    private val cache = CardCache()
 
-    override fun clearSession() = synchronized(cacheGuard) {
-        generation.incrementAndGet()
-        cached = null
-    }
+    override fun clearSession() = cache.clear()
 
-    private suspend fun cardSession(session: ProviderSession): ProviderResult<CardSession> = exchangeLock.withLock {
-        cached?.takeIf { it.source == session && it.generation == generation.get() &&
-            System.nanoTime() - it.createdAt < TimeUnit.MINUTES.toNanos(5) }?.let {
-            return@withLock ProviderResult.Success(it)
-        }
-        val version = generation.get()
-        val result = exchange(session, version)
-        synchronized(cacheGuard) {
-            if (version != generation.get()) ProviderResult.Failure(ProviderError.AuthExpired)
-            else {
-                if (result is ProviderResult.Success) cached = result.value
-                result
+    private suspend fun cardSession(session: ProviderSession, version: Long = cache.generation): ProviderResult<CardSession> =
+        exchangeLock.withLock {
+            val current = cache.current(session)
+            if (version != cache.generation) return@withLock ProviderResult.Failure(ProviderError.AuthExpired)
+            if (current != null) return@withLock ProviderResult.Success(current)
+            val result = exchange(session, version)
+            if (version != cache.generation || result is ProviderResult.Success && !cache.store(result.value)) {
+                return@withLock ProviderResult.Failure(ProviderError.AuthExpired)
             }
+            result
         }
-    }
 
     private suspend fun exchange(session: ProviderSession, version: Long): ProviderResult<CardSession> {
         if (!LzuMobile.hasSession(session)) return ProviderResult.Failure(ProviderError.AuthExpired)
@@ -73,18 +88,19 @@ class LzuCampusCard(private val mobile: LzuMobile) : CampusCardAdapter {
     }
 
     private suspend fun <T> withCard(session: ProviderSession, block: suspend (CardSession) -> ProviderResult<T>): ProviderResult<T> {
-        val initial = cardSession(session)
+        val version = cache.generation
+        suspend fun read(card: CardSession): ProviderResult<T> {
+            val result = block(card)
+            if (result is ProviderResult.Failure && result.error == ProviderError.AuthExpired) cache.reject(card)
+            return result
+        }
+        val initial = cardSession(session, version)
         if (initial is ProviderResult.Failure) return initial
-        val card = (initial as ProviderResult.Success).value
-        val result = block(card)
+        val result = read((initial as ProviderResult.Success).value)
         if (result !is ProviderResult.Failure || result.error != ProviderError.AuthExpired) return result
-        // 令牌被学校拒绝后重新兑换一次；网络错误不重复请求。
-        exchangeLock.withLock { if (cached === card) cached = null }
-        if (card.generation != generation.get()) return ProviderResult.Failure(ProviderError.AuthExpired)
-        val renewed = cardSession(session)
-        return when (renewed) {
+        return when (val renewed = cardSession(session, version)) {
             is ProviderResult.Failure -> renewed
-            is ProviderResult.Success -> block(renewed.value)
+            is ProviderResult.Success -> read(renewed.value)
         }
     }
 
