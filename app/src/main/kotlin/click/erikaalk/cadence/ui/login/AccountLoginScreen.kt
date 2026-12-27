@@ -75,7 +75,7 @@ fun AccountLoginScreen(sourceId: String, onBack: () -> Unit, onConnected: () -> 
     }
 
     CadencePage(title = "学校账号登录", onBack = onBack, scrolledPx = { scroll.value.toFloat() }, snap = scroll) { padding ->
-        Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(padding)) {
+        Column(Modifier.fillMaxSize().imePadding().verticalScroll(scroll).padding(padding)) {
             CoCard {
                 Column(Modifier.padding(CoTokens.List.paddingH)) {
                     CoTextField(form.username, { form.username = it; form.error = null }, label = "学校账号", enabled = !form.busy,

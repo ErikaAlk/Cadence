@@ -75,6 +75,7 @@
         <activity
             android:name=".ui.login.LoginActivity"
             android:exported="false"
+            android:windowSoftInputMode="adjustResize"
             android:label="@string/login_title" />
 
         <!-- 课表对外接口：读课表、加活动，见 share/ScheduleShareProvider 与 docs/对外接口.md -->
