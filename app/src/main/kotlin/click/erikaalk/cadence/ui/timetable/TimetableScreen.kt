@@ -313,6 +313,7 @@ private fun TimetableContent(
     // 记住点下去那一刻的对象的话，刚隐藏的课开关还显示关着，再拨一次也恢复不回来。
     // 隐藏的课照样在 schedule.sessions 里（只是 resolver 不让它出现在网格上），所以面板不会因为隐藏而关掉
     var detailSessionId by remember { mutableStateOf<String?>(null) }
+    var detailDate by remember { mutableStateOf<LocalDate?>(null) }
     val detailSession = detailSessionId?.let { id -> schedule.sessions.firstOrNull { it.id == id } }
     val planSheets = viewModel<PlanSheetState>(key = "timetable")
 
@@ -371,7 +372,10 @@ private fun TimetableContent(
                 coupleColors = coupleColors,
                 weekOffset = weekOffset,
                 bottomInset = bottomInset,
-                onSessionClick = { detailSessionId = it.id },
+                onSessionClick = { session, date ->
+                    detailSessionId = session.id
+                    detailDate = date
+                },
                 onPlanClick = { planSheets.detail = it },
                 onDayPlansClick = { planSheets.day = it },
             )
@@ -381,9 +385,17 @@ private fun TimetableContent(
     }
 
     detailSession?.let { session ->
+        val adjustment = remember(resolver, detailDate, session.id) {
+            detailDate?.let { date ->
+                resolver.adjustmentOn(date)?.takeIf { change ->
+                    change.classesOf != null && resolver.classesOn(date).any { it.session.id == session.id }
+                }
+            }
+        }
         CourseDetailSheet(
             session = session,
             schedule = schedule,
+            adjustment = adjustment,
             onDismiss = { detailSessionId = null },
         )
     }
@@ -462,7 +474,7 @@ private fun WeekPage(
     coupleColors: CoupleColors?,
     weekOffset: Int,
     bottomInset: Dp,
-    onSessionClick: (EffectiveSession) -> Unit,
+    onSessionClick: (EffectiveSession, LocalDate?) -> Unit,
     onPlanClick: (PlanItem) -> Unit,
     onDayPlansClick: (LocalDate) -> Unit,
 ) {
@@ -510,7 +522,7 @@ private fun WeekPage(
                         coupleColors = coupleColors,
                         maxPeriod = maxPeriod,
                         scale = scale,
-                        onSessionClick = onSessionClick,
+                        onSessionClick = { session -> onSessionClick(session, dates.getOrNull(index)) },
                         onPlanClick = onPlanClick,
                     )
                 }

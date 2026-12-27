@@ -31,8 +31,10 @@ import click.erikaalk.cadence.domain.OverrideField
 import click.erikaalk.cadence.domain.WeekSetText
 import click.erikaalk.cadence.graph
 import click.erikaalk.cadence.model.Course
+import click.erikaalk.cadence.model.DayAdjustment
 import click.erikaalk.cadence.model.EffectiveSession
 import click.erikaalk.cadence.model.Schedule
+import click.erikaalk.cadence.ui.Format
 import click.erikaalk.coloroskit.components.CoAlertDialog
 import click.erikaalk.coloroskit.components.CoBarAction
 import click.erikaalk.coloroskit.components.CoBottomSheet
@@ -60,6 +62,7 @@ private val DAY_NAMES = listOf("周一", "周二", "周三", "周四", "周五",
 fun CourseDetailSheet(
     session: EffectiveSession,
     schedule: Schedule,
+    adjustment: DayAdjustment?,
     onDismiss: () -> Unit,
 ) {
     val graph = LocalContext.current.graph
@@ -95,10 +98,14 @@ fun CourseDetailSheet(
                 fun value(title: String, text: String) = row { p ->
                     CoListItem(title, p, trailing = CoTrailing.Status(text, arrow = false))
                 }
-                val day = DAY_NAMES[session.dayOfWeek.value - 1]
+                adjustment?.classesOf?.let { original ->
+                    value("本次上课", Format.date(adjustment.date) + " " + DAY_NAMES[adjustment.date.dayOfWeek.value - 1])
+                    value("原定日期", Format.date(original) + " " + DAY_NAMES[original.dayOfWeek.value - 1])
+                }
+                val day = DAY_NAMES[(adjustment?.date?.dayOfWeek ?: session.dayOfWeek).value - 1]
                 value("时间", if (start != null && end != null) "$day ${start.format(TIME)}-${end.format(TIME)}" else day)
                 value("节次", "第 ${session.startPeriod}-${session.endPeriod} 节")
-                value("周次", WeekSetText.describe(session.weeks))
+                value(if (adjustment == null) "周次" else "常规周次", WeekSetText.describe(session.weeks))
                 value("教室", session.location.orEmpty().ifBlank { "未填" })
                 value("教师", session.teacher.orEmpty().ifBlank { "未填" })
             }
