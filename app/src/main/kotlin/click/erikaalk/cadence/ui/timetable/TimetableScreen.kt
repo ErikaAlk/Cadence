@@ -709,8 +709,7 @@ private fun DayColumn(
     ) {
         mine.forEach { entry ->
             CourseBlock(
-                session = entry.session,
-                active = entry.activeThisWeek,
+                entry = entry,
                 colorIndex = coupleColors?.mine ?: entry.session.course.colorIndex,
                 lane = myLanes[entry.session.id] ?: LanePosition(0, 1),
                 cell = cell,
@@ -789,6 +788,7 @@ private fun BoxScope.PartnerBlock(
 
     val label = buildString {
         append("TA 的课，").append(session.name)
+        append("，").append(DAY_NAMES[entry.day.value - 1])
         append("，").append(session.startTime).append(" 到 ").append(session.endTime)
         session.location?.let { append("，").append(it) }
         append(coveredCourseDescription(cover.covered))
@@ -859,8 +859,7 @@ internal fun coveredCourseDescription(covered: List<WeekGridEntry>) = buildStrin
 
 @Composable
 private fun BoxScope.CourseBlock(
-    session: EffectiveSession,
-    active: Boolean,
+    entry: WeekGridEntry,
     /** 平时是课程自己的颜色；情侣课表开着时是"我的课"那一个，见 [CoupleColors]。 */
     colorIndex: Int,
     lane: LanePosition,
@@ -871,6 +870,8 @@ private fun BoxScope.CourseBlock(
     val colors = cadenceColors
     val shape = CadenceShape.block
 
+    val session = entry.session
+    val active = entry.activeThisWeek
     // 本周实心、非本周空心。只靠颜色深浅区分不够——真机上淡色实心块照样像"这周有课"。
     // 空心块上的字用正文色：次要色压在浅色的褐上只有 4.46:1（CourseColorContrastTest 钉着）
     val background = if (active) colors.courseColor(colorIndex) else colors.dimmedCourseFill(colorIndex)
@@ -879,6 +880,7 @@ private fun BoxScope.CourseBlock(
     val label = buildString {
         if (!active) append("非本周，")
         append(session.course.shownName)
+        append("，").append(DAY_NAMES[entry.day.value - 1])
         append("，第 ").append(session.startPeriod).append("-").append(session.endPeriod).append(" 节")
         session.location?.takeIf { it.isNotBlank() }?.let { append("，").append(it) }
         session.teacher?.takeIf { it.isNotBlank() }?.let { append("，").append(it) }
@@ -952,7 +954,7 @@ private fun BoxScope.PlanBlock(entry: PlanGridEntry, lane: PlanLane, cell: Dp, o
             .cadenceClickable(onClick)
             .padding(horizontal = BLOCK_PADDING_H, vertical = BLOCK_PADDING_V)
             .clearAndSetSemantics {
-                contentDescription = listOfNotNull("计划", plan.title, time, "已完成".takeIf { plan.done }).joinToString("，")
+                contentDescription = listOfNotNull("计划", plan.title, DAY_NAMES[entry.day.value - 1], time, "已完成".takeIf { plan.done }).joinToString("，")
             },
     ) {
         PlanBlockLines(
