@@ -53,6 +53,7 @@ class LzuHttp(client: OkHttpClient = defaultClient()) {
     data class Page(val url: String, val html: String)
 
     internal data class WebResponse(val raw: okhttp3.Response, val bytes: ByteArray?) {
+        val redirect = if (raw.isRedirect) raw.header("Location")?.let(raw.request.url::resolve) else null
         val error: ProviderError?
             get() = when {
                 raw.isSuccessful || raw.isRedirect -> null
@@ -65,6 +66,7 @@ class LzuHttp(client: OkHttpClient = defaultClient()) {
     internal suspend fun readPage(request: Request): ProviderResult<WebResponse> =
         suspendCancellableCoroutine { continuation ->
             val started = System.nanoTime()
+            fun elapsed() = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
             val log = ProviderLog.requestLogger(TAG)
             val call = endpoint.get(request.url.toString(), request.headers.toMap())
             continuation.invokeOnCancellation { call.cancel() }
@@ -72,7 +74,10 @@ class LzuHttp(client: OkHttpClient = defaultClient()) {
                 override fun onResponse(call: Call<ByteArray>, response: Response<ByteArray>) {
                     response.errorBody()?.close()
                     if (continuation.isActive) {
-                        continuation.resume(ProviderResult.Success(WebResponse(response.raw(), response.body())))
+                        val page = WebResponse(response.raw(), response.body())
+                        val destination = page.redirect?.let { " → " + brief(it) }.orEmpty()
+                        log("GET ${brief(request.url)} → ${response.code()}$destination · ${elapsed()} 毫秒")
+                        continuation.resume(ProviderResult.Success(page))
                     }
                 }
 
@@ -80,7 +85,7 @@ class LzuHttp(client: OkHttpClient = defaultClient()) {
                     if (!continuation.isActive) return
                     if (error !is IOException) return continuation.resumeWithException(error)
                     val type = error.javaClass.simpleName
-                    log("读取教务网页 $type ${TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)} 毫秒")
+                    log("读取教务网页 $type ${elapsed()} 毫秒")
                     continuation.resume(ProviderResult.Failure(ProviderError.Network(type)))
                 }
             })
@@ -114,11 +119,9 @@ class LzuHttp(client: OkHttpClient = defaultClient()) {
             page.raw.let { r ->
                 jar.absorb(r.headers("Set-Cookie"), current)
                 if (r.isRedirect) {
-                    val location = r.header("Location")
-                        ?: return ProviderResult.Failure(ProviderError.Server(r.code))
-                    val next = current.resolve(location)
+                    if (r.header("Location") == null) return ProviderResult.Failure(ProviderError.Server(r.code))
+                    val next = page.redirect
                         ?: return ProviderResult.Failure(ProviderError.Unknown("跳转地址不合法"))
-                    ProviderLog.d(TAG, "GET " + brief(current) + " → " + r.code + " → " + brief(next))
                     if (isAuthRedirect(next)) {
                         return ProviderResult.Failure(ProviderError.AuthExpired)
                     }
@@ -126,7 +129,6 @@ class LzuHttp(client: OkHttpClient = defaultClient()) {
                     hops++
                     return@let
                 }
-                ProviderLog.d(TAG, "GET " + brief(current) + " → " + r.code)
                 page.error?.let { return ProviderResult.Failure(it) }
                 val bytes = page.bytes
                     ?: return ProviderResult.Failure(ProviderError.ParseFailed("响应没有正文"))

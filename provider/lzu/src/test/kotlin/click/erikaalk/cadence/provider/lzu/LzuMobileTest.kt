@@ -18,6 +18,35 @@ import java.nio.file.Path
 import kotlin.test.*
 
 class LzuMobileTest {
+    @Test fun `网页跳转和正常响应各记录一次耗时并隐藏查询参数`() = runBlocking<Unit> {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/menu") { exchange ->
+            exchange.use {
+                it.responseHeaders.add("Location", "/course?student=private")
+                it.sendResponseHeaders(302, -1)
+            }
+        }
+        server.createContext("/course") { exchange ->
+            exchange.use { it.sendResponseHeaders(200, -1) }
+        }
+        server.start()
+        try {
+            val http = LzuHttp()
+            val (_, trace) = ProviderLog.capture {
+                val request = Request.Builder().url("http://127.0.0.1:${server.address.port}/menu?student=private").build()
+                val menu = assertIs<ProviderResult.Success<LzuHttp.WebResponse>>(http.readPage(request)).value
+                val next = requireNotNull(menu.redirect)
+                http.readPage(request.newBuilder().url(next).build())
+            }
+            assertEquals(2, trace.size)
+            assertContains(trace.first(), Regex("""/menu → 302 → 127.0.0.1/course · \d+ 毫秒"""))
+            assertContains(trace.last(), Regex("""/course → 200 · \d+ 毫秒"""))
+            assertFalse(trace.any { "private" in it })
+        } finally {
+            server.stop(0)
+        }
+    }
+
     @Test fun `网页登录失效和普通拒绝访问分别处理`() = runBlocking<Unit> {
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         for (code in listOf(401, 403)) {
