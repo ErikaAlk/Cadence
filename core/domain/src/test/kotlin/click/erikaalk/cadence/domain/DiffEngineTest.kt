@@ -15,6 +15,23 @@ import java.time.DayOfWeek
 
 class DiffEngineTest {
 
+    @Test
+    fun `单双周分别换教室和周次时按重合周数匹配`() {
+        for (id in listOf(null, "shared")) {
+            val original = local("c", "实验", sessions = listOf(
+                localSession("odd", "c", weeks = WeekSet.odd(1, 7), location = "A", remoteId = id),
+                localSession("even", "c", weeks = WeekSet.even(2, 8), location = "B", remoteId = id),
+            ))
+            val odd = remoteSession(weeks = WeekSet.odd(1, 9), location = "C", remoteId = id)
+            val even = remoteSession(weeks = WeekSet.even(2, 6), location = "D", remoteId = id)
+            for (order in listOf(listOf(even, odd), listOf(odd, even))) {
+                val result = DiffEngine.diff(listOf(original), remote(NormalizedCourse("c", "实验", order)))
+                val matches = result.changedCourses.single().changedSessions.associate { it.local.id to it.remote }
+                assertEquals(mapOf("odd" to odd, "even" to even), matches)
+            }
+        }
+    }
+
     private fun local(
         id: String,
         name: String,

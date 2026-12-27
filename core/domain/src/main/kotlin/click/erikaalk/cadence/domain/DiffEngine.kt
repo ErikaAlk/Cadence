@@ -299,9 +299,13 @@ object DiffEngine {
             val left = locals.filterNot { takenLocal[it] }
             if (left.isEmpty()) return
             val right = remotes.filterNot { takenRemote[it] }
+            // 整组的重合周数只用于打破总分相同的平局。
+            val scale = minOf(left.size, right.size).toLong() * WeekSet.MAX_WEEK + 1
             assignBest(left, right, { li, ri ->
                 val score = score(local[li], remote[ri])
-                if (sameId) score + 1 else score.takeIf { it >= MIN_SCORE } ?: 0
+                if (!sameId && score < MIN_SCORE) return@assignBest 0L
+                val base = if (sameId) score + 1 else score
+                base * scale + (local[li].weeks intersect remote[ri].weeks).count
             }, ::take)
         }
 
@@ -321,7 +325,7 @@ object DiffEngine {
     private inline fun assignBest(
         left: List<Int>,
         right: List<Int>,
-        weight: (Int, Int) -> Int,
+        weight: (Int, Int) -> Long,
         take: (Int, Int) -> Unit,
     ) {
         if (left.isEmpty() || right.isEmpty()) return
@@ -330,12 +334,12 @@ object DiffEngine {
         val rows = if (transpose) right else left
         val columns = if (transpose) left else right
         val weights = Array(rows.size) { i ->
-            IntArray(columns.size) { j ->
+            LongArray(columns.size) { j ->
                 if (transpose) weight(columns[j], rows[i]) else weight(rows[i], columns[j])
             }
         }
         for ((j, i) in maximumWeightAssignment(weights).withIndex()) {
-            if (i < 0 || weights[i][j] == 0) continue
+            if (i < 0 || weights[i][j] == 0L) continue
             val li = if (transpose) columns[j] else rows[i]
             val ri = if (transpose) rows[i] else columns[j]
             take(li, ri)
@@ -343,22 +347,22 @@ object DiffEngine {
     }
 
     /** 矩形匈牙利算法。用负分作代价，零分表示不配对。内部第 0 列是每次搜索的起点。 */
-    private fun maximumWeightAssignment(weights: Array<IntArray>): IntArray {
+    private fun maximumWeightAssignment(weights: Array<LongArray>): IntArray {
         if (weights.isEmpty()) return IntArray(0)
         val width = weights.first().size
-        val rowPotential = IntArray(weights.size + 1)
-        val colPotential = IntArray(width + 1)
+        val rowPotential = LongArray(weights.size + 1)
+        val colPotential = LongArray(width + 1)
         val owner = IntArray(width + 1)
         val previous = IntArray(width + 1)
         for (row in 1..weights.size) {
             owner[0] = row
             var column = 0
             val used = BooleanArray(width + 1)
-            val distance = IntArray(width + 1) { Int.MAX_VALUE }
+            val distance = LongArray(width + 1) { Long.MAX_VALUE }
             do {
                 used[column] = true
                 val current = owner[column]
-                var delta = Int.MAX_VALUE
+                var delta = Long.MAX_VALUE
                 var next = 0
                 for (j in 1..width) {
                     if (used[j]) continue
