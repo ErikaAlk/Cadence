@@ -91,12 +91,13 @@ object ForegroundSync {
         val app = context.applicationContext
         val graph = app.graph
         val openedAt = graph.sync.restoreRevision
+        val read = graph.sync.foregroundRead(openedAt)
         val connection = graph.couple.connectionRevision
         val partner = graph.couple.partnerRevision
         tasks.submit(graph.scope, openedAt, register = { registerSessions(app) },
-            couple = { syncCouple(app, openedAt, connection, partner) }) { revision ->
+            couple = { syncCouple(app, openedAt, connection, partner) }) {
             for (source in graph.repository.currentSources()) {
-                when (val outcome = graph.sync.syncOnOpen(source, revision)) {
+                when (val outcome = read(source)) {
                     is SyncOutcome.Applied -> ProviderLog.d(
                         TAG,
                         "打开同步：" + outcome.diff.changeCount + " 处变化，" + outcome.conflicts.size + " 处和本地覆盖冲突",

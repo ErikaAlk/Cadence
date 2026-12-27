@@ -12,6 +12,24 @@ import kotlin.test.assertSame
 import kotlin.test.assertEquals
 
 class ScheduleRequestsTest {
+    @Test fun `读取期间切回前台时排队的请求复用同账号同备份版本的失败结果`() = runTest {
+        val requests = ScheduleRequests(this)
+        val gate = CompletableDeferred<SyncOutcome>()
+        val first = requests.start("school", 1, 2, gate::await)
+        val queued = requests.onOpen(2)
+        val otherRestore = requests.onOpen(3)
+        val failure = SyncOutcome.Failed(ProviderError.Server(503, scheduleWeek = 19))
+        gate.complete(failure)
+        first.await()
+        assertSame(first, queued("school", 1))
+        assertSame(failure, queued("school", 1)?.await())
+        assertEquals(null, queued("school", 2))
+        assertEquals(null, queued("other", 1))
+        assertEquals(null, otherRestore("school", 1))
+        assertEquals(null, requests.onOpen(2)("school", 1))
+        assertNotSame(first, requests.start("school", 1, 2, gate::await))
+    }
+
     @Test fun `诊断期间学校指定的间隔对同一账号的自动同步生效`() {
         val window = ScheduleRetryWindow()
         window.recordFailure("school", 2, ProviderError.Server(503, retryAfterSeconds = 30), 500)
