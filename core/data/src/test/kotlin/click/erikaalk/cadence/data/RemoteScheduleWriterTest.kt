@@ -35,6 +35,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
+import click.erikaalk.cadence.provider.CampusWallet
 import click.erikaalk.cadence.provider.ProviderRegistry
 import click.erikaalk.cadence.provider.ProviderSession
 import click.erikaalk.cadence.provider.ProviderResult
@@ -1283,10 +1284,14 @@ class RemoteScheduleWriterTest {
         val source = ScheduleSource("school", "school", "教务", SourceType.SCHOOL, authState = AuthState.CONNECTED)
         repo.upsertSource(source)
         accounts.withSourceLock(source.id) {
+            val wallets = listOf(CampusWallet("校园卡", "0.00", "元"))
+            accounts.recordWallets(source.id, wallets)
             accounts.recordScheduleSession(source.id, null, ProviderResult.Failure(ProviderError.Network("连接中断")))
             assertEquals(AuthState.CONNECTED, repo.source(source.id)?.authState)
+            assertEquals(wallets, accounts.cachedWallets(source.id)?.wallets)
             accounts.recordScheduleSession(source.id, null, ProviderResult.Failure(ProviderError.AuthExpired))
             assertEquals(AuthState.AUTH_EXPIRED, repo.source(source.id)?.authState)
+            assertNull(accounts.cachedWallets(source.id))
         }
     }
 

@@ -142,9 +142,18 @@ class SchoolAccounts(
         val previous = accountState(sourceId)
         accountStates[sourceId] = AccountState(previous.revision + 1)
         previous.changed.complete(Unit)
+        clearSessionCache(sourceId)
+    }
+
+    private fun clearSessionCache(sourceId: String) {
         recentLogins.clear(sourceId)
         walletCache.remove(sourceId)
         registry[sourceId]?.campusCard?.clearSession()
+    }
+
+    private suspend fun markExpired(sourceId: String) {
+        clearSessionCache(sourceId)
+        repository.setAuthState(sourceId, AuthState.AUTH_EXPIRED)
     }
 
     fun cachedWallets(sourceId: String): CampusWalletSnapshot? = walletCache[sourceId]
@@ -192,14 +201,14 @@ class SchoolAccounts(
         if (credentials == null) {
             // 网页登录只保存会话。使用账号密码刷新时无需解密旧会话。
             if (fresh) authStore.load(sourceId)?.let { return@withContext ProviderResult.Success(it) }
-            repository.setAuthState(sourceId, AuthState.AUTH_EXPIRED)
+            markExpired(sourceId)
             return@withContext ProviderResult.Failure(ProviderError.AuthExpired)
         }
         recentLogins.clear(sourceId)
         val result = checkNotNull(registry[sourceId]?.account).login(credentials.first, credentials.second)
         if (result is ProviderResult.Success) authStore.save(sourceId, result.value)
         else if (result is ProviderResult.Failure && result.error == ProviderError.AuthExpired)
-            repository.setAuthState(sourceId, AuthState.AUTH_EXPIRED)
+            markExpired(sourceId)
         result
     }
 
@@ -223,10 +232,13 @@ class SchoolAccounts(
         }
     }
 
+    /** 持有来源锁并确认会话有效后记录余额。 */
+    internal fun recordWallets(sourceId: String, wallets: List<CampusWallet>) {
+        walletCache[sourceId] = CampusWalletSnapshot(wallets, System.currentTimeMillis())
+    }
+
     suspend fun wallets(sourceId: String): ProviderResult<List<CampusWallet>> =
-        cardRequest(sourceId, onSuccess = { wallets ->
-            walletCache[sourceId] = CampusWalletSnapshot(wallets, System.currentTimeMillis())
-        }) { adapter, session -> adapter.wallets(session) }
+        cardRequest(sourceId, onSuccess = { recordWallets(sourceId, it) }) { adapter, session -> adapter.wallets(session) }
 
     suspend fun paymentCode(sourceId: String): ProviderResult<CampusPaymentCode> =
         cardRequest(sourceId) { adapter, session -> adapter.paymentCode(session) }
@@ -470,7 +482,7 @@ class SchoolAccounts(
         result: ProviderResult<NormalizedSchedule>,
     ) {
         if (result is ProviderResult.Failure && result.error == ProviderError.AuthExpired) {
-            repository.setAuthState(sourceId, AuthState.AUTH_EXPIRED)
+            markExpired(sourceId)
         } else if (refreshed != null) {
             withContext(Dispatchers.IO) { authStore.save(sourceId, refreshed) }
         }
