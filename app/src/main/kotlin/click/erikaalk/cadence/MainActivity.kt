@@ -20,14 +20,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.ViewModel
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.launch
 import click.erikaalk.cadence.model.AuthState
 import click.erikaalk.cadence.model.ScheduleSource
-import click.erikaalk.cadence.ui.login.LoginActivity
 import click.erikaalk.cadence.ui.settings.CampusCardScreen
 import click.erikaalk.cadence.core.designsystem.R as DesignR
 import click.erikaalk.cadence.designsystem.CadenceTheme
@@ -141,10 +138,6 @@ private enum class RootDialog { CurrentWeek, Semester }
  */
 @Composable
 private fun CadenceRoot() {
-    val context = LocalContext.current
-    val graph = context.graph
-    val sources by graph.uiSources.collectAsStateWithLifecycle()
-    val cardSource = sources.firstOrNull { graph.registry[it.providerId]?.campusCard != null }
     var tab by rememberSaveable { mutableStateOf(Tab.Timetable) }
     val navigation = viewModel<NavigationViewModel>()
     var page by navigation.page
@@ -176,13 +169,8 @@ private fun CadenceRoot() {
                         onOpenSemester = { rootDialog = RootDialog.Semester },
                     )
                     Tab.CampusCard -> CampusCardScreen(
-                        sourceId = connectedCardSourceId(cardSource),
-                        loginExpired = cardSource?.authState == AuthState.AUTH_EXPIRED,
                         bottomExtra = barRoom,
                         onTransactions = { sourceId -> page = SubPage.CardTransactions(sourceId) },
-                        onLogin = {
-                            cardSource?.let { context.startActivity(LoginActivity.intent(context, it.providerId)) }
-                        },
                     )
                 }
                 CoFloatingNavigationBar(

@@ -24,6 +24,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import click.erikaalk.cadence.connectedCardSourceId
+import click.erikaalk.cadence.model.AuthState
+import click.erikaalk.cadence.ui.login.LoginActivity
 import click.erikaalk.cadence.designsystem.component.*
 import click.erikaalk.cadence.designsystem.CadenceType
 import click.erikaalk.cadence.designsystem.cadenceColors
@@ -51,13 +55,15 @@ internal fun CampusWalletSnapshot.isRecent(now: Long) = now - updatedAt in 0L un
 
 @Composable
 fun CampusCardScreen(
-    sourceId: String?,
-    loginExpired: Boolean,
     bottomExtra: Dp,
-    onLogin: () -> Unit,
     onTransactions: (String) -> Unit,
 ) {
-    val graph = LocalContext.current.graph
+    val context = LocalContext.current
+    val graph = context.graph
+    val sources by graph.uiSources.collectAsStateWithLifecycle()
+    val cardSource = sources.firstOrNull { graph.registry[it.providerId]?.campusCard != null }
+    val sourceId = connectedCardSourceId(cardSource)
+    val loginExpired = cardSource?.authState == AuthState.AUTH_EXPIRED
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val scroll = rememberScrollState()
     var snapshot by remember(sourceId) { mutableStateOf(sourceId?.let { graph.accounts.cachedWallets(it) }) }
@@ -75,12 +81,13 @@ fun CampusCardScreen(
     }
     LaunchedEffect(sourceId, loginExpired) {
         if (loginExpired) rechargeSourceId = null
+        if (sourceId == null) return@LaunchedEffect
         val enabled = graph.settings.current().campusCardAutoCode
         autoCode = enabled
         if (shouldOpenPaymentCode(sourceId, enabled, lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED), autoCodeHandled)) {
             showCode = true
         }
-        if (sourceId != null) autoCodeHandled = true
+        autoCodeHandled = true
     }
     LaunchedEffect(sourceId, refresh) {
         val source = sourceId ?: return@LaunchedEffect
@@ -96,6 +103,7 @@ fun CampusCardScreen(
 
     CadencePage(title = "校园卡", bottomExtra = bottomExtra, scrolledPx = { scroll.value.toFloat() }, snap = scroll) { padding ->
         Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(padding)) {
+            if (cardSource == null) return@Column
             if (sourceId == null) {
                 CardGroup {
                     row { p ->
@@ -103,7 +111,7 @@ fun CampusCardScreen(
                             if (loginExpired) "重新登录学校账号" else "登录学校账号",
                             p,
                             trailing = CoTrailing.Arrow,
-                            onClick = onLogin,
+                            onClick = { context.startActivity(LoginActivity.intent(context, cardSource.providerId)) },
                         )
                     }
                 }
