@@ -86,7 +86,7 @@ class LzuHttp(client: OkHttpClient = defaultClient()) {
                     if (error !is IOException) return continuation.resumeWithException(error)
                     val type = error.javaClass.simpleName
                     log("读取教务网页 $type ${elapsed()} 毫秒")
-                    continuation.resume(ProviderResult.Failure(ProviderError.Network(type)))
+                    continuation.resume(ProviderResult.Failure(ProviderError.Network(error)))
                 }
             })
         }

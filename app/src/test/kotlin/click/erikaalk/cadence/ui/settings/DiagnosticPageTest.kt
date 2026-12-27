@@ -20,6 +20,16 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 
 class DiagnosticPageTest {
+    @Test fun `诊断区分学校请求超时与普通断网`() {
+        for (error in listOf(java.net.SocketTimeoutException(), java.io.InterruptedIOException("timeout"))) {
+            val timeout = ProviderResult.Failure(ProviderError.Network(error))
+            assertTrue(describeSchedule(timeout).contains("超时"))
+        }
+        val disconnected = ProviderResult.Failure(ProviderError.Network(java.net.ConnectException()))
+        assertFalse(describeSchedule(disconnected).contains("超时"))
+        assertFalse(ProviderError.Network(java.io.InterruptedIOException("interrupted")).timedOut)
+    }
+
     @Test fun `重新登录清除已有结果且拒绝迟到的同步结果`() = runBlocking {
         val page = SubPage.Source("school")
         page.sync { SyncOutcome.NoChanges }

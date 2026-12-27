@@ -100,7 +100,13 @@ sealed interface ProviderResult<out T> {
  */
 sealed interface ProviderError {
     /** 网络不通、超时。可以稍后自动重试。 */
-    data class Network(val detail: String) : ProviderError
+    data class Network(val detail: String, val timedOut: Boolean = false) : ProviderError {
+        constructor(error: java.io.IOException) : this(
+            error.javaClass.simpleName,
+            error is java.net.SocketTimeoutException ||
+                error is java.io.InterruptedIOException && error.message == "timeout",
+        )
+    }
 
     /** 会话失效，需要用户重新登录。**不要自动重试。** */
     data object AuthExpired : ProviderError

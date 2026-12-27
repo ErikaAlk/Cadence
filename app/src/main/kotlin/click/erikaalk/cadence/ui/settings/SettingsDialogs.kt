@@ -365,7 +365,7 @@ internal fun describeSchedule(result: ProviderResult<NormalizedSchedule>, timing
             is ProviderError.ParseFailed -> "${e.detail}。请核对学校课表，本地课表没有改动。"
 
             ProviderError.AuthExpired -> "登录已失效，请重新登录。"
-            is ProviderError.Network -> "网络不通：" + e.detail
+            is ProviderError.Network -> if (e.timedOut) "教务请求超时，请稍后重试。" else "无法连接学校，请检查网络。"
             is ProviderError.Server -> "学校服务器返回 " + e.code
             is ProviderError.Unknown -> e.detail
         } + timing?.let { "\n$it" }.orEmpty()

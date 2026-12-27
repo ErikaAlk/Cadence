@@ -85,7 +85,7 @@ internal class MobileTransport(client: OkHttpClient, encrypted: Boolean = false)
                 if (!continuation.isActive) return
                 val failure = when (error) {
                     is SerializationException -> mobileParseFailure("学校接口返回的 JSON 不完整或格式无效")
-                    is java.io.IOException -> ProviderResult.Failure(ProviderError.Network(error.javaClass.simpleName))
+                    is java.io.IOException -> ProviderResult.Failure(ProviderError.Network(error))
                     else -> return continuation.resumeWithException(error)
                 }
                 record(error.javaClass.simpleName)

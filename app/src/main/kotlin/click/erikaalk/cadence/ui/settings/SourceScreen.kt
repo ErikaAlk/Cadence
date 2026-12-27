@@ -228,7 +228,8 @@ private fun describe(outcome: SyncOutcome): String = when (outcome) {
     SyncOutcome.ScheduleRestored -> "已保留导入的课表，本次同步已停止"
     is SyncOutcome.Failed -> when (val error = outcome.error) {
         is ProviderError.ParseFailed -> "${error.detail}。本地课表没有改动"
-        is ProviderError.Network -> "无法连接学校，请检查网络。本地课表没有改动"
+        is ProviderError.Network -> if (error.timedOut) "教务请求超时，请稍后重试。本地课表没有改动"
+            else "无法连接学校，请检查网络。本地课表没有改动"
         is ProviderError.Server -> "学校服务异常（${error.code}），请稍后重试。本地课表没有改动"
         ProviderError.AuthExpired -> "登录已失效，请重新登录"
         is ProviderError.Unknown -> "同步失败，本地课表没有改动"

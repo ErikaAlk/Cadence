@@ -50,7 +50,8 @@ internal class AccountLoginViewModel : ViewModel() {
                 }
                 is ProviderResult.Failure -> error = when (val reason = result.error) {
                     ProviderError.AuthExpired -> "学校未通过登录验证，请核对账号和密码"
-                    is ProviderError.Network -> "无法连接学校，请检查网络后重试"
+                    is ProviderError.Network -> if (reason.timedOut) "学校登录请求超时，请稍后重试"
+                        else "无法连接学校，请检查网络后重试"
                     is ProviderError.Server -> "学校服务暂时无法使用（${reason.code}），请稍后重试"
                     is ProviderError.ParseFailed -> reason.detail
                     is ProviderError.Unknown -> "未能完成登录，请稍后重试"
