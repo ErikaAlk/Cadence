@@ -49,7 +49,7 @@ object LzuScheduleParser {
     internal fun parse(doc: Document): Outcome {
         val title = doc.title()
         loginPage(doc, title)?.let { return it }
-        if (LzuProvider.isOtherSchedule(title.filterNot(Char::isWhitespace))) {
+        if (LzuProvider.ScheduleLabels.isOtherSchedule(title.filterNot(Char::isWhitespace))) {
             return Outcome.NotASchedule("网页标题指向其他课表")
         }
 
@@ -66,7 +66,7 @@ object LzuScheduleParser {
         }
 
         for (child in table.element.children()) {
-            if (child.normalName() == "caption" && LzuProvider.isOtherSchedule(child.text().filterNot(Char::isWhitespace))) {
+            if (child.normalName() == "caption" && LzuProvider.ScheduleLabels.isOtherSchedule(child.text().filterNot(Char::isWhitespace))) {
                 return Outcome.NotASchedule("表格标题指向其他课表")
             }
         }

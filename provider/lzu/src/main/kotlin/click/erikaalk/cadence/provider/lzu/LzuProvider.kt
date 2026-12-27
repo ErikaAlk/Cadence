@@ -220,13 +220,13 @@ class LzuProvider(
                 link.getElementsByTag("img").asSequence().map { it.attr("alt") }
             val names = labels.filter { it.isNotBlank() }.map { it.filterNot(Char::isWhitespace) }.toList()
             val attribute = if (frame) "src" else "href"
-            if (names.any(::isOtherSchedule)) {
+            if (names.any(ScheduleLabels::isOtherSchedule)) {
                 // 页面源码也会列出这些地址，先排除明确属于其他类型的入口。
                 link.absUrl(attribute).academicRequestUrl()?.let(seen::add)
                 for (url in targets) url.academicRequestUrl()?.let(seen::add)
                 continue
             }
-            val current = names.any { currentSchedule.containsMatchIn(it) }
+            val current = names.any(ScheduleLabels::isCurrentSchedule)
             if (current) currentTargets += targets else embedded += targets
             if (frame) {
                 if (current) currentTerm += link.absUrl("src") else frames += link.absUrl("src")
@@ -234,7 +234,7 @@ class LzuProvider(
                 if (TIMETABLE_TARGET.containsMatchIn(link.attr("href"))) {
                     if (current) currentTargets += link.absUrl("href") else personal += link.absUrl("href")
                 } else if (current) currentTerm += link.absUrl("href")
-                else if (names.any { scheduleLabel.containsMatchIn(it) }) menu += link.absUrl("href")
+                else if (names.any(ScheduleLabels::isSchedule)) menu += link.absUrl("href")
             }
         }
         val found = Followables(
@@ -263,6 +263,10 @@ class LzuProvider(
 
         private const val MAX_PAGES = 24
         private const val LOG_LINKS = 6
+    }
+
+    /** 网页入口与表格标题共用，读取本地课表或移动端课表时无需编译网页匹配规则。 */
+    internal object ScheduleLabels {
         private const val OTHER_TYPE = "(?:教师|教室|班级)"
         private const val CURRENT_TERM = "(?:本学期|当前学期)"
         private fun suffix(label: String) = """课(?:程)?表[（(【:：-]?$label[）)】]?$"""
@@ -273,9 +277,11 @@ class LzuProvider(
         private val currentSchedule = Regex("""$CURRENT_TERM$STUDENT?课(?:程)?表(?!格)|${suffix(CURRENT_TERM)}""")
         private val scheduleLabel = Regex("""课(?:程)?表(?!格)""")
 
-        internal fun isOtherSchedule(compactLabel: String): Boolean =
+        fun isOtherSchedule(compactLabel: String): Boolean =
             otherSchedule.containsMatchIn(compactLabel) || otherTerm.containsMatchIn(compactLabel)
 
+        fun isCurrentSchedule(compactLabel: String) = currentSchedule.containsMatchIn(compactLabel)
+        fun isSchedule(compactLabel: String) = scheduleLabel.containsMatchIn(compactLabel)
     }
 }
 
