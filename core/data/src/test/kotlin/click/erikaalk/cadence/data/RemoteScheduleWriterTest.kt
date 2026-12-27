@@ -201,6 +201,25 @@ class RemoteScheduleWriterTest {
     private suspend fun pending() = OverrideConflicts.pending(repo.currentSchedule().sessions)
 
     @Test
+    fun `多门课跨批撤销排课时保留剩余课时及其他来源的个人修改`() = runTest {
+        val courses = (1..3).map { index ->
+            val slots = (1..340).map { monday.copy(sourceSessionId = "s$index-$it", location = "教室$it") }
+            NormalizedCourse("c$index", "课程$index", slots)
+        }
+        val schedule = remote().copy(courses = courses)
+        writer.commit(schedule)
+        writer.commit(remote(monday).copy(sourceId = "other"))
+        val keep = db.sessions().getAll().filter { it.location == "教室340" || it.location == monday.location }
+        assertEquals(4, keep.size)
+        for (session in keep) repo.setOverride(SessionOverride(session.id, location = "A101"))
+        val reduced = schedule.copy(courses = courses.map { it.copy(sessions = it.sessions.takeLast(1)) })
+        writer.commit(reduced)
+        assertEquals(keep.map { it.id }.toSet(), db.sessions().getAll().map { it.id }.toSet())
+        for (session in keep) assertEquals("A101", override(session.id)?.location)
+        assertEquals(SyncOutcome.NoChanges, writer.commit(reduced))
+    }
+
+    @Test
     fun `多门课同时调课时批量读取本来源个人修改并保留全部冲突`() = runTest {
         val courses = (1..12).map { index ->
             NormalizedCourse("c$index", "课程$index", listOf(monday.copy(location = "原教室$index")))

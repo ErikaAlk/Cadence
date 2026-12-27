@@ -82,7 +82,7 @@ class RemoteScheduleWriter(private val db: CadenceDatabase, private val repo: Sc
 
         // 只删这个来源的课；手动课程 sourceId 不同，天然不会被 diff 带上
         val removable = diff.removedCourses.filter { it.sourceId == diff.sourceId && !it.isManual }
-        if (removable.isNotEmpty()) db.courses().deleteByIds(removable.map { it.id })
+        for (batch in removable.chunked(DELETE_BATCH_SIZE)) db.courses().deleteByIds(batch.map { it.id })
 
         val overrides = edits ?: if (diff.changedCourses.any { it.changedSessions.isNotEmpty() }) {
             sourceOverrides()
@@ -113,15 +113,14 @@ class RemoteScheduleWriter(private val db: CadenceDatabase, private val repo: Sc
         val courses = mutableListOf<CourseEntity>()
         val added = mutableListOf<SessionEntity>()
         val updated = mutableListOf<SessionEntity>()
+        val removedIds = mutableListOf<String>()
         val edited = mutableListOf<EffectiveSession>()
         val now = Instant.now()
         for (change in changes) {
             val course = if (change.nameChange != null || change.courseIdChanged) {
                 RemoteMerge.mergeCourse(change.local, change.remote, now).also { courses += it.toEntity() }
             } else change.local
-            if (change.removedSessions.isNotEmpty()) {
-                db.sessions().deleteByIds(change.removedSessions.map { it.id })
-            }
+            change.removedSessions.mapTo(removedIds) { it.id }
             change.addedSessions.mapTo(added) { newSession(course.id, it).toEntity() }
             change.sessionIdsChanged.mapTo(updated) { (local, remote) -> RemoteMerge.mergeSession(local, remote).toEntity() }
             for (sc in change.changedSessions) {
@@ -131,10 +130,16 @@ class RemoteScheduleWriter(private val db: CadenceDatabase, private val repo: Sc
                 edited += EffectiveSession(merged, course, override)
             }
         }
+        for (batch in removedIds.chunked(DELETE_BATCH_SIZE)) db.sessions().deleteByIds(batch)
         if (courses.isNotEmpty()) db.courses().updateAll(courses)
         if (added.isNotEmpty()) db.sessions().insert(added)
         if (updated.isNotEmpty()) db.sessions().updateAll(updated)
         return OverrideConflicts.pending(edited)
+    }
+
+    private companion object {
+        // 每个编号都会占用一个 SQLite 绑定参数。
+        const val DELETE_BATCH_SIZE = 500
     }
 
     private fun newSession(courseId: String, remote: NormalizedSession) = CourseSession(
