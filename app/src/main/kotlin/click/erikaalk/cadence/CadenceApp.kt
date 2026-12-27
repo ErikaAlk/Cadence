@@ -13,10 +13,13 @@ import click.erikaalk.cadence.data.ScheduleRepository
 import click.erikaalk.cadence.data.SettingsStore
 import click.erikaalk.cadence.data.SyncCoordinator
 import click.erikaalk.cadence.data.db.CadenceDatabase
+import click.erikaalk.cadence.domain.ActiveSessionResolver
 import click.erikaalk.cadence.domain.OverrideConflict
+import click.erikaalk.cadence.domain.OverrideConflicts
 import click.erikaalk.cadence.model.AuthState
 import click.erikaalk.cadence.model.PeriodDefinition
 import click.erikaalk.cadence.model.PeriodSchedule
+import click.erikaalk.cadence.model.Schedule
 import click.erikaalk.cadence.model.ScheduleSource
 import click.erikaalk.cadence.model.SessionOverride
 import click.erikaalk.cadence.model.SourceType
@@ -31,10 +34,21 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.LocalTime
+
+/** 同一份课表的教学周和冲突一并发布，避免同步后短暂显示上一份课表的提示。 */
+internal class UiTimetable(schedule: Schedule) {
+    val resolver = ActiveSessionResolver(schedule)
+    val conflicts = OverrideConflicts.pending(schedule.sessions)
+    val conflictsBySource = if (conflicts.isEmpty()) emptyMap() else {
+        val sources = schedule.sessions.associate { it.id to it.course.sourceId }
+        conflicts.groupBy { sources.getValue(it.sessionId) }
+    }
+}
 
 /**
  * 手写依赖容器。不上 Hilt：Widget / Worker / Receiver 直接
@@ -81,6 +95,9 @@ class CadenceGraph(private val app: Application) {
     // 叠在一起的页面共用一次 Room 订阅。最后一个页面离开后释放课表，后台任务仍直接读库。
     private val whileVisible = SharingStarted.WhileSubscribed(replayExpirationMillis = 0)
     val uiSchedule by lazy { repository.observeSchedule().stateIn(scope, whileVisible, null) }
+    internal val uiTimetable by lazy {
+        uiSchedule.map { it?.let(::UiTimetable) }.stateIn(scope, whileVisible, null)
+    }
     val uiPlans by lazy { plans.observeAll().stateIn(scope, whileVisible, null) }
     val uiSources by lazy { repository.observeSources().stateIn(scope, whileVisible, emptyList()) }
 

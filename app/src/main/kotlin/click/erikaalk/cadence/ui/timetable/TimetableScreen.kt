@@ -71,7 +71,6 @@ import click.erikaalk.cadence.designsystem.component.CadencePage
 import click.erikaalk.cadence.designsystem.component.CadenceText
 import click.erikaalk.cadence.domain.ActiveSessionResolver
 import click.erikaalk.cadence.domain.CourseAbbrev
-import click.erikaalk.cadence.domain.OverrideConflicts
 import click.erikaalk.cadence.domain.PartnerCover
 import click.erikaalk.cadence.domain.PartnerGridEntry
 import click.erikaalk.cadence.domain.PlanGridEntry
@@ -161,7 +160,7 @@ fun TimetableScreen(
     val scope = rememberCoroutineScope()
     val colors = cadenceColors
 
-    val schedule by graph.uiSchedule.collectAsStateWithLifecycle()
+    val timetable by graph.uiTimetable.collectAsStateWithLifecycle()
     val settings by graph.settings.settings
         .collectAsStateWithLifecycle(initialValue = CadenceSettings())
     val partner by graph.couple.partner.collectAsStateWithLifecycle()
@@ -173,10 +172,12 @@ fun TimetableScreen(
     var jumpTo by remember { mutableStateOf<Int?>(null) }
     var showConflicts by remember { mutableStateOf(false) }
 
-    val current = schedule
+    val snapshot = timetable
+    val resolver = snapshot?.resolver
+    val current = resolver?.schedule
     val currentPlans = plans
     // 打开 App 时的同步在后台跑，用户正看着这一页：教务改了覆盖过的值，得在这里看得到
-    val conflicts = remember(current) { current?.let { OverrideConflicts.pending(it.sessions) }.orEmpty() }
+    val conflicts = snapshot?.conflicts.orEmpty()
     val couple = settings.couple
     val coupleOn = couple.showOnTimetable
     val shownPartner = partner?.takeIf { coupleOn }
@@ -184,7 +185,6 @@ fun TimetableScreen(
         (current.sessions.isNotEmpty() || currentPlans.isNotEmpty() ||
             (shownPartner?.firstMonday != null && shownPartner.sessions.isNotEmpty()))
     val shown = week.takeIf { hasContent }
-    val resolver = remember(current) { current?.let(::ActiveSessionResolver) }
     val today = LocalToday.current
     val target = resolver?.displayWeekFor(today)
 

@@ -30,7 +30,6 @@ import click.erikaalk.cadence.data.SyncOutcome
 import click.erikaalk.cadence.designsystem.component.CadencePage
 import click.erikaalk.cadence.designsystem.component.CardGroup
 import click.erikaalk.cadence.designsystem.component.dangerItem
-import click.erikaalk.cadence.domain.OverrideConflicts
 import click.erikaalk.cadence.graph
 import click.erikaalk.cadence.model.AuthState
 import click.erikaalk.cadence.provider.ProviderError
@@ -68,16 +67,14 @@ fun SourceScreen(page: SubPage.Source, onBack: () -> Unit) {
 
     val sources by graph.uiSources.collectAsStateWithLifecycle()
     val settings by graph.settings.settings.collectAsStateWithLifecycle(initialValue = CadenceSettings())
-    val schedule by graph.uiSchedule.collectAsStateWithLifecycle()
+    val timetable by graph.uiTimetable.collectAsStateWithLifecycle()
     val running by graph.sync.running.collectAsStateWithLifecycle()
     val syncing = sourceId in running
     var confirmLogout by remember { mutableStateOf(false) }
     val diagnosticScope = viewModel<NavigationViewModel>().viewModelScope
     var showConflicts by remember { mutableStateOf(false) }
     // 这个来源的课上、教务改了覆盖过的值的那几处。同步结果的 Snackbar 一闪就没，这一行一直挂到拿完主意
-    val conflicts = remember(schedule, sourceId) {
-        schedule?.let { s -> OverrideConflicts.pending(s.sessions.filter { it.course.sourceId == sourceId }) }.orEmpty()
-    }
+    val conflicts = timetable?.conflictsBySource?.get(sourceId).orEmpty()
 
     val loginLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode == Activity.RESULT_OK) page.loginSucceeded()
