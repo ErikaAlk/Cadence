@@ -10,7 +10,7 @@
 
 需求原文在 [设计需求.md](设计需求.md)，架构与不变量在 [CLAUDE.md](CLAUDE.md)。
 
-设置中的「云端备份」支持手动备份、每日自动备份和历史恢复，包含课表、课程覆盖、提醒设置及重新加密的连接凭据。填写统一 HTTPS 地址和恢复密钥后保存配置；解锁手机前请立即备份并确认历史记录。恢复密钥需要另外保存在电脑或密码管理器。构建依赖同级 [app-cloud-backup](../app-cloud-backup)，部署与恢复管理说明见该项目。
+设置中的「云端备份」支持手动备份、每日自动备份和历史恢复，包含课表、课程覆盖、提醒设置及重新加密的连接凭据。备份保存在自己的 WebDAV 服务器。填写自己的 WebDAV 地址、用户名、登录密码和加密密码后保存配置；解锁手机前请立即备份并确认历史记录。加密密码需要另外保存在电脑或密码管理器，忘记后无法恢复。备份格式与恢复管理说明见 [cloud-backup](cloud-backup/README.md)。
 界面的设计来源是设计库 [coloros-ui-kit](https://github.com/ErikaAlk/coloros-ui-kit)（ColorOS 17 规范），
 项目自己的覆盖在 [docs/设计规范.md](docs/设计规范.md)。
 
@@ -32,7 +32,7 @@
 
 #### 凭据与会话
 
-账号密码通过 HTTPS 发给学校移动端服务。应用使用 Android Keystore 和 AES-GCM 加密本机凭据与会话，切换账号时一起保存。Android 系统备份和设备迁移均排除认证文件。应用内的云端备份会使用恢复密钥加密账号密码与会话。
+账号密码通过 HTTPS 发给学校移动端服务。应用使用 Android Keystore 和 AES-GCM 加密本机凭据与会话，切换账号时一起保存。Android 系统备份和设备迁移均排除认证文件。应用内的云端备份会使用加密密码加密账号密码与会话。
 
 - **账号密码登录**直接打开输入页，保留浏览器 Cookie。登录成功后 30 秒内，首次同步或解析诊断可复用新会话。退出、切换账号或校园卡重新认证后，这次复用机会失效。
 - **网页登录**会先清除旧 Cookie，再加载认证页。多个路径存在同名 Cookie 时，优先使用登录完成页的值。登录成功后清除原账号密码，只保留新会话。
@@ -701,7 +701,7 @@ promoted ongoing 通知即可，已在真机上看到胶囊。
 
 ## Build / Run
 
-使用 JBR 21。将 `app-cloud-backup` 和 `coloros-ui-kit` 与本仓库并排放在 `code/` 下。工作树和备份库使用同一份设计库。指定其他位置时，将 `COLOROS_UI_KIT_ANDROID_DIR` 设为设计库的 Android 工程绝对路径。
+使用 JBR 21。将 `coloros-ui-kit` 与本仓库并排放在 `code/` 下。指定其他位置时，将 `COLOROS_UI_KIT_ANDROID_DIR` 设为设计库的 Android 工程绝对路径。
 
 ```bash
 export JAVA_HOME="/c/Program Files/Android/Android Studio/jbr"
