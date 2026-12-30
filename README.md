@@ -1,3 +1,9 @@
+<p align="center">
+  <strong><a href="https://github.com/ErikaAlk/Cadence/releases/latest/download/Cadence.apk">下载最新版 APK</a></strong> ·
+  <a href="https://github.com/ErikaAlk/Cadence/releases/latest">发布说明</a> ·
+  <a href="#从测试版换装">测试版换装指南</a>
+</p>
+
 <div align="center">
   <img src="docs/icon-preview.svg" width="112" height="112" alt="Cadence 应用图标">
   <h1>Cadence</h1>
@@ -5,7 +11,7 @@
   <p>Android 8.0+ 大学课表 · 无广告 · 离线可查 · 无需注册 Cadence 账号</p>
   <p>
     <a href="#从源码编译安装">编译安装</a> ·
-    <a href="更新记录.md">更新记录</a> ·
+    <a href="CHANGELOG.md">更新记录</a> ·
     <a href="#接入新学校">接入新学校</a> ·
     <a href="https://github.com/ErikaAlk/Cadence/issues">问题反馈</a>
   </p>
@@ -38,9 +44,17 @@
 > [!IMPORTANT]
 > 请单独保存加密密码。忘记密码后，无法恢复已有备份。
 
+## 从测试版换装
+
+从 v0.4.0 起，公开安装包使用 Cadence 专用签名。此前使用调试签名的测试版无法直接覆盖安装。
+
+1. 先核对所有校园卡充值。**卸载会删除本机数据，待核对的充值记录无法从备份恢复。**
+2. 在旧版「设置」中选择「导出到文件」，将课表 JSON 保存到下载目录或电脑，确认文件已保存。课表文件不含登录信息。
+3. 卸载测试版，安装正式版，在「设置」中选择「从文件导入」，按需重新登录学校账号。
+
 ## 从源码编译安装
 
-目前 GitHub 上暂无预编译 APK。安装 JDK 21 和 Android SDK Platform 37，将 `JAVA_HOME` 指向 JDK 目录，`ANDROID_HOME` 指向 Android SDK 根目录。然后在同一目录下下载 [coloros-ui-kit](https://github.com/ErikaAlk/coloros-ui-kit) 和 Cadence。
+安装 JDK 21 和 Android SDK Platform 37，将 `JAVA_HOME` 指向 JDK 目录，`ANDROID_HOME` 指向 Android SDK 根目录。然后在同一目录下下载 [coloros-ui-kit](https://github.com/ErikaAlk/coloros-ui-kit) 和 Cadence。
 
 ```sh
 git clone https://github.com/ErikaAlk/coloros-ui-kit.git

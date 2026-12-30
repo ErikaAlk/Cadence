@@ -33,10 +33,17 @@ data class BackupSnapshot(val name: String, val createdAt: Instant, val size: Lo
             Part("%s.%03d".format(Locale.ROOT, name, index + 1), offset, minOf(PART_SIZE, size - offset))
         }
 
+    internal fun storedParts(sizes: Map<String, Long>): List<Part>? {
+        // 旧版不分段，缓存的备份名称也没有记录上传方式。
+        if (sizes[name] == size) return listOf(Part(name, 0, size))
+        if (size <= PART_SIZE || (size - 1) / PART_SIZE >= sizes.size.toLong()) return null
+        return parts().takeIf { parts -> parts.all { sizes[it.name] == it.length } }
+    }
+
     companion object {
         /** Cloudflare 单次上传上限为 100 MB。分段大小决定如何识别已有备份，不能更改。 */
         internal const val PART_SIZE = 64L * 1024 * 1024
-        private val partSuffix = Regex("""\.\d{3}$""")
+        private val partSuffix = Regex("""\.\d{3,}$""")
 
         private val pattern = Regex("""(\d{8}T\d{6}Z)-(\d+)-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.backup""")
         private val time = DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss'Z'").withZone(ZoneOffset.UTC)
@@ -46,8 +53,8 @@ data class BackupSnapshot(val name: String, val createdAt: Instant, val size: Lo
 
         /** 根据目录中的文件名和大小，列出每一段都完整的备份。 */
         internal fun complete(sizes: Map<String, Long>): List<BackupSnapshot> =
-            sizes.keys.mapNotNull { parse(it.replace(partSuffix, "")) }.distinct()
-                .filter { snapshot -> snapshot.parts().all { sizes[it.name] == it.length } }
+            sizes.keys.asSequence().map { it.replace(partSuffix, "") }.distinct()
+                .mapNotNull { parse(it) }.filter { it.storedParts(sizes) != null }.toList()
 
         /** 目录里的其他文件返回 null。 */
         fun parse(name: String): BackupSnapshot? = pattern.matchEntire(name)?.let {
@@ -85,13 +92,17 @@ class WebDavStore(address: String, username: String, password: String, private v
         if (!exists) DavCollection(client, folder).mkCol(null) {}
     }
 
-    fun list(): List<BackupSnapshot> {
-        ensureFolder()
+    private fun fileSizes(): Map<String, Long> {
         val sizes = mutableMapOf<String, Long>()
         DavCollection(client, folder).propfind(1, GetContentLength.NAME) { response, _ ->
             response[GetContentLength::class.java]?.let { sizes[response.hrefName()] = it.contentLength }
         }
-        return BackupSnapshot.complete(sizes).sortedByDescending { it.createdAt }
+        return sizes
+    }
+
+    fun list(): List<BackupSnapshot> {
+        ensureFolder()
+        return BackupSnapshot.complete(fileSizes()).sortedByDescending { it.createdAt }
     }
 
     /** 上传后重新读取目录，确认服务器上的文件大小完整，并返回最新列表。 */
@@ -102,10 +113,12 @@ class WebDavStore(address: String, username: String, password: String, private v
     }
 
     fun download(snapshot: BackupSnapshot, target: File) {
+        val parts = checkNotNull(snapshot.storedParts(fileSizes())) { "云端备份不存在或不完整，请刷新历史记录" }
         target.outputStream().use { output ->
-            for (part in snapshot.parts()) {
+            for (part in parts) {
                 resource(part).get("*/*", Headers.headersOf("Accept-Encoding", "identity")) { response ->
-                    requireNotNull(response.body).byteStream().use { it.copyTo(output) }
+                    val bytes = requireNotNull(response.body).byteStream().use { it.copyTo(output) }
+                    check(bytes == part.length) { "下载的备份文件大小不符" }
                 }
             }
         }

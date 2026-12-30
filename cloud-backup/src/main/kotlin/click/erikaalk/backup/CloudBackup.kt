@@ -34,6 +34,8 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 interface BackupHooks {
+    /** 由应用自行合并的本机设置文件，不参与通用的导出和覆盖。 */
+    val localPreferenceFiles: Set<String> get() = emptySet()
     fun onBackupStarted(context: Context) {}
     fun includePreference(name: String, key: String): Boolean = true
     fun includeFile(path: String): Boolean = true
@@ -168,7 +170,7 @@ class CloudBackup private constructor(val context: Context, private val hooks: B
         val directory = File(context.dataDir, "shared_prefs")
         for (file in directory.listFiles().orEmpty().filter { it.name.endsWith(".xml") }.sortedBy { it.name }) {
             val name = file.name.removeSuffix(".xml")
-            if (name.startsWith("androidx.work.")) continue
+            if (name.startsWith("androidx.work.") || name in hooks.localPreferenceFiles) continue
             val values = JSONObject()
             context.getSharedPreferences(name, Context.MODE_PRIVATE).all.toSortedMap().forEach { (key, value) ->
                 if (hooks.includePreference(name, key)) {
@@ -346,11 +348,21 @@ class CloudBackup private constructor(val context: Context, private val hooks: B
             if (target.exists()) check(target.deleteRecursively())
             val source = File(stage, name)
             if (source.isDirectory) check(source.copyRecursively(target)) else check(target.mkdirs())
+            if (name == "shared_prefs") {
+                // 每次重试均从原始目录复制。保留 Android 写入中断时使用的 .bak 文件。
+                for (pref in hooks.localPreferenceFiles) {
+                    require(pref.matches(Regex("[A-Za-z0-9_.-]+")))
+                    for (suffix in listOf(".xml", ".xml.bak")) {
+                        val local = File(old, pref + suffix)
+                        if (local.isFile) local.copyTo(File(target, local.name))
+                    }
+                }
+            }
             target.walkBottomUp().forEach(::syncPath)
             syncPath(target.parentFile!!)
         }
         val preferences = manifest.getJSONObject("preferences")
-        preferences.keys().forEach { name ->
+        preferences.keys().asSequence().filterNot { it in hooks.localPreferenceFiles }.forEach { name ->
             val editor = context.getSharedPreferences(name, Context.MODE_PRIVATE).edit().clear()
             val values = preferences.getJSONObject(name)
             values.keys().forEach { key -> putPreference(editor, key, values.getJSONObject(key)) }

@@ -194,7 +194,7 @@ class CadenceApp : Application() {
     override fun attachBaseContext(base: Context) {
         super.attachBaseContext(base)
         click.erikaalk.backup.CloudBackup.install(base, object : click.erikaalk.backup.BackupHooks {
-            override fun includePreference(name: String, key: String) = name != "cadence_auth"
+            override val localPreferenceFiles = setOf("cadence_auth")
             override fun exportSecrets(context: Context) = click.erikaalk.cadence.data.AuthStore(context).exportForCloudBackup()
             override fun importSecrets(context: Context, secrets: org.json.JSONObject) {
                 click.erikaalk.cadence.data.AuthStore(context).restoreFromCloudBackup(secrets)
