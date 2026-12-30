@@ -33,14 +33,14 @@
 
 ## 换手机时带走课表
 
-可以将课表、个人修改、提醒设置和已保存的连接凭据加密备份到自己的 WebDAV 服务器。支持手动备份、每日自动备份和从历史记录恢复。详见[云端备份说明](cloud-backup/README.md)。
+可以将课表、个人修改、提醒设置和已保存的连接凭据加密备份到自己的 WebDAV 服务器。支持手动备份、每日自动备份和从历史记录恢复。创建备份需要系统 SQLite 3.27 或更高版本。详见[云端备份说明](cloud-backup/README.md)。
 
 > [!IMPORTANT]
 > 请单独保存加密密码。忘记密码后，无法恢复已有备份。
 
 ## 从源码编译安装
 
-目前 GitHub 上暂无预编译 APK。准备好 JDK 21 和 Android SDK Platform 37，在同一目录下下载 [coloros-ui-kit](https://github.com/ErikaAlk/coloros-ui-kit) 和 Cadence。
+目前 GitHub 上暂无预编译 APK。安装 JDK 21 和 Android SDK Platform 37，将 `JAVA_HOME` 指向 JDK 目录，`ANDROID_HOME` 指向 Android SDK 根目录。然后在同一目录下下载 [coloros-ui-kit](https://github.com/ErikaAlk/coloros-ui-kit) 和 Cadence。
 
 ```sh
 git clone https://github.com/ErikaAlk/coloros-ui-kit.git
