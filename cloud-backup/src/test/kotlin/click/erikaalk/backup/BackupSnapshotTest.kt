@@ -10,6 +10,18 @@ class BackupSnapshotTest {
     private fun sizes(snapshot: BackupSnapshot) = snapshot.parts().associate { it.name to it.length }
 
     @Test
+    fun `旧版大文件和分段文件都可恢复且同名只列一次`() {
+        val snapshot = BackupSnapshot.create(time, BackupSnapshot.PART_SIZE + 1)
+        val original = mapOf(snapshot.name to snapshot.size)
+        val cached = requireNotNull(BackupSnapshot.parse(snapshot.name))
+        assertEquals(original, cached.storedParts(original)!!.associate { it.name to it.length })
+        assertEquals(sizes(snapshot), cached.storedParts(sizes(snapshot))!!.associate { it.name to it.length })
+        assertEquals(listOf(snapshot), BackupSnapshot.complete(original))
+        assertEquals(listOf(snapshot), BackupSnapshot.complete(original + sizes(snapshot)))
+        assertTrue(BackupSnapshot.complete(mapOf(snapshot.name to snapshot.size - 1)).isEmpty())
+    }
+
+    @Test
     fun `不超过分段大小的备份保存为一个同名文件`() {
         for (size in listOf(1L, BackupSnapshot.PART_SIZE)) {
             val snapshot = BackupSnapshot.create(time, size)
