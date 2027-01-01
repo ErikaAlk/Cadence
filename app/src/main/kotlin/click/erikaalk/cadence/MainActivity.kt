@@ -43,6 +43,7 @@ import click.erikaalk.cadence.ui.settings.CoupleScreen
 import click.erikaalk.cadence.ui.settings.CurrentWeekDialog
 import click.erikaalk.cadence.ui.settings.HiddenCoursesScreen
 import click.erikaalk.cadence.ui.settings.RemindersScreen
+import click.erikaalk.cadence.ui.settings.AppAccessScreen
 import click.erikaalk.cadence.ui.settings.SemesterSheet
 import click.erikaalk.cadence.ui.settings.SettingsScreen
 import click.erikaalk.cadence.ui.settings.SourceScreen
@@ -193,6 +194,7 @@ private fun CadenceRoot() {
                     is SubPage.Source -> SourceScreen(page = shown, onBack = back)
                     is SubPage.CardTransactions -> click.erikaalk.cadence.ui.settings.CampusTransactionsScreen(shown.sourceId, back)
                     SubPage.Reminders -> RemindersScreen(onBack = back)
+                    SubPage.AppAccess -> AppAccessScreen(onBack = back)
                     SubPage.Couple -> CoupleScreen(onBack = back)
                     is SubPage.ManualCourse -> ManualCourseEditor(shown, onDone = back)
                     SubPage.HiddenCourses -> HiddenCoursesScreen(onBack = back)

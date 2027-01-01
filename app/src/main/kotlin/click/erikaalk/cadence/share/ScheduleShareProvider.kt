@@ -8,6 +8,7 @@ import android.content.pm.PackageManager
 import android.database.Cursor
 import android.database.MatrixCursor
 import android.net.Uri
+import android.os.Bundle
 import click.erikaalk.cadence.data.PlanRepository
 import click.erikaalk.cadence.data.PlanWrite
 import click.erikaalk.cadence.data.PlanWriteOutcome
@@ -40,14 +41,18 @@ import java.time.ZoneId
  * content://click.erikaalk.cadence.schedule/plans/<外部 ID>                  改完成状态、删（WRITE_SCHEDULE）
  * ```
  *
- * - 读要 [PERMISSION]，写要 [WRITE_PERMISSION]，都是 dangerous 级，用户在调用方那边点允许。
+ * - 两个地址都分别检查读取和写入授权，原地址还要有系统权限。
  * - 加进来的活动是手动课程，同一个调用方、同一个名字的并成一门课（晚自习一周一次，不该是几十门课）。
  *   只能动调用方自己加的（ID 前面拼上调用方包名），碰不到教务课程。
  * - 数据全部经 [classesBetween]、[calendarDaysBetween] 走 `ActiveSessionResolver`：周次、单双周、
  *   隐藏课程、放假调休的判断和课表页、提醒是同一处（不变量 1、6、11）。
  * - 时间按本机时区换成毫秒给出去，调用方不必知道作息表。
  */
-class ScheduleShareProvider : ContentProvider() {
+open class ScheduleShareProvider : ContentProvider() {
+
+    private fun enforce(scope: AccessScope) {
+        if (!allowed(scope)) throw SecurityException("请在 Cadence 中授权${scope.title}")
+    }
 
     override fun onCreate(): Boolean = true
 
@@ -58,6 +63,7 @@ class ScheduleShareProvider : ContentProvider() {
         selectionArgs: Array<out String>?,
         sortOrder: String?,
     ): Cursor {
+        enforce(AccessScope.READ)
         val path = uri.pathSegments.singleOrNull()
         if (path == PATH_PLANS) return plans(uri)
         require(path == PATH_CLASSES || path == PATH_DAYS) { "只提供 $PATH_CLASSES、$PATH_DAYS 和 $PATH_PLANS" }
@@ -156,6 +162,7 @@ class ScheduleShareProvider : ContentProvider() {
      * 返回 null，调用方自己提醒。
      */
     override fun insert(uri: Uri, values: ContentValues?): Uri? {
+        enforce(AccessScope.WRITE)
         requireNotNull(values) { "没有内容" }
         if (uri.pathSegments.firstOrNull() == PATH_PLANS) return applyPlans(listOf(planPut(uri, values))).single().uri
         require(uri.pathSegments == listOf(PATH_EVENTS)) { "只能往 $PATH_EVENTS 和 $PATH_PLANS 写" }
@@ -188,12 +195,14 @@ class ScheduleShareProvider : ContentProvider() {
 
     /** 只有一件事走 update：把自己写入的一项计划标成做完或没做完。 */
     override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?): Int {
+        enforce(AccessScope.WRITE)
         if (uri.pathSegments.firstOrNull() != PATH_PLANS) throw UnsupportedOperationException("改活动就再 insert 一次同一个 external_id")
         return applyPlans(listOf(planMark(uri, requireNotNull(values) { "没有内容" }))).single().changedCount()
     }
 
     /** 拿掉一次活动或一项计划，返回拿掉了几条（0 或 1）。 */
     override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int {
+        enforce(AccessScope.WRITE)
         if (uri.pathSegments.firstOrNull() == PATH_PLANS) return applyPlans(listOf(PlanWrite.Remove(planIdOf(uri)))).single().changedCount()
         val externalId = uri.pathSegments.takeIf { it.size == 2 && it[0] == PATH_EVENTS }?.get(1)
         require(externalId != null && EXTERNAL_ID.matches(externalId)) { "只能删 $PATH_EVENTS/<external_id>" }
@@ -212,6 +221,7 @@ class ScheduleShareProvider : ContentProvider() {
      * 活动没有批量语义，还是系统默认的逐条执行。
      */
     override fun applyBatch(operations: ArrayList<ContentProviderOperation>): Array<ContentProviderResult> {
+        enforce(AccessScope.WRITE)
         if (operations.none { it.uri.pathSegments.firstOrNull() == PATH_PLANS }) return super.applyBatch(operations)
         return applyPlans(operations.map(::planWrite)).toTypedArray()
     }
@@ -276,7 +286,7 @@ class ScheduleShareProvider : ContentProvider() {
         val outcomes = runBlocking { graph.plans.applyFromApp(app, name, writes) }
         return writes.zip(outcomes) { write, outcome ->
             ContentProviderResult(
-                Uri.parse("content://$AUTHORITY/$PATH_PLANS").buildUpon()
+                Uri.parse("content://${if (this is ConnectedScheduleProvider) CONNECTED_AUTHORITY else AUTHORITY}/$PATH_PLANS").buildUpon()
                     .appendPath(write.externalId)
                     .appendQueryParameter("outcome", outcome.wireName())
                     .build(),
@@ -298,6 +308,7 @@ class ScheduleShareProvider : ContentProvider() {
 
     companion object {
         const val AUTHORITY = "click.erikaalk.cadence.schedule"
+        const val CONNECTED_AUTHORITY = "click.erikaalk.cadence.access.schedule"
         const val PERMISSION = "click.erikaalk.cadence.permission.READ_SCHEDULE"
         const val WRITE_PERMISSION = "click.erikaalk.cadence.permission.WRITE_SCHEDULE"
         const val PATH_CLASSES = "classes"
@@ -347,4 +358,9 @@ class ScheduleShareProvider : ContentProvider() {
             "week",           // 那天是第几教学周，学期外为空：课表页翻不到，只在计划页看得到
         )
     }
+}
+
+class ConnectedScheduleProvider : ScheduleShareProvider() {
+    override fun call(method: String, arg: String?, extras: Bundle?): Bundle? =
+        accessStatus(method, arg, AccessScope.READ, AccessScope.WRITE)
 }

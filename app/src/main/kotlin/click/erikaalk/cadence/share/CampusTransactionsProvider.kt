@@ -12,11 +12,11 @@ import kotlinx.coroutines.runBlocking
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
 
-class CampusTransactionsProvider : ContentProvider() {
+open class CampusTransactionsProvider : ContentProvider() {
     override fun onCreate() = true
 
     override fun query(uri: Uri, projection: Array<out String>?, selection: String?, selectionArgs: Array<out String>?, sortOrder: String?): Cursor {
-        require(callingPackage == "click.erikaalk.minto") { "校园卡交易仅向 Minto 提供" }
+        if (!allowed(AccessScope.CAMPUS)) throw SecurityException("请在 Cadence 中授权读取校园卡交易记录")
         val graph = requireNotNull(context).graph
         return runBlocking {
             graph.awaitSources()
@@ -66,4 +66,9 @@ class CampusTransactionsProvider : ContentProvider() {
     override fun insert(uri: Uri, values: ContentValues?): Uri = throw UnsupportedOperationException("只读接口")
     override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?) = throw UnsupportedOperationException("只读接口")
     override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?) = throw UnsupportedOperationException("只读接口")
+}
+
+class ConnectedCampusProvider : CampusTransactionsProvider() {
+    override fun call(method: String, arg: String?, extras: Bundle?): Bundle? =
+        accessStatus(method, arg, AccessScope.CAMPUS)
 }

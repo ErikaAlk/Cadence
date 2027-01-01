@@ -288,6 +288,9 @@ fun SettingsScreen(
                         onClick = { onOpen(SubPage.Reminders) },
                     )
                 }
+                row { p ->
+                    CoListItem("应用授权", p, trailing = CoTrailing.Arrow, onClick = { onOpen(SubPage.AppAccess) })
+                }
             }
 
             // ── 小组件 ──
