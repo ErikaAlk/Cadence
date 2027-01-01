@@ -8,21 +8,26 @@ import android.os.Binder
 import android.os.Build
 import android.os.Bundle
 import android.os.Process
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.content.pm.PackageInfoCompat
+import androidx.core.graphics.drawable.toBitmap
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import click.erikaalk.coloroskit.tokens.CoTokens
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import java.security.MessageDigest
+import kotlin.math.roundToInt
 
 private const val PREFIX = "click.erikaalk.cadence.permission."
 
 internal enum class AccessScope(val permission: String, val title: String, val detail: String) {
-    READ(PREFIX + "READ_SCHEDULE", "读取课表", "可读取课程、上课时间和地点、教师、校历及个人计划。"),
-    WRITE(PREFIX + "WRITE_SCHEDULE", "写入活动与计划", "可添加活动和计划，只能修改或删除自己添加的内容。"),
-    CAMPUS(PREFIX + "READ_CAMPUS_TRANSACTIONS", "读取校园卡交易记录", "可读取学校列表、交易时间、金额、商户和交易编号。学校登录凭据和付款码留在 Cadence。"),
+    READ(PREFIX + "READ_SCHEDULE", "读取课表", "包括课程、时间、地点、教师、校历和个人计划"),
+    WRITE(PREFIX + "WRITE_SCHEDULE", "写入活动与计划", "只能修改或删除该应用自己添加的内容"),
+    CAMPUS(PREFIX + "READ_CAMPUS_TRANSACTIONS", "读取校园卡交易记录", "包括学校、交易时间、金额、商户和交易编号"),
 }
 
 /** [connected] 为 false 的应用走系统运行时权限，Cadence 只能在系统已允许的范围内放行或拦下。 */
@@ -101,19 +106,28 @@ internal class AppAccess private constructor(private val context: Context) {
         )
     }
 
+    /** 系统桌面上的应用图标，按页头的最大尺寸取一份，列表里缩小用。 */
+    fun icon(pkg: String): ImageBitmap {
+        val size = (CoTokens.AppInfo.iconSize.value * context.resources.displayMetrics.density).roundToInt()
+        return packages.getApplicationIcon(pkg).toBitmap(size, size).asImageBitmap()
+    }
+
     fun canListApps(): Boolean =
         context.checkSelfPermission(LIST_APPS) == PackageManager.PERMISSION_GRANTED
 
     suspend fun find(pkg: String): AccessClient? = client(pkg, decisions.data.first())
 
-    suspend fun set(client: AccessClient, scope: AccessScope, allow: Boolean): Boolean {
+    /** [scopes] 一起改，要么全部保存，要么都不动。 */
+    suspend fun set(client: AccessClient, scopes: Set<AccessScope>, allow: Boolean): Boolean {
         var saved = false
         decisions.edit { prefs ->
             val current = client(client.packageName, prefs) ?: return@edit
-            if (current.identity != client.identity || scope !in current.scopes) return@edit
-            val key = key(client.identity, scope)
-            // 走系统权限的应用只记“拦下”，放行以系统权限为准
-            if (allow && !current.connected) prefs.remove(key) else prefs[key] = allow
+            if (current.identity != client.identity || !current.scopes.containsAll(scopes)) return@edit
+            scopes.forEach { scope ->
+                val key = key(client.identity, scope)
+                // 走系统权限的应用只记“拦下”，放行以系统权限为准
+                if (allow && !current.connected) prefs.remove(key) else prefs[key] = allow
+            }
             saved = true
         }
         return saved

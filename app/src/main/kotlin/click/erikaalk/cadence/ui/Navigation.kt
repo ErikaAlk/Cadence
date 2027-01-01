@@ -25,7 +25,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
-/** 二级页。只有一层：从设置页或课表页顶栏点进去，里面不再往下跳。 */
+/** 二级页，从设置页或课表页顶栏点进去。只有“应用授权”里还有一层：单个应用的权限，由那一页自己用 [SubPageLayer] 盖上去。 */
 sealed interface SubPage {
     /** 计划：之前没做完的、今天和以后的。从课表页顶栏进。 */
     data object Plan : SubPage
@@ -116,7 +116,7 @@ val LocalSnackBar = staticCompositionLocalOf<SnackBar> { error("LocalSnackBar �
  * ponytail: 旧页让位（左移 30%、压暗到半透明）没做，底下那页原地不动；要做就把底层接上同一个进度。
  */
 @Composable
-fun SubPageLayer(page: SubPage?, content: @Composable (SubPage) -> Unit) {
+fun <T : Any> SubPageLayer(page: T?, content: @Composable (T) -> Unit) {
     val reduced = LocalReducedMotion.current
     var last by remember { mutableStateOf(page) }
     if (page != null) last = page
