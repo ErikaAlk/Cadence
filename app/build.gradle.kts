@@ -14,8 +14,8 @@ android {
         applicationId = "click.erikaalk.cadence"
         minSdk = 26
         targetSdk = 36
-        versionCode = 36
-        versionName = "0.4.0"
+        versionCode = 37
+        versionName = "0.4.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -56,6 +56,7 @@ dependencies {
     implementation(project(":provider:lzu"))
 
     implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.datastore.preferences)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.lifecycle.viewmodel.compose)

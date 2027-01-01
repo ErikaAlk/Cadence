@@ -4,12 +4,20 @@
     <queries>
         <package android:name="click.erikaalk.minto" />
         <intent>
+            <action android:name="click.erikaalk.cadence.action.CLIENT" />
+        </intent>
+        <intent>
             <action android:name="android.intent.action.VIEW" />
             <data android:scheme="https" />
         </intent>
     </queries>
 
+    <!-- “应用授权”要找出声明过 Cadence 权限的应用。国内系统还要用户允许“读取应用列表”。 -->
+    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+    <uses-permission android:name="com.android.permission.GET_INSTALLED_APPS" />
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- 客户端在清单里声明它表示由 Cadence 管理授权。AppAccess 按声明识别，每次访问都检查数据权限。 -->
+    <permission android:name="click.erikaalk.cadence.permission.CONNECT" android:protectionLevel="normal" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Live Update / 流体云：普通权限，不用运行时申请 -->
@@ -61,6 +69,23 @@
             android:authorities="click.erikaalk.cadence.campus"
             android:exported="true"
             android:readPermission="click.erikaalk.cadence.permission.READ_CAMPUS_TRANSACTIONS" />
+
+        <provider android:name=".share.ConnectedCampusProvider"
+            android:authorities="click.erikaalk.cadence.access.campus"
+            android:exported="true" />
+        <provider android:name=".share.ConnectedScheduleProvider"
+            android:authorities="click.erikaalk.cadence.access.schedule"
+            android:exported="true" />
+
+        <activity
+            android:name=".share.AppAccessActivity"
+            android:exported="true"
+            android:excludeFromRecents="true">
+            <intent-filter>
+                <action android:name="click.erikaalk.cadence.action.REQUEST_ACCESS" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
 
         <activity
             android:name=".MainActivity"

@@ -75,6 +75,7 @@ sealed interface SubPage {
     }
     data class CardTransactions(val sourceId: String) : SubPage
     data object Reminders : SubPage
+    data object AppAccess : SubPage
     data object Couple : SubPage
     class ManualCourse : SubPage {
         internal var draft: ManualCourseDraft? = null
